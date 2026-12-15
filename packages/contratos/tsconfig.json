@@ -1,0 +1,7 @@
+{
+  "extends": "@ecommerce/config/tsconfig/base.json",
+  "compilerOptions": {
+    "rootDir": "."
+  },
+  "include": ["src", "*.ts"]
+}

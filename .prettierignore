@@ -1,0 +1,11 @@
+pnpm-lock.yaml
+**/dist
+**/out
+**/.next
+**/.turbo
+**/coverage
+apps/api/drizzle
+
+# Documentação e configuração do Claude Code: formatadas à mão
+*.md
+.claude

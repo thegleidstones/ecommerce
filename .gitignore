@@ -1,0 +1,23 @@
+node_modules/
+dist/
+out/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Variáveis de ambiente locais (nunca versionar segredos)
+.env
+.env.*
+!.env.example
+
+# Sistema e editores
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Claude Code: configuração local
+.claude/settings.local.json

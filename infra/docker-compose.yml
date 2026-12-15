@@ -1,0 +1,62 @@
+# Dependências de desenvolvimento, nas mesmas versões de produção.
+# Uso: docker compose up -d   (na pasta infra/)
+name: ecommerce
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ecommerce}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_dev}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrador_dev}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-dados:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8.6.10-alpine
+    # noeviction: o BullMQ não pode perder chaves de fila por falta de memória.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-dados:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  typesense:
+    image: typesense/typesense:30.2
+    command:
+      - '--data-dir=/data'
+      - '--api-key=${TYPESENSE_API_KEY:-typesense_dev}'
+      - '--enable-cors'
+    ports:
+      - '${TYPESENSE_PORT:-8108}:8108'
+    volumes:
+      - typesense-dados:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'bash -c "exec 3<>/dev/tcp/127.0.0.1/8108 && printf \"GET /health HTTP/1.0\r\n\r\n\" >&3 && grep -q ok <&3"',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-dados:
+  redis-dados:
+  typesense-dados:

@@ -45,7 +45,14 @@ Trocar de "tudo numa VM" para servidores separados deve ser só mudar onde as im
 - Regras tributárias e jurídicas não são decididas pelo código: registrar a dúvida em `docs/`.
 
 ## Comandos
-(padrão esperado, confirmar e ajustar quando o projeto existir: `pnpm install`, `docker compose up -d` em `infra/`, `pnpm --filter api dev`, `pnpm --filter painel dev`, `turbo run lint test build`)
+Node 26 LTS e pnpm 12 (versão fixada em `packageManager`). Pacotes com escopo `@ecommerce/*`. Decisões da Etapa 0 em `docs/decisoes/0001-etapa-0.md`.
+- Instalar: `pnpm install`. Dependências locais: `docker compose up -d` em `infra/` (Postgres, Redis, Typesense).
+- Variáveis: copie `apps/api/.env.example` para `apps/api/.env` e `apps/painel/.env.example` para `apps/painel/.env.local`.
+- Desenvolvimento: `pnpm --filter @ecommerce/api dev` (porta 3000), `pnpm --filter @ecommerce/api dev:worker`, `pnpm --filter @ecommerce/painel dev` (porta 3001).
+- Verificar: `pnpm turbo run lint typecheck test build` (só o que mudou: `--filter=...[origin/main]`). Formatação: `pnpm format:check`.
+- Testes e2e (precisam do compose no ar): `pnpm --filter @ecommerce/api test:e2e` com `DATABASE_URL` e `REDIS_URL` definidas.
+- Réplicas: `docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2` em `infra/`, depois a fumaça com `API_URL_EXTERNA=http://api.localhost:8080`.
+- Migrações (Drizzle, papel `migrador`, etapa separada do deploy): `pnpm --filter @ecommerce/api db:generate` e `db:migrate`.
 
 ## Compact instructions
 Ao compactar, preserve: decisões de arquitetura tomadas, arquivos alterados, resultados dos testes e pendências. Descarte exploração e saídas longas de comandos.

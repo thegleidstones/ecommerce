@@ -1,0 +1,55 @@
+# API, worker e proxy em contêineres, para validar a prontidão para réplicas.
+# Uso (na pasta infra/):
+#   docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2
+#   curl http://api.localhost:8080/saude/pronto
+x-ambiente-api: &ambiente-api
+  NODE_ENV: production
+  PORT: '3000'
+  LOG_LEVEL: info
+  APP_VERSION: ${APP_VERSION:-local}
+  DATABASE_URL: postgres://app:${APP_DB_PASSWORD:-app_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
+  DB_POOL_MAX: '5'
+  REDIS_URL: redis://redis:6379
+  CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://localhost:3001
+  SHUTDOWN_DELAY_MS: '3000'
+
+x-saude: &saude
+  interval: 5s
+  timeout: 3s
+  retries: 10
+  start_period: 10s
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    image: ecommerce-api:local
+    environment: *ambiente-api
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/saude/pronto']
+      <<: *saude
+
+  worker:
+    image: ecommerce-api:local
+    command: ['node', 'dist/worker.js']
+    environment: *ambiente-api
+    depends_on:
+      api: { condition: service_started }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/saude/pronto']
+      <<: *saude
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - '${PROXY_PORT:-8080}:80'
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - api

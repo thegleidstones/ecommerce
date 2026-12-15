@@ -523,7 +523,7 @@ Checkout rápido com Pix e desconto, recuperação de carrinho por WhatsApp e e-
 ## 14. Decisões pendentes
 
 1. AWS ou GCP (ambas em São Paulo).
-2. Autenticação (provedor, sessão, 2FA, conta do comprador).
+2. Autenticação: Better Auth registrado em `docs/decisoes/0001-etapa-0.md`; falta decidir a conta do comprador.
 3. Provedor fiscal e de frete, após propostas e testes de homologação.
 4. Provedor de e-mail transacional.
 5. Nomes e limites dos planos.

@@ -1,0 +1,9 @@
+{
+  "extends": "@ecommerce/config/tsconfig/node.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  },
+  "include": ["src", "*.ts"]
+}
