@@ -27,7 +27,18 @@ export const permissoesEquipe = [
 ] as const;
 export type PermissaoEquipe = (typeof permissoesEquipe)[number];
 
-export const permissoesLojista = ['loja.ler', 'auditoria.ler'] as const;
+/**
+ * `catalogo.ler`: produtos, variações, opções, categorias, imagens e saldos.
+ * `catalogo.editar`: criar e alterar o catálogo (inclui preços e imagens).
+ * `estoque.ajustar`: alterar saldo (gera movimentação imutável).
+ */
+export const permissoesLojista = [
+  'loja.ler',
+  'auditoria.ler',
+  'catalogo.ler',
+  'catalogo.editar',
+  'estoque.ajustar',
+] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
 /** Papéis fixos: o banco guarda só o papel; o que cada um pode fazer fica aqui. */
@@ -49,10 +60,10 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
 export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
   Record<PapelLojista, readonly PermissaoLojista[]>
 > = {
-  dono: ['loja.ler', 'auditoria.ler'],
-  gerente: ['loja.ler', 'auditoria.ler'],
-  operador: ['loja.ler'],
-  somente_leitura: ['loja.ler'],
+  dono: ['loja.ler', 'auditoria.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
+  gerente: ['loja.ler', 'auditoria.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
+  operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
+  somente_leitura: ['loja.ler', 'catalogo.ler'],
 };
 
 export function equipePode(papel: PapelEquipe, permissao: PermissaoEquipe): boolean {

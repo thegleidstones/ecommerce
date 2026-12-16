@@ -35,4 +35,11 @@ describe('papéis e permissões', () => {
     );
     expect(comPermissao.sort()).toEqual(['administrador', 'financeiro']);
   });
+
+  it('somente leitura vê o catálogo, mas não edita nem ajusta estoque', () => {
+    expect(lojistaPode('somente_leitura', 'catalogo.ler')).toBe(true);
+    expect(lojistaPode('somente_leitura', 'catalogo.editar')).toBe(false);
+    expect(lojistaPode('somente_leitura', 'estoque.ajustar')).toBe(false);
+    expect(lojistaPode('operador', 'estoque.ajustar')).toBe(true);
+  });
 });
