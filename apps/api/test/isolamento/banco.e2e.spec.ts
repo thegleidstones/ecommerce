@@ -1,0 +1,422 @@
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
+import { executarTransacao, TenantInvalidoError } from '../../src/infra/banco/transacao.js';
+import { codigoDoErro, naLoja } from '../apoio/banco.js';
+
+// Item 1 da seção 5: estrutura (RLS, políticas, privilégios) e comportamento entre as lojas A e B.
+const A = SEMENTE.lojas.aurora.id;
+const B = SEMENTE.lojas.brisa.id;
+const SEM_PERMISSAO = '42501';
+
+const PAPEIS_APLICACAO = ['app', 'plataforma', 'sistema', 'resolvedor_acesso'] as const;
+const PRIVILEGIOS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
+
+/**
+ * Matriz esperada de privilégios de tabela (nível de tabela; colunas à parte). Tabela nova sem
+ * entrada aqui faz o teste falhar: quem cria a tabela decide e registra o acesso de cada papel.
+ */
+const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], string[]>>> = {
+  tenants: { app: ['SELECT'], plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
+  usuarios_equipe: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
+  usuarios_lojista: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
+  membros_loja: {
+    app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+    plataforma: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  },
+  auditoria_loja: { app: ['SELECT', 'INSERT'], plataforma: ['SELECT', 'INSERT'] },
+  auditoria_plataforma: { plataforma: ['SELECT', 'INSERT'] },
+  outbox_eventos: {
+    app: ['SELECT', 'INSERT'],
+    plataforma: ['SELECT', 'INSERT'],
+    sistema: ['SELECT'],
+  },
+};
+
+/** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
+const TABELAS_DE_CONTROLE = ['__migracoes'];
+
+let poolApp: pg.Pool;
+let poolPlataforma: pg.Pool;
+let poolSistema: pg.Pool;
+
+beforeAll(() => {
+  const banco = inject('bancoE2E');
+  poolApp = new pg.Pool({ connectionString: banco.urlApp, max: 3 });
+  poolPlataforma = new pg.Pool({ connectionString: banco.urlPlataforma, max: 2 });
+  poolSistema = new pg.Pool({ connectionString: banco.urlSistema, max: 2 });
+});
+
+afterAll(async () => {
+  await Promise.all([poolApp.end(), poolPlataforma.end(), poolSistema.end()]);
+});
+
+describe('isolamento: estrutura do banco', () => {
+  it('toda tabela e partição do public tem RLS ativo e forçado', async () => {
+    const { rows } = await poolApp.query<{ relname: string; ativo: boolean; forcado: boolean }>(`
+      select c.relname, c.relrowsecurity as ativo, c.relforcerowsecurity as forcado
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p')`);
+    const semRls = rows
+      .filter((t) => !TABELAS_DE_CONTROLE.includes(t.relname))
+      .filter((t) => !t.ativo || !t.forcado)
+      .map((t) => t.relname);
+    expect(semRls).toEqual([]);
+    expect(rows.length).toBeGreaterThan(TABELAS_DE_CONTROLE.length);
+  });
+
+  it('toda tabela com tenant_id tem política de loja, e nenhuma política vale para PUBLIC', async () => {
+    const { rows: comTenant } = await poolApp.query<{ tabela: string }>(`
+      select c.relname as tabela
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped
+      where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition`);
+    const { rows: politicas } = await poolApp.query<{
+      tablename: string;
+      roles: string[];
+      qual: string | null;
+      with_check: string | null;
+    }>(
+      `select tablename, roles::text[] as roles, qual, with_check from pg_policies where schemaname = 'public'`,
+    );
+
+    for (const { tabela } of comTenant) {
+      const daTabela = politicas.filter((p) => p.tablename === tabela);
+      const deLoja = daTabela.filter(
+        (p) =>
+          p.roles.includes('app') &&
+          `${p.qual ?? ''}${p.with_check ?? ''}`.includes('app.tenant_id'),
+      );
+      expect(deLoja.length, `política de loja em ${tabela}`).toBeGreaterThan(0);
+    }
+    expect(politicas.filter((p) => p.roles.includes('public'))).toEqual([]);
+  });
+
+  it('USING (true) só existe para plataforma em tabelas sem loja e para sistema/resolvedor', async () => {
+    const { rows } = await poolApp.query<{ tablename: string; roles: string[] }>(`
+      select tablename, roles::text[] as roles from pg_policies
+      where schemaname = 'public' and (qual = 'true' or with_check = 'true')`);
+    expect(rows.filter((p) => p.roles.includes('app'))).toEqual([]);
+    const plataformaEmLoja = rows.filter(
+      (p) =>
+        p.roles.includes('plataforma') &&
+        !['tenants', 'usuarios_equipe', 'usuarios_lojista', 'auditoria_plataforma'].includes(
+          p.tablename,
+        ),
+    );
+    expect(plataformaEmLoja).toEqual([]);
+  });
+
+  it('privilégios de cada papel batem com a matriz esperada', async () => {
+    const { rows: tabelas } = await poolApp.query<{ relname: string }>(`
+      select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition`);
+    const obtida: Record<string, Record<string, string[]>> = {};
+    for (const { relname } of tabelas) {
+      if (TABELAS_DE_CONTROLE.includes(relname)) continue;
+      expect(
+        MATRIZ[relname],
+        `tabela ${relname} sem entrada na matriz de privilégios`,
+      ).toBeDefined();
+      for (const papel of PAPEIS_APLICACAO) {
+        const { rows } = await poolApp.query<{ p: string; tem: boolean }>(
+          `select p, has_table_privilege($1, format('public.%I', $2::text), p) as tem
+           from unnest($3::text[]) p`,
+          [papel, relname, PRIVILEGIOS],
+        );
+        const lista = rows.filter((r) => r.tem).map((r) => r.p);
+        if (lista.length > 0) (obtida[relname] ??= {})[papel] = lista;
+      }
+    }
+    expect(obtida).toEqual(MATRIZ);
+  });
+
+  it('privilégios de coluna: sistema só altera publicado_em; resolvedor só lê o necessário', async () => {
+    const { rows } = await poolApp.query<{ coluna: string; pode: boolean }>(`
+      select attname as coluna, has_column_privilege('sistema', 'public.outbox_eventos', attname, 'UPDATE') as pode
+      from pg_attribute where attrelid = 'public.outbox_eventos'::regclass and attnum > 0 and not attisdropped`);
+    expect(rows.filter((r) => r.pode).map((r) => r.coluna)).toEqual(['publicado_em']);
+
+    const { rows: resolvedor } = await poolApp.query<{ coluna: string }>(`
+      select attname as coluna from pg_attribute
+      where attrelid = 'public.usuarios_lojista'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('resolvedor_acesso', 'public.usuarios_lojista', attname, 'SELECT')
+      order by attname`);
+    expect(resolvedor.map((r) => r.coluna)).toEqual(['email', 'id', 'nome']);
+  });
+
+  it('nenhuma partição concede privilégio aos papéis da aplicação (acesso só pela tabela mãe)', async () => {
+    const { rows } = await poolApp.query<{ particao: string; papel: string }>(`
+      select c.relname as particao, r.papel
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      cross join unnest(array['app', 'plataforma', 'sistema', 'resolvedor_acesso']) r(papel)
+      where n.nspname = 'public' and c.relispartition
+        and (has_table_privilege(r.papel, c.oid, 'SELECT') or has_table_privilege(r.papel, c.oid, 'INSERT')
+          or has_table_privilege(r.papel, c.oid, 'UPDATE') or has_table_privilege(r.papel, c.oid, 'DELETE'))`);
+    expect(rows).toEqual([]);
+  });
+
+  it('papéis sem superusuário, BYPASSRLS, criação de papéis ou bancos, nem CREATE no schema', async () => {
+    const { rows } = await poolApp.query(
+      `select rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb,
+              has_schema_privilege(rolname, 'public', 'CREATE') as cria_no_schema
+       from pg_roles where rolname = any($1) order by rolname`,
+      [[...PAPEIS_APLICACAO]],
+    );
+    expect(rows).toHaveLength(PAPEIS_APLICACAO.length);
+    for (const papel of rows) {
+      expect(papel).toMatchObject({
+        rolsuper: false,
+        rolbypassrls: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        cria_no_schema: false,
+      });
+    }
+  });
+
+  it('app, plataforma e sistema não são membros de nenhum papel nem têm membros', async () => {
+    const { rows } = await poolApp.query(`
+      select m.roleid::regrole::text as papel, m.member::regrole::text as membro
+      from pg_auth_members m
+      where m.roleid::regrole::text in ('app', 'plataforma', 'sistema')
+         or m.member::regrole::text in ('app', 'plataforma', 'sistema')`);
+    expect(rows).toEqual([]);
+  });
+
+  it('nenhum papel da aplicação é dono de tabela', async () => {
+    const { rows } = await poolApp.query(`
+      select tablename, tableowner from pg_tables
+      where schemaname = 'public' and tableowner in ('app', 'plataforma', 'sistema')`);
+    expect(rows).toEqual([]);
+  });
+
+  it('funções do public não são executáveis por PUBLIC; as de acesso, só pelo app', async () => {
+    const { rows } = await poolApp.query<{ funcao: string; papel: string; pode: boolean }>(`
+      select p.proname as funcao, r.papel, has_function_privilege(r.papel, p.oid, 'EXECUTE') as pode
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      cross join unnest(array['app', 'plataforma', 'sistema']) r(papel)
+      where n.nspname = 'public'
+      union all
+      select p.proname, 'PUBLIC', coalesce(aclcontains(p.proacl, makeaclitem(0, p.proowner, 'EXECUTE', false)), true)
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'`);
+    const executaveis = rows
+      .filter((r) => r.pode)
+      .map((r) => `${r.funcao}:${r.papel}`)
+      .sort();
+    expect(executaveis).toEqual([
+      'lojas_do_usuario:app',
+      'lojista_por_email:app',
+      'registrar_negacao_lojista:app',
+    ]);
+  });
+});
+
+describe('isolamento: dados entre as lojas A e B (papel app)', () => {
+  it('sem loja definida, nada aparece', async () => {
+    const contagens = await naLoja(poolApp, null, async (c) => {
+      const tabelas = ['tenants', 'membros_loja', 'auditoria_loja', 'outbox_eventos'];
+      const contagens: number[] = [];
+      for (const t of tabelas) {
+        contagens.push(
+          (await c.query<{ n: number }>(`select count(*)::int as n from ${t}`)).rows[0]!.n,
+        );
+      }
+      return contagens;
+    });
+    expect(contagens).toEqual([0, 0, 0, 0]);
+  });
+
+  it('com a loja A, só a loja A aparece', async () => {
+    const lojas = await naLoja(
+      poolApp,
+      A,
+      async (c) => (await c.query<{ id: string }>('select id from tenants')).rows,
+    );
+    expect(lojas).toEqual([{ id: A }]);
+    const membros = await naLoja(
+      poolApp,
+      A,
+      async (c) =>
+        (await c.query<{ tenant_id: string }>('select distinct tenant_id from membros_loja')).rows,
+    );
+    expect(membros).toEqual([{ tenant_id: A }]);
+  });
+
+  it('com a loja A, ler, alterar e apagar linhas da B afeta zero linhas', async () => {
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lidas: (await c.query('select * from membros_loja where tenant_id = $1', [B])).rowCount,
+      alteradas: (
+        await c.query("update membros_loja set papel = 'gerente' where tenant_id = $1", [B])
+      ).rowCount,
+      apagadas: (await c.query('delete from membros_loja where tenant_id = $1', [B])).rowCount,
+      auditoria: (await c.query('select * from auditoria_loja where tenant_id = $1', [B])).rowCount,
+      outbox: (await c.query('select * from outbox_eventos where tenant_id = $1', [B])).rowCount,
+    }));
+    expect(resultado).toEqual({ lidas: 0, alteradas: 0, apagadas: 0, auditoria: 0, outbox: 0 });
+  });
+
+  it('com a loja A, gravar com tenant_id da B é rejeitado', async () => {
+    const usuarioA = SEMENTE.lojistas.operadorAurora.id;
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) =>
+          c.query(
+            "insert into membros_loja (tenant_id, usuario_id, papel) values ($1, $2, 'dono')",
+            [B, usuarioA],
+          ),
+        ),
+      ),
+    ).toBe(SEM_PERMISSAO);
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) =>
+          c.query(
+            "insert into auditoria_loja (tenant_id, ator_tipo, acao) values ($1, 'sistema', 'x')",
+            [B],
+          ),
+        ),
+      ),
+    ).toBe(SEM_PERMISSAO);
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) =>
+          c.query(
+            `insert into outbox_eventos (tenant_id, tipo, agregado_id, dados, chave_idempotencia)
+             values ($1, 'x', $1, '{}', 'teste-cruzado')`,
+            [B],
+          ),
+        ),
+      ),
+    ).toBe(SEM_PERMISSAO);
+  });
+
+  it('com a loja A, mover uma linha da A para a B é rejeitado (WITH CHECK)', async () => {
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) => c.query('update membros_loja set tenant_id = $1', [B])),
+      ),
+    ).toBe(SEM_PERMISSAO);
+  });
+
+  it('app não altera nem apaga auditoria, nem lê tabelas globais', async () => {
+    for (const sql of [
+      "update auditoria_loja set acao = 'x'",
+      'delete from auditoria_loja',
+      'select * from usuarios_equipe',
+      'select * from usuarios_lojista',
+      'select * from auditoria_plataforma',
+      'select * from auditoria_loja_padrao',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('identificador de loja inválido é recusado antes do banco, e o banco também recusa', async () => {
+    await expect(
+      executarTransacao(poolApp, 'nao-e-uuid', () => Promise.resolve()),
+    ).rejects.toBeInstanceOf(TenantInvalidoError);
+    expect(
+      await codigoDoErro(naLoja(poolApp, 'nao-e-uuid', (c) => c.query('select * from tenants'))),
+    ).toBe('22P02');
+  });
+
+  it('a função lojas_do_usuario devolve só os vínculos do usuário pedido', async () => {
+    const { rows } = await poolApp.query(
+      'select tenant_id, papel, status from lojas_do_usuario($1)',
+      [SEMENTE.lojistas.donoAurora.id],
+    );
+    expect(rows).toEqual([{ tenant_id: A, papel: 'dono', status: 'ativa' }]);
+  });
+
+  it('registrar_negacao_lojista grava só a negação, com motivo fixo, e o app continua sem ler a tabela', async () => {
+    const requestId = `banco-${randomUUID()}`;
+    await poolApp.query(
+      "select registrar_negacao_lojista($1, 'sem_vinculo', 'GET /x', $2, $3, null)",
+      [SEMENTE.lojistas.donoAurora.id, B, requestId],
+    );
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query('select ator_tipo, acao, dados from auditoria_plataforma where request_id = $1', [
+        requestId,
+      ]),
+    );
+    expect(rows).toEqual([
+      {
+        ator_tipo: 'lojista',
+        acao: 'acesso.negado',
+        dados: { motivo: 'sem_vinculo', loja_pedida: B },
+      },
+    ]);
+
+    for (const motivo of ['qualquer', null]) {
+      expect(
+        await codigoDoErro(
+          poolApp.query("select registrar_negacao_lojista($1, $2, 'GET /x', $3, null, null)", [
+            SEMENTE.lojistas.donoAurora.id,
+            motivo,
+            B,
+          ]),
+        ),
+        String(motivo),
+      ).toBe('22023');
+    }
+    expect(await codigoDoErro(poolApp.query('select * from auditoria_plataforma'))).toBe(
+      SEM_PERMISSAO,
+    );
+  });
+});
+
+describe('isolamento: papéis plataforma e sistema', () => {
+  it('plataforma sem loja definida não vê membros nem auditoria de nenhuma loja', async () => {
+    const resultado = await naLoja(poolPlataforma, null, async (c) => ({
+      membros: (await c.query('select * from membros_loja')).rowCount,
+      auditoria: (await c.query('select * from auditoria_loja')).rowCount,
+      outbox: (await c.query('select * from outbox_eventos')).rowCount,
+    }));
+    expect(resultado).toEqual({ membros: 0, auditoria: 0, outbox: 0 });
+  });
+
+  it('plataforma na loja A só vê a A, mas vê todas as lojas em tenants', async () => {
+    const resultado = await naLoja(poolPlataforma, A, async (c) => ({
+      membros: (await c.query<{ tenant_id: string }>('select distinct tenant_id from membros_loja'))
+        .rows,
+      lojas: (await c.query('select id from tenants where id = any($1)', [[A, B]])).rowCount,
+    }));
+    expect(resultado).toEqual({ membros: [{ tenant_id: A }], lojas: 2 });
+  });
+
+  it('plataforma não apaga lojas nem altera auditoria', async () => {
+    for (const sql of [
+      'delete from tenants',
+      "update auditoria_plataforma set acao = 'x'",
+      'delete from auditoria_plataforma',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolPlataforma, null, (c) => c.query(sql))), sql).toBe(
+        SEM_PERMISSAO,
+      );
+    }
+  });
+
+  it('sistema lê o outbox de todas as lojas e só altera publicado_em', async () => {
+    await naLoja(poolSistema, null, async (c) => {
+      await c.query('select id, tenant_id from outbox_eventos for update skip locked limit 10');
+      await c.query('update outbox_eventos set publicado_em = publicado_em where false');
+    });
+    for (const sql of [
+      "update outbox_eventos set tipo = 'x'",
+      'delete from outbox_eventos',
+      "insert into outbox_eventos (tenant_id, tipo, agregado_id, dados, chave_idempotencia) values (gen_random_uuid(), 'x', gen_random_uuid(), '{}', 'x')",
+      'select * from tenants',
+      'select * from membros_loja',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolSistema, null, (c) => c.query(sql))), sql).toBe(
+        SEM_PERMISSAO,
+      );
+    }
+  });
+});

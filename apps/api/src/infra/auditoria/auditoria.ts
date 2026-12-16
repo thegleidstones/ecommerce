@@ -1,0 +1,122 @@
+import { auditoriaLoja, auditoriaPlataforma } from '../banco/schema/index.js';
+import type { Transacao } from '../banco/transacao.js';
+import type { DadosContexto } from '../contexto/contexto.js';
+
+/**
+ * Chaves aceitas em `dados` da auditoria: só nomes de campos, ids, estados e contagens.
+ * Dado pessoal (e-mail, documento, termo de busca) nunca entra; chave fora da lista é erro.
+ */
+const CHAVES_PERMITIDAS = new Set([
+  'campos',
+  'status_anterior',
+  'status_novo',
+  'busca_tipo',
+  'total',
+  'pagina',
+  'motivo',
+  'evento_id',
+]);
+
+export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;
+
+export class ChaveAuditoriaNaoPermitidaError extends Error {
+  constructor(chave: string) {
+    super(`Chave não permitida nos dados da auditoria: ${chave}`);
+    this.name = 'ChaveAuditoriaNaoPermitidaError';
+  }
+}
+
+export class ValorAuditoriaNaoPermitidoError extends Error {
+  constructor(chave: string) {
+    // Só a chave: o valor recusado pode ser justamente o dado pessoal.
+    super(`Valor não permitido nos dados da auditoria: ${chave}`);
+    this.name = 'ValorAuditoriaNaoPermitidoError';
+  }
+}
+
+/**
+ * Textos são só identificadores (nomes de campo, estados, motivos codificados, ids): sem espaço,
+ * "@" ou dígitos soltos de documento. Isso barra e-mail, nome, CPF e termo de busca nos valores.
+ */
+const IDENTIFICADOR = /^[a-z][a-z0-9_.:-]{0,63}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_ITENS_LISTA = 50;
+
+function textoPermitido(valor: string): boolean {
+  return IDENTIFICADOR.test(valor) || UUID.test(valor);
+}
+
+function valorPermitido(valor: unknown): boolean {
+  if (valor === null || typeof valor === 'boolean') return true;
+  if (typeof valor === 'number') return Number.isFinite(valor);
+  if (typeof valor === 'string') return textoPermitido(valor);
+  if (Array.isArray(valor)) {
+    return (
+      valor.length <= MAX_ITENS_LISTA &&
+      valor.every((item) => typeof item === 'string' && textoPermitido(item))
+    );
+  }
+  return false;
+}
+
+export function validarDadosAuditoria(dados: DadosAuditoria): DadosAuditoria {
+  for (const [chave, valor] of Object.entries(dados)) {
+    if (!CHAVES_PERMITIDAS.has(chave)) throw new ChaveAuditoriaNaoPermitidaError(chave);
+    if (!valorPermitido(valor)) throw new ValorAuditoriaNaoPermitidoError(chave);
+  }
+  return dados;
+}
+
+/** Quem fez e de onde: vem do contexto da requisição (ou é montado pelo guard, antes dele). */
+export interface AutorRegistro {
+  atorTipo: 'lojista' | 'equipe' | 'sistema';
+  atorId: string | null;
+  requestId: string | null;
+  ip: string | null;
+}
+
+export function autorDoContexto(contexto: DadosContexto | undefined): AutorRegistro {
+  const ator = contexto?.ator ?? null;
+  return {
+    atorTipo: ator?.tipo ?? 'sistema',
+    atorId: ator?.id ?? null,
+    requestId: contexto?.requestId ?? null,
+    ip: contexto?.ip ?? null,
+  };
+}
+
+export interface RegistroAuditoria {
+  acao: string;
+  alvo?: string | null;
+  dados?: DadosAuditoria;
+}
+
+/** Grava no histórico da loja, na mesma transação da ação (a transação já tem a loja definida). */
+export async function registrarAuditoriaLoja(
+  tx: Transacao,
+  autor: AutorRegistro,
+  tenantId: string,
+  registro: RegistroAuditoria,
+): Promise<void> {
+  await tx.insert(auditoriaLoja).values({
+    tenantId,
+    ...autor,
+    acao: registro.acao,
+    alvo: registro.alvo ?? null,
+    dados: validarDadosAuditoria(registro.dados ?? {}),
+  });
+}
+
+/** Grava na auditoria da plataforma (só pelo papel "plataforma"). */
+export async function registrarAuditoriaPlataforma(
+  tx: Transacao,
+  autor: AutorRegistro,
+  registro: RegistroAuditoria,
+): Promise<void> {
+  await tx.insert(auditoriaPlataforma).values({
+    ...autor,
+    acao: registro.acao,
+    alvo: registro.alvo ?? null,
+    dados: validarDadosAuditoria(registro.dados ?? {}),
+  });
+}

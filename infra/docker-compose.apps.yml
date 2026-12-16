@@ -12,6 +12,14 @@ x-ambiente-api: &ambiente-api
   REDIS_URL: redis://redis:6379
   CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://localhost:3001
   SHUTDOWN_DELAY_MS: '3000'
+  # Só o proxy do compose (rede interna do Docker) pode informar o IP do cliente.
+  TRUST_PROXY: uniquelocal
+
+# Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
+x-ambiente-so-api: &ambiente-so-api
+  <<: *ambiente-api
+  PLATAFORMA_DATABASE_URL: postgres://plataforma:${PLATAFORMA_DB_PASSWORD:-plataforma_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
+  DB_POOL_PLATAFORMA_MAX: '2'
 
 x-saude: &saude
   interval: 5s
@@ -25,7 +33,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
     image: ecommerce-api:local
-    environment: *ambiente-api
+    environment: *ambiente-so-api
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

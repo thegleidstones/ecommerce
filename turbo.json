@@ -19,7 +19,14 @@
     "test:e2e": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["DATABASE_URL", "REDIS_URL", "API_URL_EXTERNA", "LOG_LEVEL"]
+      "passThroughEnv": [
+        "REDIS_URL",
+        "API_URL_EXTERNA",
+        "LOG_LEVEL",
+        "E2E_*",
+        "DOCKER_HOST",
+        "TESTCONTAINERS_*"
+      ]
     },
     "dev": {
       "dependsOn": ["^build"],

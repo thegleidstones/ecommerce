@@ -1,9 +1,11 @@
 import { Controller, Get, Header, ServiceUnavailableException } from '@nestjs/common';
 import type { SaudeProntoResposta, SaudeVivoResposta } from '@ecommerce/contratos';
+import { Publica } from '../../infra/auth/metadados.js';
 import { SaudeService } from './saude.service.js';
 
 /** Health checks: sem autenticação e sem dados de loja. */
 @Controller('saude')
+@Publica()
 export class SaudeController {
   constructor(private readonly saude: SaudeService) {}
 

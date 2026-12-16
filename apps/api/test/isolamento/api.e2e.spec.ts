@@ -1,0 +1,551 @@
+import { randomUUID } from 'node:crypto';
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
+import { RequestMethod } from '@nestjs/common';
+import { ModulesContainer, Reflector } from '@nestjs/core';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import {
+  documentoLojaRespostaSchema,
+  listaAuditoriaRespostaSchema,
+  listaLojasRespostaSchema,
+  lojaPainelRespostaSchema,
+  lojaRespostaSchema,
+} from '@ecommerce/contratos';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import {
+  METADADO_PUBLICA,
+  METADADO_TIPO_ACESSO,
+  type TipoAcesso,
+} from '../../src/infra/auth/metadados.js';
+import { GuardLojista } from '../../src/infra/auth/guard-lojista.js';
+import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
+import { GuardEquipe } from '../../src/infra/plataforma/guard-equipe.js';
+import { comoEquipe, comoLojista, criarApp } from '../apoio/app.js';
+import { naLoja } from '../apoio/banco.js';
+
+// Itens 3 e 7 da seção 5: todas as rotas autenticadas como A tentando dados da B (403/404),
+// rotas do Master fechadas para lojistas e toda ação do Master auditada.
+type Linha = Record<string, unknown>;
+const A = SEMENTE.lojas.aurora.id;
+const B = SEMENTE.lojas.brisa.id;
+const donoA = SEMENTE.lojistas.donoAurora.id;
+const operadorA = SEMENTE.lojistas.operadorAurora.id;
+const admin = SEMENTE.equipe.administrador.id;
+const suporte = SEMENTE.equipe.suporte.id;
+const inativo = SEMENTE.equipe.administradorInativo.id;
+const financeiro = SEMENTE.equipe.financeiro.id;
+const somenteLeitura = SEMENTE.equipe.somenteLeitura.id;
+
+interface Rota {
+  metodo: string;
+  caminho: string;
+  acesso: TipoAcesso | 'publica' | null;
+  guards: unknown[];
+}
+
+let app: NestFastifyApplication;
+let poolPlataforma: pg.Pool;
+let idAuditoriaDeB: string;
+
+/** Lista as rotas a partir dos controllers registrados: rota nova entra sozinha nos testes. */
+function rotasRegistradas(): Rota[] {
+  const reflector = app.get(Reflector);
+  const rotas: Rota[] = [];
+  for (const modulo of app.get(ModulesContainer).values()) {
+    for (const { metatype } of modulo.controllers.values()) {
+      if (!metatype) continue;
+      const controller = metatype as new (...args: never[]) => object;
+      const base = String(Reflect.getMetadata(PATH_METADATA, controller) ?? '');
+      const prototipo = controller.prototype as Record<string, unknown>;
+      for (const nome of Object.getOwnPropertyNames(prototipo)) {
+        const handler = prototipo[nome];
+        if (nome === 'constructor' || typeof handler !== 'function') continue;
+        const caminho = Reflect.getMetadata(PATH_METADATA, handler) as string | undefined;
+        if (caminho === undefined) continue;
+        const metodo = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as number];
+        const alvos = [handler, controller];
+        const acesso = reflector.getAllAndOverride<boolean>(METADADO_PUBLICA, alvos)
+          ? 'publica'
+          : (reflector.getAllAndOverride<TipoAcesso | undefined>(METADADO_TIPO_ACESSO, alvos) ??
+            null);
+        rotas.push({
+          metodo: metodo!,
+          caminho: `/${[base, caminho].filter((p) => p && p !== '/').join('/')}`.replace(
+            /\/+/g,
+            '/',
+          ),
+          acesso,
+          guards: [
+            ...((Reflect.getMetadata(GUARDS_METADATA, controller) as unknown[] | undefined) ?? []),
+            ...((Reflect.getMetadata(GUARDS_METADATA, handler) as unknown[] | undefined) ?? []),
+          ],
+        });
+      }
+    }
+  }
+  return rotas;
+}
+
+/** Negações de lojista gravadas na auditoria da plataforma para um x-request-id. */
+async function negacaoDaRequisicao(requestId: string): Promise<Linha[]> {
+  const { rows } = await naLoja(poolPlataforma, null, (c) =>
+    c.query<Linha>(
+      `select ator_tipo, ator_id, alvo, dados from auditoria_plataforma
+        where acao = 'acesso.negado' and request_id = $1`,
+      [requestId],
+    ),
+  );
+  return rows;
+}
+
+function novoRequestId(): string {
+  return `teste-${randomUUID()}`;
+}
+
+function preencher(caminho: string, id: string): string {
+  return caminho.replace(/:[a-zA-Z]+/g, id);
+}
+
+beforeAll(async () => {
+  app = await criarApp();
+  poolPlataforma = new pg.Pool({ connectionString: inject('bancoE2E').urlPlataforma, max: 2 });
+  // Uma ação da equipe na loja A (para o histórico) e um id de registro da loja B.
+  await naLoja(poolPlataforma, A, (c) =>
+    c.query<Linha>(
+      `insert into auditoria_loja (tenant_id, ator_tipo, ator_id, acao) values ($1, 'equipe', $2, 'frete.configurado')`,
+      [A, suporte],
+    ),
+  );
+  idAuditoriaDeB = await naLoja(poolPlataforma, B, async (c) => {
+    const { rows } = await c.query<{ id: string }>('select id from auditoria_loja limit 1');
+    return rows[0]!.id;
+  });
+});
+
+afterAll(async () => {
+  await app?.close();
+  await poolPlataforma?.end();
+});
+
+describe('isolamento: rotas da API', () => {
+  it('toda rota declara o acesso (@Publica, @AcessoLojista ou @AcessoEquipe)', () => {
+    const rotas = rotasRegistradas();
+    expect(rotas.length).toBeGreaterThan(5);
+    expect(rotas.filter((r) => r.acesso === null)).toEqual([]);
+  });
+
+  it('toda rota de lojista ou equipe tem o guard correspondente (não só o metadado)', () => {
+    const esperado = { lojista: GuardLojista, equipe: GuardEquipe } as const;
+    const semGuard = rotasRegistradas()
+      .filter((r) => r.acesso === 'lojista' || r.acesso === 'equipe')
+      .filter((r) => !r.guards.includes(esperado[r.acesso as TipoAcesso]))
+      .map((r) => `${r.metodo} ${r.caminho}`);
+    expect(semGuard).toEqual([]);
+  });
+
+  it('sem autenticação, toda rota não pública responde 401', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso !== 'publica')) {
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, B),
+      });
+      expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
+    }
+  });
+
+  it('lojista de A pedindo a loja B em qualquer rota do painel recebe 403, auditado', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+      const requestId = novoRequestId();
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, idAuditoriaDeB),
+        headers: { ...comoLojista(donoA, B), 'x-request-id': requestId },
+      });
+      const rotulo = `${rota.metodo} ${rota.caminho}`;
+      expect(resposta.statusCode, rotulo).toBe(403);
+      expect(await negacaoDaRequisicao(requestId), rotulo).toEqual([
+        {
+          ator_tipo: 'lojista',
+          ator_id: donoA,
+          alvo: rotulo,
+          dados: { motivo: 'sem_vinculo', loja_pedida: B },
+        },
+      ]);
+    }
+  });
+
+  it('lojista de A na própria loja, com ids da B, recebe 404 e nunca dado da B', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, idAuditoriaDeB),
+        headers: comoLojista(donoA, A),
+      });
+      const rotulo = `${rota.metodo} ${rota.caminho}`;
+      if (rota.caminho.includes(':')) {
+        expect(resposta.statusCode, rotulo).toBe(404);
+      } else {
+        expect(resposta.statusCode, rotulo).toBe(200);
+        expect(resposta.body, rotulo).not.toContain(B);
+      }
+    }
+  });
+
+  it('loja inválida no cabeçalho responde 400 com mensagem genérica', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/loja',
+      headers: comoLojista(donoA, 'nao-e-uuid'),
+    });
+    expect(resposta.statusCode).toBe(400);
+    expect(resposta.body).not.toMatch(/uuid|postgres|syntax/i);
+  });
+
+  it('lojista nas rotas do Master recebe 403, e a negação fica auditada', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'equipe')) {
+      const requestId = novoRequestId();
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, A),
+        headers: { ...comoLojista(donoA, A), 'x-request-id': requestId },
+      });
+      const rotulo = `${rota.metodo} ${rota.caminho}`;
+      expect(resposta.statusCode, rotulo).toBe(403);
+      expect(await negacaoDaRequisicao(requestId), rotulo).toMatchObject([
+        { ator_tipo: 'lojista', ator_id: donoA, dados: { motivo: 'nao_e_equipe' } },
+      ]);
+    }
+  });
+
+  it('equipe nas rotas do painel do lojista recebe 403', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/loja',
+      headers: { ...comoEquipe(admin), 'x-loja': A },
+    });
+    expect(resposta.statusCode).toBe(403);
+  });
+
+  it('operador não vê o histórico da loja (permissão do papel), auditado', async () => {
+    const requestId = novoRequestId();
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/auditoria',
+      headers: { ...comoLojista(operadorA, A), 'x-request-id': requestId },
+    });
+    expect(resposta.statusCode).toBe(403);
+    expect(await negacaoDaRequisicao(requestId)).toMatchObject([
+      { ator_id: operadorA, dados: { motivo: 'sem_permissao', loja_pedida: A } },
+    ]);
+  });
+
+  it('no histórico, a equipe aparece só como "equipe de suporte", sem id', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/auditoria',
+      headers: comoLojista(donoA, A),
+    });
+    expect(resposta.statusCode).toBe(200);
+    const { itens } = listaAuditoriaRespostaSchema.parse(resposta.json());
+    const daEquipe = itens.find((i) => i.acao === 'frete.configurado');
+    expect(daEquipe).toMatchObject({ autor: 'equipe_suporte', autorId: null });
+    expect(resposta.body).not.toContain(suporte);
+  });
+});
+
+describe('Master: lojas', () => {
+  const documento = '52998224725';
+
+  async function cadastrar(subdominio: string, quem: string = admin) {
+    return app.inject({
+      method: 'POST',
+      url: '/master/lojas',
+      headers: comoEquipe(quem),
+      payload: { nome: 'Loja de Teste', subdominio, documento },
+    });
+  }
+
+  it('administrador cadastra a loja como pendente, com auditoria na própria loja', async () => {
+    const subdominio = `teste-${randomUUID().slice(0, 8)}`;
+    const resposta = await cadastrar(subdominio);
+    expect(resposta.statusCode).toBe(201);
+    const loja = lojaRespostaSchema.parse(resposta.json());
+    expect(loja).toMatchObject({
+      subdominio,
+      status: 'pendente',
+      ativadaEm: null,
+      documentoMascarado: '***.982.247-**',
+    });
+    expect(resposta.body).not.toContain(documento);
+
+    const { rows } = await naLoja(poolPlataforma, loja.id, (c) =>
+      c.query<Linha>('select ator_tipo, ator_id, acao, dados, request_id from auditoria_loja'),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ator_tipo: 'equipe', ator_id: admin, acao: 'loja.cadastrada' });
+    expect(rows[0]!.request_id).toBeTruthy();
+    expect(JSON.stringify(rows[0]!.dados)).not.toContain(documento);
+  });
+
+  it('subdomínio repetido responde 409; reservado ou inválido, 400', async () => {
+    expect((await cadastrar('aurora')).statusCode).toBe(409);
+    expect((await cadastrar('painel')).statusCode).toBe(400);
+    expect((await cadastrar('Não Vale')).statusCode).toBe(400);
+  });
+
+  it('suporte e usuário inativo não cadastram (403), e a negação fica auditada', async () => {
+    expect((await cadastrar(`teste-${randomUUID().slice(0, 8)}`, suporte)).statusCode).toBe(403);
+    expect((await cadastrar(`teste-${randomUUID().slice(0, 8)}`, inativo)).statusCode).toBe(403);
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select ator_id, dados from auditoria_plataforma where acao = 'acesso.negado' and ator_id = any($1)`,
+        [[suporte, inativo]],
+      ),
+    );
+    expect(rows.map((r) => r.dados)).toEqual(
+      expect.arrayContaining([{ motivo: 'sem_permissao' }, { motivo: 'usuario_inativo' }]),
+    );
+  });
+
+  it('ativar é idempotente, mesmo em paralelo: um único evento loja.ativada no outbox', async () => {
+    const criada = lojaRespostaSchema.parse(
+      (await cadastrar(`teste-${randomUUID().slice(0, 8)}`)).json(),
+    );
+    const respostas = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        app.inject({
+          method: 'POST',
+          url: `/master/lojas/${criada.id}/ativar`,
+          headers: comoEquipe(admin),
+        }),
+      ),
+    );
+    for (const resposta of respostas) {
+      expect(resposta.statusCode).toBe(200);
+      expect(lojaRespostaSchema.parse(resposta.json()).status).toBe('ativa');
+      expect(resposta.body).not.toContain(documento);
+    }
+    const eventos = await naLoja(poolPlataforma, criada.id, async (c) => {
+      const { rows } = await c.query<Linha>(`select tipo, agregado_id from outbox_eventos`);
+      return rows;
+    });
+    expect(eventos).toEqual([{ tipo: 'loja.ativada', agregado_id: criada.id }]);
+    const ativacoes = await naLoja(poolPlataforma, criada.id, async (c) => {
+      const { rows } = await c.query<Linha>(
+        `select dados from auditoria_loja where acao = 'loja.ativada'`,
+      );
+      return rows;
+    });
+    expect(ativacoes).toHaveLength(1);
+  });
+
+  it('ativar loja inexistente responde 404; id inválido, 400', async () => {
+    const inexistente = await app.inject({
+      method: 'POST',
+      url: `/master/lojas/${randomUUID()}/ativar`,
+      headers: comoEquipe(admin),
+    });
+    expect(inexistente.statusCode).toBe(404);
+    const invalido = await app.inject({
+      method: 'POST',
+      url: '/master/lojas/abc/ativar',
+      headers: comoEquipe(admin),
+    });
+    expect(invalido.statusCode).toBe(400);
+  });
+
+  it('busca por documento mascara o CPF e audita sem guardar o termo buscado', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/master/lojas?busca=${documento}`,
+      headers: comoEquipe(suporte),
+    });
+    expect(resposta.statusCode).toBe(200);
+    const lista = listaLojasRespostaSchema.parse(resposta.json());
+    expect(lista.total).toBeGreaterThan(0);
+    expect(resposta.body).not.toContain(documento);
+    expect(lista.itens[0]!.documentoMascarado).toBe('***.982.247-**');
+
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select dados from auditoria_plataforma where acao = 'lojas.listadas' and ator_id = $1`,
+        [suporte],
+      ),
+    );
+    expect(rows.at(-1)!.dados).toMatchObject({ busca_tipo: 'documento' });
+    expect(JSON.stringify(rows)).not.toContain(documento);
+  });
+
+  it('detalhe traz o CPF mascarado (CNPJ inteiro) e fica auditado', async () => {
+    const comCpf = lojaRespostaSchema.parse(
+      (await cadastrar(`teste-${randomUUID().slice(0, 8)}`)).json(),
+    );
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/master/lojas/${comCpf.id}`,
+      headers: comoEquipe(admin),
+    });
+    expect(resposta.statusCode).toBe(200);
+    expect(lojaRespostaSchema.parse(resposta.json()).documentoMascarado).toBe('***.982.247-**');
+    expect(resposta.body).not.toContain(documento);
+
+    const comCnpj = await app.inject({
+      method: 'GET',
+      url: `/master/lojas/${A}`,
+      headers: comoEquipe(suporte),
+    });
+    expect(lojaRespostaSchema.parse(comCnpj.json()).documentoMascarado).toBe('11.222.333/0001-81');
+
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select 1 from auditoria_plataforma where acao = 'loja.consultada' and alvo = $1 and ator_id = $2`,
+        [`loja:${A}`, suporte],
+      ),
+    );
+    expect(rows.length).toBeGreaterThan(0);
+  });
+
+  it('administrador e financeiro revelam o documento completo, com auditoria sem o documento', async () => {
+    const loja = lojaRespostaSchema.parse(
+      (await cadastrar(`teste-${randomUUID().slice(0, 8)}`)).json(),
+    );
+    for (const quem of [admin, financeiro]) {
+      const resposta = await app.inject({
+        method: 'GET',
+        url: `/master/lojas/${loja.id}/documento`,
+        headers: comoEquipe(quem),
+      });
+      expect(resposta.statusCode).toBe(200);
+      expect(resposta.headers['cache-control']).toBe('no-store');
+      expect(documentoLojaRespostaSchema.parse(resposta.json())).toEqual({ documento });
+    }
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select ator_id, dados from auditoria_plataforma where acao = 'loja.documento_revelado' and alvo = $1`,
+        [`loja:${loja.id}`],
+      ),
+    );
+    expect(rows.map((r) => r.ator_id).sort()).toEqual([admin, financeiro].sort());
+    expect(JSON.stringify(rows)).not.toContain(documento);
+  });
+
+  it('suporte e somente_leitura não revelam o documento (403), e a negação fica auditada', async () => {
+    for (const quem of [suporte, somenteLeitura]) {
+      const resposta = await app.inject({
+        method: 'GET',
+        url: `/master/lojas/${A}/documento`,
+        headers: comoEquipe(quem),
+      });
+      expect(resposta.statusCode).toBe(403);
+      expect(resposta.body).not.toContain(SEMENTE.lojas.aurora.documento);
+    }
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select ator_id from auditoria_plataforma
+          where acao = 'acesso.negado' and alvo = 'GET /master/lojas/:id/documento' and ator_id = any($1)`,
+        [[suporte, somenteLeitura]],
+      ),
+    );
+    expect(new Set(rows.map((r) => r.ator_id))).toEqual(new Set([suporte, somenteLeitura]));
+  });
+
+  it('revelar documento de loja inexistente responde 404 (auditado); id inválido, 400', async () => {
+    const id = randomUUID();
+    const inexistente = await app.inject({
+      method: 'GET',
+      url: `/master/lojas/${id}/documento`,
+      headers: comoEquipe(financeiro),
+    });
+    expect(inexistente.statusCode).toBe(404);
+    const invalido = await app.inject({
+      method: 'GET',
+      url: '/master/lojas/abc/documento',
+      headers: comoEquipe(financeiro),
+    });
+    expect(invalido.statusCode).toBe(400);
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<Linha>(
+        `select dados from auditoria_plataforma where acao = 'loja.documento_revelado' and alvo = $1`,
+        [`loja:${id}`],
+      ),
+    );
+    expect(rows).toEqual([{ dados: { total: 0 } }]);
+  });
+});
+
+// Decisão de 15/12/2026 (doc 0002): loja suspensa bloqueia o painel; pendente continua acessível.
+describe('painel: status da loja', () => {
+  const lojista = randomUUID();
+  const intruso = randomUUID();
+  let loja: string;
+
+  async function criarLoja(status: 'pendente' | 'suspensa'): Promise<string> {
+    const sufixo = randomUUID().slice(0, 8);
+    const { rows } = await poolPlataforma.query<{ id: string }>(
+      `insert into tenants (nome, subdominio, documento, status) values ($1, $2, '52998224725', $3) returning id`,
+      [`Loja ${status}`, `status-${sufixo}`, status],
+    );
+    const id = rows[0]!.id;
+    await naLoja(poolPlataforma, id, (c) =>
+      c.query(`insert into membros_loja (tenant_id, usuario_id, papel) values ($1, $2, 'dono')`, [
+        id,
+        lojista,
+      ]),
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    for (const [id, nome] of [
+      [lojista, 'Dono status'],
+      [intruso, 'Intruso status'],
+    ] as const) {
+      await poolPlataforma.query(
+        'insert into usuarios_lojista (id, nome, email) values ($1, $2, $3)',
+        [id, nome, `${id}@teste.local`],
+      );
+    }
+    loja = await criarLoja('suspensa');
+  });
+
+  it('dono de loja suspensa recebe 403 "Loja suspensa." em toda rota do painel', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+      const requestId = novoRequestId();
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, randomUUID()),
+        headers: { ...comoLojista(lojista, loja), 'x-request-id': requestId },
+      });
+      const rotulo = `${rota.metodo} ${rota.caminho}`;
+      expect(resposta.statusCode, rotulo).toBe(403);
+      expect(resposta.json<{ message: string }>().message, rotulo).toBe('Loja suspensa.');
+      expect(await negacaoDaRequisicao(requestId), rotulo).toMatchObject([
+        { ator_id: lojista, dados: { motivo: 'loja_suspensa', loja_pedida: loja } },
+      ]);
+    }
+  });
+
+  it('quem não é da loja suspensa recebe o 403 genérico (não descobre a suspensão)', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/loja',
+      headers: comoLojista(intruso, loja),
+    });
+    expect(resposta.statusCode).toBe(403);
+    expect(resposta.body).not.toContain('suspensa');
+  });
+
+  it('loja pendente continua acessível ao dono', async () => {
+    const pendente = await criarLoja('pendente');
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/painel/loja',
+      headers: comoLojista(lojista, pendente),
+    });
+    expect(resposta.statusCode).toBe(200);
+    expect(lojaPainelRespostaSchema.parse(resposta.json())).toMatchObject({
+      id: pendente,
+      status: 'pendente',
+    });
+  });
+});

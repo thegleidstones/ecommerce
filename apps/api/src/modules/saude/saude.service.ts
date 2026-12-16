@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type {
   EstadoDependencia,
   SaudeProntoResposta,
@@ -6,7 +6,8 @@ import type {
   Servico,
 } from '@ecommerce/contratos';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
-import { POOL_PG } from '../../infra/banco/banco.module.js';
+import { POOL_PG } from '../../infra/banco/pool-app.js';
+import { POOL_PLATAFORMA } from '../../infra/banco/pool-plataforma.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import { EstadoProcesso } from './estado-processo.service.js';
 
@@ -31,6 +32,10 @@ export class SaudeService {
     @Inject(POOL_PG) private readonly banco: ConsultaBanco,
     @Inject(REDIS) private readonly redis: PingRedis,
     private readonly estado: EstadoProcesso,
+    /** Só na API (módulo Master); null no worker. */
+    @Optional()
+    @Inject(POOL_PLATAFORMA)
+    private readonly bancoPlataforma: ConsultaBanco | null = null,
   ) {}
 
   vivo(): SaudeVivoResposta {
@@ -39,7 +44,9 @@ export class SaudeService {
 
   async pronto(): Promise<SaudeProntoResposta> {
     const [postgres, redis] = await Promise.all([
-      this.medir('postgres', () => this.banco.query('select 1')),
+      this.medir('postgres', () =>
+        Promise.all([this.banco.query('select 1'), this.bancoPlataforma?.query('select 1')]),
+      ),
       this.medir('redis', () => this.redis.ping()),
     ]);
     const encerrando = this.estado.encerrando;

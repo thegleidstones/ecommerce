@@ -42,3 +42,7 @@ minimumReleaseAgeExclude:
 allowBuilds:
   '@swc/core': true
   esbuild: true
+  # Dependências do Testcontainers (só testes): os binários nativos são opcionais, sem scripts.
+  cpu-features: false
+  protobufjs: false
+  ssh2: false

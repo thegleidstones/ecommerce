@@ -50,7 +50,8 @@ Node 26 LTS e pnpm 12 (versão fixada em `packageManager`). Pacotes com escopo `
 - Variáveis: copie `apps/api/.env.example` para `apps/api/.env` e `apps/painel/.env.example` para `apps/painel/.env.local`.
 - Desenvolvimento: `pnpm --filter @ecommerce/api dev` (porta 3000), `pnpm --filter @ecommerce/api dev:worker`, `pnpm --filter @ecommerce/painel dev` (porta 3001).
 - Verificar: `pnpm turbo run lint typecheck test build` (só o que mudou: `--filter=...[origin/main]`). Formatação: `pnpm format:check`.
-- Testes e2e (precisam do compose no ar): `pnpm --filter @ecommerce/api test:e2e` com `DATABASE_URL` e `REDIS_URL` definidas.
+- Testes e2e (inclui a suíte de isolamento entre lojas): `pnpm --filter @ecommerce/api test:e2e` com `REDIS_URL` definida e o Docker no ar (o Postgres sobe pelo Testcontainers).
+- Dados de exemplo (lojas Aurora e Brisa): `pnpm --filter @ecommerce/api db:seed`. Decisões do núcleo multi-tenant em `docs/decisoes/0002-nucleo-multitenant.md`.
 - Réplicas: `docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2` em `infra/`, depois a fumaça com `API_URL_EXTERNA=http://api.localhost:8080`.
 - Migrações (Drizzle, papel `migrador`, etapa separada do deploy): `pnpm --filter @ecommerce/api db:generate` e `db:migrate`.
 

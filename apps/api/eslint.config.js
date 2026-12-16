@@ -1,9 +1,98 @@
 import { configBase } from '@ecommerce/config/eslint/base';
 import { defineConfig } from 'eslint/config';
 
-export default defineConfig(configBase(import.meta.dirname), {
-  rules: {
-    // Classes de módulo do NestJS são vazias por definição.
-    '@typescript-eslint/no-extraneous-class': 'off',
+// Item 8 da suíte de isolamento: SQL cru só com aprovação. O driver "pg" fica restrito a
+// src/infra/banco; sql.raw e definir a loja fora da transação são proibidos em todo src
+// (uma exceção exige eslint-disable com justificativa, visível na revisão).
+const sqlProibido = [
+  {
+    selector: "MemberExpression[object.name='sql'][property.name='raw']",
+    message: 'sql.raw é SQL cru: exige aprovação na revisão.',
   },
-});
+  {
+    selector: 'Literal[value=/set_config|app\\.tenant_id/i]',
+    message: 'A loja só é definida em src/infra/banco/transacao.ts (BancoLoja/BancoPlataforma).',
+  },
+  {
+    selector: 'TemplateElement[value.raw=/set_config|app\\.tenant_id/i]',
+    message: 'A loja só é definida em src/infra/banco/transacao.ts (BancoLoja/BancoPlataforma).',
+  },
+  {
+    selector: 'Literal[value=/\\bSET\\s+(SESSION\\s+)?app\\./i]',
+    message:
+      'SET app.* vale para a sessão inteira. A loja é definida por BancoLoja/BancoPlataforma.',
+  },
+  {
+    selector: 'TemplateElement[value.raw=/\\bSET\\s+(SESSION\\s+)?app\\./i]',
+    message:
+      'SET app.* vale para a sessão inteira. A loja é definida por BancoLoja/BancoPlataforma.',
+  },
+];
+
+const semDriver = {
+  name: 'pg',
+  message: 'Acesso ao banco só por BancoLoja (ou BancoPlataforma no Master), em src/infra/banco.',
+};
+const semPool = {
+  group: ['**/infra/banco/pool-app*', '**/infra/banco/transacao*'],
+  message:
+    'Consultas de loja só por BancoLoja (o pool e a transação crua ficam em src/infra/banco).',
+};
+const semPlataforma = {
+  group: ['**/infra/plataforma/*', '**/infra/banco/pool-plataforma*'],
+  message: 'O papel "plataforma" é exclusivo dos módulos do Master (src/modules/master-*).',
+};
+
+export default defineConfig(
+  configBase(import.meta.dirname),
+  {
+    rules: {
+      // Classes de módulo do NestJS são vazias por definição.
+      '@typescript-eslint/no-extraneous-class': 'off',
+    },
+  },
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: [semDriver], patterns: [semPool, semPlataforma] },
+      ],
+      'no-restricted-syntax': ['error', ...sqlProibido],
+    },
+  },
+  {
+    // Master pode usar o papel "plataforma" (não o pool do app nem o driver).
+    files: ['src/modules/master-*/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [semDriver], patterns: [semPool] }],
+    },
+  },
+  {
+    // A saúde confere os pools, mas não usa o driver diretamente.
+    files: ['src/modules/saude/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [semDriver] }],
+    },
+  },
+  {
+    // Camada de banco e da plataforma: onde o driver e o pool da plataforma vivem.
+    files: ['src/infra/banco/**/*.ts', 'src/infra/plataforma/**/*.ts'],
+    rules: {
+      'no-restricted-imports': 'off',
+    },
+  },
+  {
+    // Único lugar que define a loja na transação.
+    files: ['src/infra/banco/transacao.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...sqlProibido.filter((r) => !/set_config\|app/.test(r.selector)),
+      ],
+    },
+  },
+);

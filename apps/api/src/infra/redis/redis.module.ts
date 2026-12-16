@@ -6,7 +6,7 @@ export const REDIS = Symbol('REDIS');
 
 /**
  * Cliente Redis de uso geral (cache, sessões, contadores). As filas BullMQ terão conexões próprias.
- * Toda chave carrega a loja: `loja:{tenantId}:...`.
+ * Toda chave de dado de loja carrega a loja: use chaveRedisDaLoja (`tenant:{id}:...`).
  */
 @Global()
 @Module({

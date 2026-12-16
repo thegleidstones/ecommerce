@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { setTimeout as esperar } from 'node:timers/promises';
 import type { DynamicModule } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -6,6 +5,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import type { Servico } from '@ecommerce/contratos';
 import type { Logger } from 'pino';
 import { carregarConfiguracao, type Configuracao } from './config/configuracao.js';
+import { opcoesFastify } from './infra/http/opcoes-fastify.js';
 import { criarLogger, LoggerPino } from './infra/logs/logger.js';
 import { EstadoProcesso } from './modules/saude/estado-processo.service.js';
 
@@ -19,8 +19,7 @@ export async function iniciar(
 
   const adaptador = new FastifyAdapter({
     loggerInstance: logger,
-    requestIdHeader: 'x-request-id',
-    genReqId: () => randomUUID(),
+    ...opcoesFastify(configuracao),
   });
   const app = await NestFactory.create<NestFastifyApplication>(
     criarModulo(configuracao),

@@ -1,0 +1,56 @@
+import { z } from 'zod';
+
+/** Papéis da equipe da plataforma (painel Master). */
+export const papelEquipeSchema = z.enum([
+  'administrador',
+  'suporte',
+  'financeiro',
+  'somente_leitura',
+]);
+export type PapelEquipe = z.infer<typeof papelEquipeSchema>;
+
+/** Papéis de quem trabalha numa loja (painel do lojista). O vínculo é por loja. */
+export const papelLojistaSchema = z.enum(['dono', 'gerente', 'operador', 'somente_leitura']);
+export type PapelLojista = z.infer<typeof papelLojistaSchema>;
+
+/**
+ * `lojas.documento.ler`: ver o CPF completo do lojista (GET /master/lojas/:id/documento).
+ * Separada de `lojas.ler` por minimização da LGPD: as demais respostas trazem o documento mascarado.
+ */
+export const permissoesEquipe = [
+  'lojas.ler',
+  'lojas.cadastrar',
+  'lojas.ativar',
+  'lojas.documento.ler',
+] as const;
+export type PermissaoEquipe = (typeof permissoesEquipe)[number];
+
+export const permissoesLojista = ['loja.ler', 'auditoria.ler'] as const;
+export type PermissaoLojista = (typeof permissoesLojista)[number];
+
+/** Papéis fixos: o banco guarda só o papel; o que cada um pode fazer fica aqui. */
+export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
+  Record<PapelEquipe, readonly PermissaoEquipe[]>
+> = {
+  administrador: ['lojas.ler', 'lojas.cadastrar', 'lojas.ativar', 'lojas.documento.ler'],
+  suporte: ['lojas.ler'],
+  financeiro: ['lojas.ler', 'lojas.documento.ler'],
+  somente_leitura: ['lojas.ler'],
+};
+
+export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
+  Record<PapelLojista, readonly PermissaoLojista[]>
+> = {
+  dono: ['loja.ler', 'auditoria.ler'],
+  gerente: ['loja.ler', 'auditoria.ler'],
+  operador: ['loja.ler'],
+  somente_leitura: ['loja.ler'],
+};
+
+export function equipePode(papel: PapelEquipe, permissao: PermissaoEquipe): boolean {
+  return PERMISSOES_POR_PAPEL_EQUIPE[papel].includes(permissao);
+}
+
+export function lojistaPode(papel: PapelLojista, permissao: PermissaoLojista): boolean {
+  return PERMISSOES_POR_PAPEL_LOJISTA[papel].includes(permissao);
+}

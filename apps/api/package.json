@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsc -p tsconfig.build.json && node --env-file-if-exists=.env dist/infra/banco/semente/executar.js"
   },
   "dependencies": {
     "@ecommerce/contratos": "workspace:*",
@@ -22,6 +23,7 @@
     "@nestjs/core": "12.7.0",
     "@nestjs/platform-fastify": "12.7.0",
     "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
     "ioredis": "6.2.0",
     "pg": "8.23.1",
     "pino": "10.4.0",
@@ -33,11 +35,13 @@
     "@ecommerce/config": "workspace:*",
     "@nestjs/testing": "12.7.0",
     "@swc/core": "1.16.31",
+    "@testcontainers/postgresql": "12.2.3",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "concurrently": "10.1.0",
     "drizzle-kit": "0.31.11",
     "eslint": "10.17.0",
+    "testcontainers": "12.2.3",
     "typescript": "6.0.3",
     "unplugin-swc": "2.0.0",
     "vitest": "5.1.2"

@@ -1,8 +1,13 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { ConfiguracaoModule } from './config/configuracao.module.js';
 import type { Configuracao } from './config/configuracao.js';
+import { AuthModule } from './infra/auth/auth.module.js';
 import { BancoModule } from './infra/banco/banco.module.js';
+import { ContextoModule } from './infra/contexto/contexto.module.js';
+import { ErrosModule } from './infra/erros/erros.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
+import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
+import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 
 /** Módulo raiz da API (HTTP). Módulos de domínio entram aqui. */
@@ -13,9 +18,14 @@ export class AppModule {
       module: AppModule,
       imports: [
         ConfiguracaoModule.registrar(configuracao),
+        ContextoModule,
+        ErrosModule,
         BancoModule,
         RedisModule,
+        AuthModule,
         SaudeModule.registrar('api'),
+        MasterLojasModule,
+        PainelLojaModule,
       ],
     };
   }

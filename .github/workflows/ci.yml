@@ -20,17 +20,9 @@ jobs:
     name: Lint, tipos, testes e build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # O Postgres dos testes e2e sobe pelo Testcontainers (apps/api/test/global-setup.ts), com o
+    # mesmo script de papéis do compose (infra/postgres/init/01-papeis.sh).
     services:
-      postgres:
-        image: postgres:18.7-alpine
-        env:
-          POSTGRES_DB: ecommerce
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres_ci
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s
-          --health-timeout 3s --health-retries 10
       redis:
         image: redis:8.6.10-alpine
         ports: ['6379:6379']
@@ -38,7 +30,6 @@ jobs:
           --health-cmd "redis-cli ping" --health-interval 5s
           --health-timeout 3s --health-retries 10
     env:
-      DATABASE_URL: postgres://app:app_ci@localhost:5432/ecommerce
       REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v5
@@ -53,16 +44,6 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-
-      - name: Criar papéis do banco (mesmo script do docker compose)
-        env:
-          PGHOST: localhost
-          PGPASSWORD: postgres_ci
-          POSTGRES_USER: postgres
-          POSTGRES_DB: ecommerce
-          APP_DB_PASSWORD: app_ci
-          MIGRATOR_DB_PASSWORD: migrador_ci
-        run: sh infra/postgres/init/01-papeis.sh
 
       - name: Definir o que mudou
         id: filtro

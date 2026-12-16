@@ -1,14 +1,26 @@
 import type { LoggerService } from '@nestjs/common';
 import type { Servico } from '@ecommerce/contratos';
-import { pino, type Logger } from 'pino';
+import { pino, type DestinationStream, type Logger } from 'pino';
 import type { Configuracao } from '../../config/configuracao.js';
+import { armazenamentoContexto } from '../contexto/contexto.js';
 
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
-export function criarLogger(configuracao: Configuracao, servico: Servico): Logger {
-  return pino({
+export function criarLogger(
+  configuracao: Pick<Configuracao, 'LOG_LEVEL' | 'APP_VERSION'>,
+  servico: Servico,
+  destino?: DestinationStream,
+): Logger {
+  const opcoes: pino.LoggerOptions = {
     level: configuracao.LOG_LEVEL,
     base: { servico, versao: configuracao.APP_VERSION },
     timestamp: pino.stdTimeFunctions.isoTime,
+    // Loja e requisição do contexto em todo log emitido dentro dele.
+    mixin() {
+      const contexto = armazenamentoContexto.getStore();
+      return contexto
+        ? { request_id: contexto.requestId, tenant_id: contexto.tenantId ?? undefined }
+        : {};
+    },
     redact: {
       paths: [
         'req.headers.authorization',
@@ -18,10 +30,23 @@ export function criarLogger(configuracao: Configuracao, servico: Servico): Logge
         '*.password',
         '*.token',
         '*.segredo',
+        'email',
+        '*.email',
+        'documento',
+        '*.documento',
+        '*.DATABASE_URL',
+        '*.PLATAFORMA_DATABASE_URL',
+        '*.MIGRATOR_DATABASE_URL',
+        '*.REDIS_URL',
+        '*.APP_DB_PASSWORD',
+        '*.PLATAFORMA_DB_PASSWORD',
+        '*.SISTEMA_DB_PASSWORD',
+        '*.MIGRATOR_DB_PASSWORD',
       ],
       censor: '[oculto]',
     },
-  });
+  };
+  return destino ? pino(opcoes, destino) : pino(opcoes);
 }
 
 type Nivel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
