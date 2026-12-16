@@ -59,7 +59,37 @@ services:
       timeout: 3s
       retries: 10
 
+  # Armazenamento de arquivos local, compatível com S3 (o R2 em produção).
+  # Console não publicado; o acesso de administração fica só na rede interna (minio-init).
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+    command: ['server', '/data', '--address', ':9000', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_root_dev}
+      # Origens do painel que enviam arquivos direto ao armazenamento (PUT assinado).
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:3001,http://painel.localhost:${PROXY_PORT:-8080}
+      MINIO_BROWSER: 'off'
+    ports:
+      - '${MINIO_PORT:-9000}:9000'
+    volumes:
+      - minio-dados:/data
+
+  # Cria o bucket, a leitura anônima de publico/* e o usuário da API. Roda e termina.
+  minio-init:
+    build: ./minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_root_dev}
+      ARMAZENAMENTO_BUCKET: ${ARMAZENAMENTO_BUCKET:-ecommerce-dev}
+      ARMAZENAMENTO_CHAVE_ACESSO: ${ARMAZENAMENTO_CHAVE_ACESSO:-api_ecommerce}
+      ARMAZENAMENTO_CHAVE_SECRETA: ${ARMAZENAMENTO_CHAVE_SECRETA:-armazenamento_dev}
+    depends_on:
+      - minio
+    restart: on-failure:3
+
 volumes:
+  minio-dados:
   postgres-dados:
   redis-dados:
   typesense-dados:

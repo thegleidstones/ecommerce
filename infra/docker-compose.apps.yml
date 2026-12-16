@@ -12,6 +12,13 @@ x-ambiente-api: &ambiente-api
   REDIS_URL: redis://redis:6379
   CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://master.localhost:${PROXY_PORT:-8080},http://localhost:3001,http://localhost:3002
   SHUTDOWN_DELAY_MS: '3000'
+  # Armazenamento (MinIO do compose). A URL assinada usa o endereço público (o host entra na assinatura).
+  ARMAZENAMENTO_ENDPOINT: http://minio:9000
+  ARMAZENAMENTO_ENDPOINT_PUBLICO: http://armazenamento.localhost:${PROXY_PORT:-8080}
+  ARMAZENAMENTO_BUCKET: ${ARMAZENAMENTO_BUCKET:-ecommerce-dev}
+  ARMAZENAMENTO_CHAVE_ACESSO: ${ARMAZENAMENTO_CHAVE_ACESSO:-api_ecommerce}
+  ARMAZENAMENTO_CHAVE_SECRETA: ${ARMAZENAMENTO_CHAVE_SECRETA:-armazenamento_dev}
+  IMAGENS_URL_PUBLICA: http://armazenamento.localhost:${PROXY_PORT:-8080}/${ARMAZENAMENTO_BUCKET:-ecommerce-dev}
   # Só o proxy do compose (rede interna do Docker) pode informar o IP do cliente.
   TRUST_PROXY: uniquelocal
 
@@ -69,3 +76,4 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:
       - api
+      - minio

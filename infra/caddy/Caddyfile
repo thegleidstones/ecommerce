@@ -5,6 +5,14 @@
 	admin off
 }
 
+# Armazenamento local (MinIO): o Host chega intacto, pois entra na assinatura das URLs.
+http://armazenamento.localhost {
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy minio:9000
+}
+
 http://api.localhost {
 	reverse_proxy {
 		dynamic a {

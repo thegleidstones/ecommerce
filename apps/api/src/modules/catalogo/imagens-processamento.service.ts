@@ -1,0 +1,209 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  LARGURAS_IMAGEM,
+  TAMANHO_MAXIMO_IMAGEM_BYTES,
+  type LarguraImagem,
+} from '@ecommerce/contratos';
+import { UnrecoverableError } from 'bullmq';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import sharp, { type Metadata } from 'sharp';
+import { ARMAZENAMENTO, type Armazenamento } from '../../infra/armazenamento/armazenamento.js';
+import {
+  caminhoDerivada,
+  caminhoOriginal,
+  type RefImagem,
+} from '../../infra/armazenamento/caminhos.js';
+import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { imagensProduto } from '../../infra/banco/schema/index.js';
+import type { DadosJobImagem } from '../../infra/filas/filas.js';
+import {
+  FORMATO_DO_TIPO,
+  LIMITE_LADO,
+  LIMITE_PIXELS,
+  tipoPelosBytes,
+  VERSOES_LIMPAS,
+} from './imagens.regras.js';
+
+// Um processo do worker não acumula memória de imagens nem usa todos os núcleos.
+sharp.cache(false);
+sharp.concurrency(1);
+
+const CACHE_DERIVADAS = 'public, max-age=31536000, immutable';
+
+/**
+ * Trabalho do worker sobre as imagens. Sempre chamado dentro de executarJobDaLoja: tudo é relido
+ * sob RLS, e os caminhos saem da linha lida (nunca dos dados do job).
+ */
+@Injectable()
+export class ImagensProcessamentoService {
+  private readonly logger = new Logger(ImagensProcessamentoService.name);
+
+  constructor(
+    private readonly banco: BancoLoja,
+    @Inject(ARMAZENAMENTO) private readonly armazenamento: Armazenamento | null,
+  ) {}
+
+  private exigirArmazenamento(): Armazenamento {
+    if (!this.armazenamento) throw new Error('Armazenamento não configurado no worker.');
+    return this.armazenamento;
+  }
+
+  /** Gera as versões WebP. Arquivo inválido falha sem novas tentativas (UnrecoverableError). */
+  async processar(dados: DadosJobImagem): Promise<void> {
+    const armazenamento = this.exigirArmazenamento();
+    const imagem = await this.atual(dados);
+    if (!imagem || imagem.status !== 'processando') return; // já tratada ou trocada: nada a fazer
+    const ref = this.ref(imagem);
+
+    const original = await armazenamento.baixar(caminhoOriginal(ref), TAMANHO_MAXIMO_IMAGEM_BYTES);
+    const tipo = tipoPelosBytes(original);
+    if (!tipo || tipo !== imagem.tipoOriginal) {
+      throw new UnrecoverableError('arquivo não é a imagem declarada');
+    }
+    const opcoes = {
+      limitInputPixels: LIMITE_PIXELS,
+      failOn: 'error' as const,
+      pages: 1,
+      sequentialRead: true,
+    };
+    let meta: Metadata;
+    try {
+      meta = await sharp(original, opcoes).metadata();
+    } catch {
+      throw new UnrecoverableError('imagem ilegível');
+    }
+    if (
+      meta.format !== FORMATO_DO_TIPO[tipo] ||
+      !meta.width ||
+      !meta.height ||
+      meta.width > LIMITE_LADO ||
+      meta.height > LIMITE_LADO
+    ) {
+      throw new UnrecoverableError('formato ou dimensões fora do permitido');
+    }
+
+    for (const largura of LARGURAS_IMAGEM) {
+      // Sem withMetadata/keepMetadata: EXIF (e GPS) não passam para as derivadas.
+      let webp: Buffer;
+      try {
+        webp = await sharp(original, opcoes)
+          .rotate()
+          .resize({ width: largura, withoutEnlargement: true })
+          .webp({ quality: 80 })
+          .toBuffer();
+      } catch {
+        throw new UnrecoverableError('falha ao converter a imagem');
+      }
+      await armazenamento.gravar(
+        caminhoDerivada(ref, largura),
+        webp,
+        'image/webp',
+        CACHE_DERIVADAS,
+      );
+    }
+
+    const pronta = await this.banco.transacao(async (tx) => {
+      const [linha] = await tx
+        .update(imagensProduto)
+        .set({ status: 'pronta', larguras: [...LARGURAS_IMAGEM] })
+        .where(
+          and(
+            eq(imagensProduto.id, imagem.id),
+            eq(imagensProduto.versao, imagem.versao),
+            eq(imagensProduto.status, 'processando'),
+          ),
+        )
+        .returning({ id: imagensProduto.id });
+      return Boolean(linha);
+    });
+    if (pronta && imagem.versao > 1) {
+      // Versões anteriores não servem mais (nome novo a cada troca).
+      await armazenamento.apagar(this.caminhosDasVersoes(ref, imagem.versao - 1));
+    }
+    this.logger.log({ imagem_id: imagem.id, versao: imagem.versao, pronta }, 'imagem processada');
+  }
+
+  /** Depois das tentativas: marca a falha (o lojista envia de novo). */
+  async marcarFalha(dados: DadosJobImagem): Promise<void> {
+    await this.banco.transacao((tx) =>
+      tx
+        .update(imagensProduto)
+        .set({ status: 'falhou' })
+        .where(
+          and(
+            eq(imagensProduto.id, dados.imagemId),
+            eq(imagensProduto.versao, dados.versao),
+            eq(imagensProduto.status, 'processando'),
+          ),
+        ),
+    );
+  }
+
+  /**
+   * Envio não confirmado no prazo. Primeira versão: a imagem é removida (exclusão lógica); numa
+   * troca, a imagem fica como "falhou". O original enviado, se houver, é apagado.
+   */
+  async expirar(dados: DadosJobImagem): Promise<void> {
+    const imagem = await this.atual(dados);
+    if (!imagem || imagem.status !== 'enviando' || imagem.versao !== dados.versao) return;
+    await this.banco.transacao((tx) =>
+      tx
+        .update(imagensProduto)
+        .set(imagem.versao === 1 ? { excluidoEm: new Date() } : { status: 'falhou' })
+        .where(
+          and(
+            eq(imagensProduto.id, imagem.id),
+            eq(imagensProduto.versao, imagem.versao),
+            eq(imagensProduto.status, 'enviando'),
+          ),
+        ),
+    );
+    await this.exigirArmazenamento().apagar([caminhoOriginal(this.ref(imagem))]);
+  }
+
+  /** Imagem excluída: apaga os arquivos de todas as versões. */
+  async apagar(dados: DadosJobImagem): Promise<void> {
+    const [imagem] = await this.banco.transacao((tx) =>
+      tx
+        .select()
+        .from(imagensProduto)
+        .where(and(eq(imagensProduto.id, dados.imagemId), isNotNull(imagensProduto.excluidoEm))),
+    );
+    if (!imagem) return;
+    await this.exigirArmazenamento().apagar(
+      this.caminhosDasVersoes(this.ref(imagem), imagem.versao),
+    );
+  }
+
+  private async atual(dados: DadosJobImagem) {
+    const [imagem] = await this.banco.transacao((tx) =>
+      tx
+        .select()
+        .from(imagensProduto)
+        .where(and(eq(imagensProduto.id, dados.imagemId), isNull(imagensProduto.excluidoEm))),
+    );
+    return imagem && imagem.versao === dados.versao ? imagem : null;
+  }
+
+  private ref(imagem: typeof imagensProduto.$inferSelect): RefImagem {
+    return {
+      tenantId: imagem.tenantId,
+      produtoId: imagem.produtoId,
+      imagemId: imagem.id,
+      versao: imagem.versao,
+    };
+  }
+
+  /** Original e derivadas das versões até `ate` (as mais recentes, no máximo VERSOES_LIMPAS). */
+  private caminhosDasVersoes(ref: RefImagem, ate: number): string[] {
+    const caminhos: string[] = [];
+    for (let versao = ate; versao >= 1 && versao > ate - VERSOES_LIMPAS; versao--) {
+      const daVersao = { ...ref, versao };
+      caminhos.push(caminhoOriginal(daVersao));
+      for (const largura of LARGURAS_IMAGEM as readonly LarguraImagem[]) {
+        caminhos.push(caminhoDerivada(daVersao, largura));
+      }
+    }
+    return caminhos;
+  }
+}

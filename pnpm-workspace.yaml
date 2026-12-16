@@ -46,3 +46,5 @@ allowBuilds:
   cpu-features: false
   protobufjs: false
   ssh2: false
+  # Aceleração nativa opcional do msgpackr (BullMQ): sem ela, o código em JS faz o mesmo.
+  msgpackr-extract: false

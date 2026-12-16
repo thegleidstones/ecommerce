@@ -35,3 +35,30 @@ describe('carregarConfiguracao: chaves de exemplo', () => {
     expect(configuracao.CHAVE_HMAC).toBe(CHAVE_HMAC_EXEMPLO);
   });
 });
+
+describe('carregarConfiguracao: armazenamento', () => {
+  it('em produção exige o armazenamento e a URL pública das imagens, sem mostrar valores', () => {
+    expect(() =>
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        ARMAZENAMENTO_CHAVE_SECRETA: 'segredo-1234',
+      }),
+    ).toThrow(/ARMAZENAMENTO_ENDPOINT: obrigatória em produção/);
+    try {
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        ARMAZENAMENTO_CHAVE_SECRETA: 'segredo-1234',
+      });
+    } catch (erro) {
+      expect((erro as Error).message).not.toContain('segredo-1234');
+    }
+  });
+
+  it('fora de produção, o armazenamento é opcional', () => {
+    expect(
+      carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).ARMAZENAMENTO_BUCKET,
+    ).toBeUndefined();
+  });
+});

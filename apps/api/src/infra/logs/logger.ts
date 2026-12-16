@@ -42,6 +42,11 @@ export function criarLogger(
         '*.PLATAFORMA_DB_PASSWORD',
         '*.SISTEMA_DB_PASSWORD',
         '*.MIGRATOR_DB_PASSWORD',
+        '*.ARMAZENAMENTO_CHAVE_ACESSO',
+        '*.ARMAZENAMENTO_CHAVE_SECRETA',
+        // URL e cabeçalhos assinados do envio de imagem: segredo de curta duração.
+        'cabecalhos',
+        '*.cabecalhos',
       ],
       censor: '[oculto]',
     },

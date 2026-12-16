@@ -6,6 +6,7 @@ import {
   versoesPublicas,
 } from '../../../infra/armazenamento/caminhos.js';
 import { assinatura, combinacoes, escaparLike, skuLivre, slugLivre } from '../catalogo.regras.js';
+import { tipoPelosBytes } from '../imagens.regras.js';
 
 const LOJA = '11111111-1111-4111-8111-111111111111';
 const PRODUTO = '22222222-2222-4222-8222-222222222222';
@@ -65,5 +66,26 @@ describe('caminhos do armazenamento', () => {
     expect(
       versoesPublicas('https://img.exemplo/', ref, [1600, 320, 999]).map((v) => v.largura),
     ).toEqual([320, 1600]);
+  });
+});
+
+describe('tipo da imagem pelos bytes', () => {
+  const bytes = (...valores: number[]) => Uint8Array.from(valores);
+  const texto = (s: string) => new TextEncoder().encode(s);
+
+  it('reconhece JPEG, PNG e WebP', () => {
+    expect(tipoPelosBytes(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+    expect(tipoPelosBytes(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0))).toBe(
+      'image/png',
+    );
+    expect(tipoPelosBytes(texto('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
+  });
+
+  it('recusa SVG, GIF, RIFF que não é WebP e arquivos curtos', () => {
+    expect(tipoPelosBytes(texto('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull();
+    expect(tipoPelosBytes(texto('GIF89a'))).toBeNull();
+    expect(tipoPelosBytes(texto('RIFF\0\0\0\0WAVEfmt '))).toBeNull();
+    expect(tipoPelosBytes(bytes(0xff, 0xd8))).toBeNull();
+    expect(tipoPelosBytes(bytes())).toBeNull();
   });
 });

@@ -5,6 +5,7 @@ import { AuthModule } from './infra/auth/auth.module.js';
 import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
 import { ErrosModule } from './infra/erros/erros.module.js';
+import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { AuthLojistaModule } from './modules/auth-lojista/auth-lojista.module.js';
 import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
@@ -25,6 +26,7 @@ export class AppModule {
         ErrosModule,
         BancoModule,
         RedisModule,
+        FilasModule,
         AuthModule,
         SaudeModule.registrar('api'),
         AuthLojistaModule,

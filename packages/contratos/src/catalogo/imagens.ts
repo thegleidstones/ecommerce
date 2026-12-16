@@ -8,7 +8,7 @@ export type LarguraImagem = (typeof LARGURAS_IMAGEM)[number];
 
 export const tipoImagemSchema = z.enum(TIPOS_IMAGEM);
 
-/** POST /painel/produtos/:id/imagens/envio: pede o POST assinado para enviar direto ao R2. */
+/** POST /painel/produtos/:id/imagens/envio: pede o PUT assinado para enviar direto ao R2. */
 export const solicitarEnvioImagemEntradaSchema = z.object({
   tipo: tipoImagemSchema,
   tamanhoBytes: z.int().min(1).max(TAMANHO_MAXIMO_IMAGEM_BYTES, {

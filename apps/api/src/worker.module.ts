@@ -6,7 +6,9 @@ import { GuardSomentePublica } from './infra/auth/guard-somente-publica.js';
 import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
 import { ErrosModule } from './infra/erros/erros.module.js';
+import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
+import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 
 /**
@@ -26,7 +28,9 @@ export class WorkerModule {
         ErrosModule,
         BancoModule,
         RedisModule,
+        FilasModule,
         SaudeModule.registrar('worker'),
+        CatalogoWorkerModule,
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],
     };

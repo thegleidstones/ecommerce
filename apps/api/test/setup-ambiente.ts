@@ -12,3 +12,5 @@ process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
 process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';
 process.env.PAINEL_URL = 'http://painel.teste';
 process.env.CORS_ORIGINS = 'http://painel.teste,http://master.teste';
+// Filas isoladas por arquivo de teste (e por execução).
+process.env.FILAS_PREFIXO = `e2e-${Math.random().toString(36).slice(2, 10)}`;

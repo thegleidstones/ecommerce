@@ -75,9 +75,29 @@ export const configuracaoSchema = z.object({
    * <base>/publico/lojas/<loja>/produtos/<produto>/<imagem>-v<versao>-<largura>.webp.
    */
   IMAGENS_URL_PUBLICA: z.url({ protocol: /^https?$/ }).optional(),
+  /**
+   * Armazenamento S3 (R2 em produção, MinIO no compose). ARMAZENAMENTO_ENDPOINT é o endereço que a
+   * API e o worker usam; ARMAZENAMENTO_ENDPOINT_PUBLICO é o que o navegador alcança (o host entra na
+   * assinatura da URL de envio). Credencial própria da aplicação, só com acesso ao bucket.
+   * Em produção, todas obrigatórias; fora dela, sem elas as rotas de imagem respondem 503.
+   */
+  ARMAZENAMENTO_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+  ARMAZENAMENTO_ENDPOINT_PUBLICO: z.url({ protocol: /^https?$/ }).optional(),
+  ARMAZENAMENTO_REGIAO: z.string().min(1).default('auto'),
+  ARMAZENAMENTO_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
+    .optional(),
+  ARMAZENAMENTO_CHAVE_ACESSO: z.string().min(3).optional(),
+  ARMAZENAMENTO_CHAVE_SECRETA: z.string().min(8).optional(),
   /** Limite provisório de imagens por produto, até os planos (seção 8.10) definirem. */
   LIMITE_IMAGENS_PRODUTO: z.coerce.number().int().min(1).max(100).default(20),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  /** Prefixo das chaves das filas BullMQ (ambientes que dividem um Redis usam prefixos próprios). */
+  FILAS_PREFIXO: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,30}$/)
+    .default('filas'),
   CORS_ORIGINS: listaSeparadaPorVirgula.default([]),
   TRUST_PROXY: trustProxy.default(false),
   /** Tempo entre marcar "não pronto" e fechar o servidor, para o balanceador parar de enviar tráfego. */
@@ -100,6 +120,18 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
   const resultado = configuracaoSchema
     .superRefine((config, ctx) => {
       if (config.NODE_ENV !== 'production') return;
+      for (const nome of [
+        'ARMAZENAMENTO_ENDPOINT',
+        'ARMAZENAMENTO_ENDPOINT_PUBLICO',
+        'ARMAZENAMENTO_BUCKET',
+        'ARMAZENAMENTO_CHAVE_ACESSO',
+        'ARMAZENAMENTO_CHAVE_SECRETA',
+        'IMAGENS_URL_PUBLICA',
+      ] as const) {
+        if (!config[nome]) {
+          ctx.addIssue({ code: 'custom', path: [nome], message: 'obrigatória em produção' });
+        }
+      }
       for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de exemplo em produção' });
