@@ -439,7 +439,7 @@ export class ProdutosService {
           .select()
           .from(variacoes)
           .where(and(eq(variacoes.id, variacaoId), isNull(variacoes.excluidoEm)))
-          .for('update');
+          .for('no key update');
         if (!atual) throw new NotFoundException();
         this.conferirPromocional(atual, entrada);
         // updatedAt garante um SET mesmo com corpo vazio (o gatilho também o atualiza).
@@ -473,7 +473,8 @@ export class ProdutosService {
         .from(variacoes)
         .where(and(inArray(variacoes.id, ids), isNull(variacoes.excluidoEm)))
         .orderBy(asc(variacoes.id))
-        .for('update');
+        // 'no key update' não conflita com a FK das movimentações de estoque (evita deadlock).
+        .for('no key update');
       if (travadas.length !== ids.length) throw new NotFoundException();
       const porId = new Map(travadas.map((v) => [v.id, v]));
 

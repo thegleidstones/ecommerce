@@ -2,7 +2,7 @@ import { Writable } from 'node:stream';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { ContextoRequisicao } from '../contexto/contexto.js';
-import { criarLogger } from './logger.js';
+import { criarLogger, LoggerPino } from './logger.js';
 
 function capturar() {
   const linhas: Record<string, unknown>[] = [];
@@ -57,5 +57,52 @@ describe('logger', () => {
     for (const segredo of ['ana@aurora.exemplo', '52998224725', 'Bearer segredo', 'senha@host']) {
       expect(texto).not.toContain(segredo);
     }
+  });
+
+  it('oculta os dados do cliente do pedido', () => {
+    const { linhas, logger } = capturar();
+    logger.info({
+      pedido: { clienteCpf: '52998224725', clienteTelefone: '11987654321', clienteNome: 'Ana' },
+      entrada: { cliente: { nome: 'Ana Souza' }, endereco: { logradouro: 'Av. Paulista' } },
+    });
+    const texto = JSON.stringify(linhas[0]);
+    for (const dado of ['52998224725', '11987654321', 'Ana', 'Paulista']) {
+      expect(texto).not.toContain(dado);
+    }
+  });
+
+  it('oculta o cliente do pedido na raiz e em dois níveis, também pelo LoggerPino', () => {
+    const { linhas, logger } = capturar();
+    const pedido = {
+      clienteCpf: '52998224725',
+      clienteEmail: 'ana@exemplo.com',
+      cpf: '11144477735',
+    };
+    logger.info(pedido);
+    new LoggerPino(logger).log({ pedido });
+    const texto = JSON.stringify(linhas);
+    for (const dado of ['52998224725', 'ana@exemplo.com', '11144477735']) {
+      expect(texto).not.toContain(dado);
+    }
+  });
+
+  it('erro de banco vai só com o resumo, sem consulta, parâmetros nem detail', () => {
+    const { linhas, logger } = capturar();
+    const causa = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+      severity: 'ERROR',
+      constraint: 'pedidos_tenant_chave_key',
+      detail: 'Failing row contains (52998224725, ana@exemplo.com).',
+    });
+    const erro = new Error('Failed query: insert ... params: 52998224725,ana@exemplo.com', {
+      cause: causa,
+    });
+    new LoggerPino(logger).error(erro);
+    const texto = JSON.stringify(linhas[0]);
+    expect(texto).not.toContain('52998224725');
+    expect(texto).not.toContain('ana@exemplo.com');
+    expect(linhas[0]).toMatchObject({
+      erro: { codigo: '23505', restricao: 'pedidos_tenant_chave_key' },
+    });
   });
 });

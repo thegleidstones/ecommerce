@@ -11,6 +11,7 @@ import { ContextoRequisicao } from '../contexto/contexto.js';
 import { conexaoFila } from '../filas/filas.module.js';
 import { dadosJobEventoSchema, FILA_EVENTOS_PROBLEMA, NOME_FILA_EVENTOS } from '../filas/filas.js';
 import { executarJobDaLoja } from '../filas/job-da-loja.js';
+import { resumoDoErro } from '../erros/filtro-excecoes.js';
 import { CONSUMIDORES_EVENTOS, type ConsumidorEvento, despachar } from './consumidores.js';
 
 /**
@@ -64,13 +65,30 @@ export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplica
     const dados = dadosJobEventoSchema.safeParse(job.data);
     // Job malformado não melhora com nova tentativa.
     if (!dados.success) throw new UnrecoverableError('evento inválido');
-    await executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
-      despachar(this.consumidores, dados.data),
-    );
+    try {
+      await executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
+        despachar(this.consumidores, dados.data),
+      );
+    } catch (erro) {
+      // A mensagem vira failedReason no Redis (7 dias): erro de banco traz parâmetros e detail
+      // (CPF, e-mail). Só o resumo segue adiante, com o mesmo nome para a decisão de repetir.
+      throw erro instanceof UnrecoverableError ? erro : erroSaneado(erro);
+    }
   }
 
   /** Antes de fechar os pools: espera os eventos em andamento terminarem. */
   async beforeApplicationShutdown(): Promise<void> {
     await this.worker?.close();
   }
+}
+
+function erroSaneado(erro: unknown): Error {
+  const resumo = resumoDoErro(erro);
+  const saneado = new Error(
+    Object.entries(resumo)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' '),
+  );
+  saneado.name = resumo.tipo ?? 'Error';
+  return saneado;
 }

@@ -11,3 +11,4 @@ export * from './usuarios-equipe.js';
 export * from './usuarios-lojista.js';
 export * from './catalogo.js';
 export * from './aparencia.js';
+export * from './pedidos.js';

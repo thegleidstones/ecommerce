@@ -8,3 +8,5 @@ export * from './vitrine/vitrine.js';
 export * from './vitrine/catalogo.js';
 export * from './vitrine/carrinho.js';
 export * from './tema/tema.js';
+export * from './pedidos/pedidos.js';
+export * from './pedidos/checkout.js';

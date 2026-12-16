@@ -15,12 +15,22 @@ import {
   estoqueMovimentacoes,
   estoqueSaldos,
   produtos,
+  reservasEstoque,
   variacoes,
 } from '../../infra/banco/schema/index.js';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 
 type LinhaMovimentacao = typeof estoqueMovimentacoes.$inferSelect;
+export type LinhaReserva = typeof reservasEstoque.$inferSelect;
+
+export interface NovaReserva {
+  tenantId: string;
+  pedidoId: string;
+  variacaoId: string;
+  quantidade: number;
+  expiraEm: Date;
+}
 
 export function paraMovimentacao(linha: LinhaMovimentacao): MovimentacaoResposta {
   return {
@@ -161,6 +171,98 @@ export class EstoqueService {
         saldoApos: saldo.disponivel,
         origem: 'pedido',
         referenciaId,
+        ...this.autor(),
+      })
+      .returning();
+    await this.evento(tx, mov!);
+    return true;
+  }
+
+  /**
+   * Reserva para um item de pedido: o UPDATE condicional de `reservar` mais a linha em
+   * `reservas_estoque`. Devolve null se não houver saldo (quem chama desfaz a transação).
+   */
+  async criarReserva(tx: Transacao, dados: NovaReserva): Promise<LinhaReserva | null> {
+    const reservou = await this.reservar(
+      tx,
+      dados.tenantId,
+      dados.variacaoId,
+      dados.quantidade,
+      dados.pedidoId,
+    );
+    if (!reservou) return null;
+    const [reserva] = await tx.insert(reservasEstoque).values(dados).returning();
+    return reserva!;
+  }
+
+  /** Reservas do pedido, em ordem de variação (a mesma ordem de trava da criação). */
+  reservasDoPedido(tx: Transacao, pedidoId: string): Promise<LinhaReserva[]> {
+    return tx
+      .select()
+      .from(reservasEstoque)
+      .where(eq(reservasEstoque.pedidoId, pedidoId))
+      .orderBy(asc(reservasEstoque.variacaoId));
+  }
+
+  /**
+   * Devolve a reserva ao disponível (pedido expirou ou caiu). Guardada pelo status: só reserva
+   * `ativa` muda, então repetir não duplica movimentação. Devolve false se nada mudou.
+   */
+  liberar(tx: Transacao, reservaId: string): Promise<boolean> {
+    return this.encerrarReserva(tx, reservaId, 'liberada');
+  }
+
+  /**
+   * Baixa a reserva (pagamento confirmado): sai do reservado; o disponível não muda (já saiu na
+   * reserva). Guardada pelo status, como `liberar`.
+   */
+  baixar(tx: Transacao, reservaId: string): Promise<boolean> {
+    return this.encerrarReserva(tx, reservaId, 'baixada');
+  }
+
+  private async encerrarReserva(
+    tx: Transacao,
+    reservaId: string,
+    status: 'liberada' | 'baixada',
+  ): Promise<boolean> {
+    const [reserva] = await tx
+      .update(reservasEstoque)
+      .set({ status, encerradaEm: sql`now()` })
+      .where(and(eq(reservasEstoque.id, reservaId), eq(reservasEstoque.status, 'ativa')))
+      .returning();
+    if (!reserva) return false;
+
+    const { quantidade, variacaoId, tenantId } = reserva;
+    const liberando = status === 'liberada';
+    const [saldo] = await tx
+      .update(estoqueSaldos)
+      .set({
+        disponivel: liberando
+          ? sql`${estoqueSaldos.disponivel} + ${quantidade}`
+          : estoqueSaldos.disponivel,
+        reservado: sql`${estoqueSaldos.reservado} - ${quantidade}`,
+      })
+      .where(
+        and(
+          eq(estoqueSaldos.variacaoId, variacaoId),
+          sql`${estoqueSaldos.reservado} >= ${quantidade}`,
+        ),
+      )
+      .returning();
+    // Reserva ativa sem o reservado correspondente: invariante quebrada, desfaz tudo.
+    if (!saldo) throw new Error(`Saldo reservado inconsistente na reserva ${reservaId}.`);
+
+    const [mov] = await tx
+      .insert(estoqueMovimentacoes)
+      .values({
+        tenantId,
+        variacaoId,
+        tipo: liberando ? 'liberacao' : 'baixa',
+        // Liberação volta ao disponível (+); baixa sai do reservado (-), com o disponível igual.
+        quantidade: liberando ? quantidade : -quantidade,
+        saldoApos: saldo.disponivel,
+        origem: 'pedido',
+        referenciaId: reserva.pedidoId,
         ...this.autor(),
       })
       .returning();

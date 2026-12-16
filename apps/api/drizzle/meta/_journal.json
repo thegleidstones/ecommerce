@@ -92,6 +92,20 @@
       "when": 1797430256090,
       "tag": "0012_aparencia_acesso",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797462228695,
+      "tag": "0013_pedidos_tabelas",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797462286302,
+      "tag": "0014_pedidos_acesso",
+      "breakpoints": true
     }
   ]
 }

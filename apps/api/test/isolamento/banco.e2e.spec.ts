@@ -60,6 +60,14 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   temas_loja: { app: ['SELECT', 'INSERT', 'UPDATE'] },
   temas_loja_versoes: { app: ['SELECT', 'INSERT'] },
   imagens_loja: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  // Pedidos (decisão 0006): UPDATE só de coluna (teste abaixo), nada é apagado; itens e webhooks
+  // imutáveis; sem plataforma nem sistema (os consumidores do worker usam o app com a loja do job).
+  pedidos_numeracao: { app: ['SELECT', 'INSERT'] },
+  pedidos: { app: ['SELECT', 'INSERT'] },
+  pedido_itens: { app: ['SELECT', 'INSERT'] },
+  reservas_estoque: { app: ['SELECT', 'INSERT'] },
+  pagamentos: { app: ['SELECT', 'INSERT'] },
+  webhooks_recebidos: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -78,6 +86,12 @@ const TABELAS_CATALOGO = [
   'temas_loja',
   'temas_loja_versoes',
   'imagens_loja',
+  'pedidos_numeracao',
+  'pedidos',
+  'pedido_itens',
+  'reservas_estoque',
+  'pagamentos',
+  'webhooks_recebidos',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -198,6 +212,30 @@ describe('isolamento: estrutura do banco', () => {
         and has_column_privilege('resolvedor_acesso', 'public.usuarios_lojista', attname, 'SELECT')
       order by attname`);
     expect(resolvedor.map((r) => r.coluna)).toEqual(['email', 'id', 'nome']);
+  });
+
+  it('privilégios de coluna: nos pedidos, o app só altera status e marcas de encerramento', async () => {
+    const esperado: Record<string, string[]> = {
+      pedidos_numeracao: ['ultimo_numero'],
+      pedidos: ['encerrado_em', 'pago_em', 'status'],
+      reservas_estoque: ['encerrada_em', 'status'],
+      pagamentos: ['id_externo', 'status'],
+      pedido_itens: [],
+      webhooks_recebidos: [],
+    };
+    for (const [tabela, colunas] of Object.entries(esperado)) {
+      const { rows } = await poolApp.query<{ coluna: string }>(
+        `select attname as coluna from pg_attribute
+         where attrelid = $1::regclass and attnum > 0 and not attisdropped
+           and has_column_privilege('app', $1::regclass, attname, 'UPDATE')
+         order by attname`,
+        [`public.${tabela}`],
+      );
+      expect(
+        rows.map((r) => r.coluna),
+        tabela,
+      ).toEqual(colunas);
+    }
   });
 
   it('nenhuma partição concede privilégio aos papéis da aplicação (acesso só pela tabela mãe)', async () => {

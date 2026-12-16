@@ -12,6 +12,7 @@ import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
 import { AparenciaModule } from './modules/aparencia/aparencia.module.js';
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
+import { PedidosModule } from './modules/pedidos/pedidos.module.js';
 import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 import { VitrineModule } from './modules/vitrine/vitrine.module.js';
@@ -38,6 +39,7 @@ export class AppModule {
         CatalogoModule,
         AparenciaModule,
         VitrineModule,
+        PedidosModule,
       ],
     };
   }

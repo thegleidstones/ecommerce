@@ -32,8 +32,16 @@ const sqlProibido = [
 // Saldo e movimentação mudam juntos, só no EstoqueService (revisão de segurança do catálogo):
 // um UPDATE de saldo em outro lugar mudaria o estoque sem deixar movimentação.
 const estoqueSoNoServico = {
-  selector: 'ImportSpecifier[imported.name=/^(estoqueSaldos|estoqueMovimentacoes|reservasEstoque)$/]',
-  message: 'Saldo, movimentações e reservas de estoque só em src/modules/catalogo/estoque.service.ts.',
+  selector:
+    'ImportSpecifier[imported.name=/^(estoqueSaldos|estoqueMovimentacoes|reservasEstoque)$/]',
+  message:
+    'Saldo, movimentações e reservas de estoque só em src/modules/catalogo/estoque.service.ts.',
+};
+// Também por acesso a membro (`import * as schema` e `schema.reservasEstoque`).
+const estoqueSoNoServicoPorMembro = {
+  selector:
+    'MemberExpression[property.name=/^(estoqueSaldos|estoqueMovimentacoes|reservasEstoque)$/]',
+  message: estoqueSoNoServico.message,
 };
 
 const semDriver = {
@@ -76,7 +84,12 @@ export default defineConfig(
         'error',
         { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin, semSistema] },
       ],
-      'no-restricted-syntax': ['error', ...sqlProibido, estoqueSoNoServico],
+      'no-restricted-syntax': [
+        'error',
+        ...sqlProibido,
+        estoqueSoNoServico,
+        estoqueSoNoServicoPorMembro,
+      ],
     },
   },
   {
@@ -115,19 +128,16 @@ export default defineConfig(
     },
   },
   {
-    // A auditoria grava dentro da transação recebida: só o tipo `Transacao`, nunca o pool.
+    // A auditoria grava dentro da transação recebida: só o TIPO `Transacao` (import type), nunca o
+    // pool nem `executarTransacao`. A regra do typescript-eslint distingue import de tipo.
     files: ['src/infra/auditoria/auditoria.ts'],
     rules: {
-      'no-restricted-imports': [
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': [
         'error',
         {
           paths: [semDriver],
-          patterns: [
-            { ...semPool, group: ['**/banco/pool-app*'] },
-            semPlataforma,
-            semLogin,
-            semSistema,
-          ],
+          patterns: [{ ...semPool, allowTypeImports: true }, semPlataforma, semLogin, semSistema],
         },
       ],
     },

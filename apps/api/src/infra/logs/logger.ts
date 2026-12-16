@@ -3,6 +3,19 @@ import type { Servico } from '@ecommerce/contratos';
 import { pino, type DestinationStream, type Logger } from 'pino';
 import type { Configuracao } from '../../config/configuracao.js';
 import { armazenamentoContexto } from '../contexto/contexto.js';
+import { resumoDoErro } from '../erros/filtro-excecoes.js';
+
+const CAMPOS_CLIENTE = [
+  'cpf',
+  'telefone',
+  'cliente',
+  'endereco',
+  'clienteCpf',
+  'clienteEmail',
+  'clienteNome',
+  'clienteTelefone',
+  'enderecoEntrega',
+];
 
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
 export function criarLogger(
@@ -38,6 +51,8 @@ export function criarLogger(
         '*.email',
         'documento',
         '*.documento',
+        // Cliente do pedido (LGPD): na raiz e até dois níveis de objeto.
+        ...CAMPOS_CLIENTE.flatMap((campo) => [campo, `*.${campo}`, `*.*.${campo}`]),
         '*.DATABASE_URL',
         '*.PLATAFORMA_DATABASE_URL',
         '*.LOGIN_DATABASE_URL',
@@ -91,7 +106,10 @@ export class LoggerPino implements LoggerService {
     const contexto = typeof ultimo === 'string' ? ultimo : undefined;
     const stack = nivel === 'error' && extras.length > 1 ? extras[0] : undefined;
     const campos = { contexto, ...(typeof stack === 'string' ? { stack } : {}) };
-    if (mensagem instanceof Error) {
+    if (mensagem instanceof Error && erroDeBanco(mensagem)) {
+      // Erro do Drizzle/pg: a mensagem traz consulta e parâmetros; o detail, valores. Só o resumo.
+      this.logger[nivel]({ ...campos, erro: resumoDoErro(mensagem) }, 'erro de banco');
+    } else if (mensagem instanceof Error) {
       this.logger[nivel]({ ...campos, err: mensagem }, mensagem.message);
     } else if (typeof mensagem === 'string') {
       this.logger[nivel](campos, mensagem);
@@ -99,4 +117,13 @@ export class LoggerPino implements LoggerService {
       this.logger[nivel]({ ...campos, dados: mensagem });
     }
   }
+}
+
+/** Erro vindo do banco (Drizzle embrulha o do pg em `cause`, com `code` SQLSTATE). */
+function erroDeBanco(erro: Error): boolean {
+  const causa = (erro as { cause?: unknown }).cause;
+  const temCodigo = (e: unknown) =>
+    typeof (e as { code?: unknown } | null)?.code === 'string' &&
+    typeof (e as { severity?: unknown } | null)?.severity === 'string';
+  return erro.message.startsWith('Failed query') || temCodigo(erro) || temCodigo(causa);
 }

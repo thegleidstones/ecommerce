@@ -203,6 +203,11 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 - Máquina de estados do pedido: `aguardando_pagamento` → `pago` | `expirado` | `cancelado`. As transições ficam num só lugar.
 - `EstoqueService.liberar(reserva)` e `baixar(reserva)`, com movimentação e evento, no mesmo padrão de `reservar`.
 - Contratos `checkout` e `pedidos` em `packages/contratos`.
+- **Feito (16/12/2026):**
+  - Contratos em `packages/contratos/src/pedidos/` (status de pedido, reserva e pagamento, `VALIDADE_RESERVA_MIN`, `pedidoRespostaSchema` sem dado pessoal, `checkoutEntradaSchema` sem itens nem preço, `cpfSchema`, CEP, telefone e UF).
+  - Migrações `0013_pedidos_tabelas` e `0014_pedidos_acesso`: `pedidos_numeracao` (contador por loja), `pedidos`, `pedido_itens`, `reservas_estoque`, `pagamentos` e `webhooks_recebidos`, com FKs compostas, RLS e só o papel `app` (sem DELETE; itens e webhooks imutáveis). `webhooks_recebidos` sem partição por ora (decisão 0006).
+  - `EstoqueService.criarReserva`, `liberar`, `baixar` e `reservasDoPedido`, guardados pelo status da reserva; o lint restringe `reservasEstoque` ao `EstoqueService`.
+  - Módulo `pedidos`: `transicoes-pedido.ts` (único lugar das transições) e `PedidosService.criar`, `buscar` e `transicionar`, dentro da transação de quem chama. Eventos `pedido.criado`, `pedido.pago`, `pedido.expirado` e `pedido.cancelado` sem dado pessoal.
 
 ### Fatia 3: checkout rápido (API e loja)
 - Compra sem conta: e-mail, nome, CPF, telefone e endereço. **Frete fixo de teste** (adaptador falso de frete com a mesma ideia de interface); o Melhor Envio fica para depois.

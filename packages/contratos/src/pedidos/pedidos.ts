@@ -1,0 +1,61 @@
+import { z } from 'zod';
+
+/*
+ * Pedidos (etapa 4b, fatia 2; decisão 0006). As transições de status ficam num só lugar, na API
+ * (`modules/pedidos/transicoes-pedido.ts`); aqui só os valores aceitos.
+ */
+
+export const STATUS_PEDIDO = ['aguardando_pagamento', 'pago', 'expirado', 'cancelado'] as const;
+export const statusPedidoSchema = z.enum(STATUS_PEDIDO);
+export type StatusPedido = z.infer<typeof statusPedidoSchema>;
+
+export const METODOS_PAGAMENTO = ['pix', 'cartao'] as const;
+export const metodoPagamentoSchema = z.enum(METODOS_PAGAMENTO);
+export type MetodoPagamento = z.infer<typeof metodoPagamentoSchema>;
+
+/** Validade da reserva de estoque por método (fixa na plataforma, decidido em 16/12/2026). */
+export const VALIDADE_RESERVA_MIN: Record<MetodoPagamento, number> = { pix: 30, cartao: 15 };
+
+export const STATUS_RESERVA = ['ativa', 'baixada', 'liberada'] as const;
+export const statusReservaSchema = z.enum(STATUS_RESERVA);
+export type StatusReserva = z.infer<typeof statusReservaSchema>;
+
+export const STATUS_PAGAMENTO = [
+  'pendente',
+  'aprovado',
+  'recusado',
+  'cancelado',
+  'estornado',
+] as const;
+export const statusPagamentoSchema = z.enum(STATUS_PAGAMENTO);
+export type StatusPagamento = z.infer<typeof statusPagamentoSchema>;
+
+/** Item do pedido: foto do produto no momento da compra (não muda se o catálogo mudar). */
+export const itemPedidoSchema = z.object({
+  variacaoId: z.uuid(),
+  produtoNome: z.string(),
+  /** Valores da variação, ex.: "Azul / M". Vazio quando o produto não tem opções. */
+  variacaoDescricao: z.string(),
+  sku: z.string().nullable(),
+  precoUnitarioCentavos: z.int().min(0),
+  quantidade: z.int().min(1),
+  totalCentavos: z.int().min(0),
+});
+export type ItemPedido = z.infer<typeof itemPedidoSchema>;
+
+/** Pedido visto por quem comprou (sem dados pessoais: eles não voltam na resposta). */
+export const pedidoRespostaSchema = z.object({
+  id: z.uuid(),
+  /** Sequencial por loja, a partir de 1. */
+  numero: z.int().min(1),
+  status: statusPedidoSchema,
+  metodoPagamento: metodoPagamentoSchema,
+  itens: z.array(itemPedidoSchema).min(1),
+  subtotalCentavos: z.int().min(0),
+  freteCentavos: z.int().min(0),
+  totalCentavos: z.int().min(0),
+  /** Até quando a reserva vale enquanto aguarda pagamento. */
+  expiraEm: z.iso.datetime(),
+  criadoEm: z.iso.datetime(),
+});
+export type PedidoResposta = z.infer<typeof pedidoRespostaSchema>;

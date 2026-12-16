@@ -91,6 +91,12 @@ export const documentoSchema = z
     message: 'CPF ou CNPJ inválido.',
   });
 
+/** Só CPF, com ou sem pontuação. Sai só com os dígitos. */
+export const cpfSchema = z
+  .string()
+  .transform(soDigitos)
+  .refine(cpfValido, { message: 'CPF inválido.' });
+
 /**
  * Oculta parte do CPF nas listagens (dado pessoal). CNPJ é dado de empresa e aparece inteiro.
  * Ex.: 12345678909 → ***.456.789-**
