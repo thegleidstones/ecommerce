@@ -108,7 +108,32 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
     - A vitrine não limita leitura por IP: vai para a borda (Caddy na 4.2, Cloudflare depois).
     - Falta `import 'server-only'` nos módulos com a chave: hoje nenhum componente de cliente os importa.
     - A suspensão de uma loja precisa invalidar `host:*` de todos os endereços dela (4b, junto com a rota de suspensão).
-- **Pendente na 4.2:** cache no Redis (`cacheComponents` + `'use cache: remote'`, com tags por produto via `cacheTag`), saúde, Dockerfile, compose, Caddy e fumaça. **Na 4b:** a invalidação de `loja:{tenant}` também precisa limpar `host:{host}` (dados da loja e tema).
+- **Feito na 4.2 (16/12/2026):**
+  - **Mudou: cache próprio no Redis, sem `cacheComponents` nem `'use cache: remote'`.** O `cacheComponents` exigiria reorganizar todas as páginas em `Suspense` (o nonce torna tudo dinâmico), e o `cacheHandler` do Next trabalha com streams, tags implícitas e sincronização de tags a cada requisição. Um cache de dados com chaves explícitas é mais simples de auditar, e a 4b invalida apagando chaves direto no Redis, sem chamar a loja. O `unstable_cache` saiu (gravava no disco de cada réplica).
+  - `src/lib/cache-vitrine.ts`: `host:vitrine:<host>` → id da loja (namespace global `host`, só o id, 60 s) e um hash por loja, `tenant:<id>:vitrine`, com um campo por Host e caminho da API (SHA-256 dos dois, TTL de 60 s por campo com `HEXPIRE`, teto de 1 h na chave, respostas acima de 512 KB não entram). Sem tags por produto: uma mudança de produto mexe também nas listas, então a 4b invalida a vitrine inteira da loja (`DEL tenant:<id>:vitrine`).
+  - O dado lido do cache passa de novo pelo schema do contrato, e a loja em cache precisa conferir com o Host (mesmo id e subdomínio). Senão, vai à API.
+  - Leituras iguais simultâneas na mesma réplica fazem uma chamada só à API. O 404 continua fora do cache.
+  - Redis fora do ar, conectando ou com valor ilegível conta como ausência de cache: a página lê direto da API, e o aviso no log sai no máximo a cada 10 s. `REDIS_URL` é obrigatória em produção e opcional em dev.
+  - Saúde: `/saude/vivo` e `/saude/pronto` (contratos `saudeVivoLojaRespostaSchema` e `saudeProntoLojaRespostaSchema`). O pronto falha só com configuração inválida. O Redis aparece no estado mas não derruba a réplica, e a API não entra (uma réplica da loja sair do ar porque a API caiu não ajuda ninguém). `/saude` fica fora do `proxy.ts`.
+  - Encerramento gracioso: o servidor standalone do Next termina as requisições em andamento ao receber SIGTERM (sai com 143). O Caddy tenta outra réplica por até 5 s (`lb_try_duration`).
+  - `apps/loja/Dockerfile` (standalone, usuário `node`, 304 MB), serviço `loja` no `docker-compose.apps.yml` e Caddy com `*.lojas.localhost` → loja (upstreams dinâmicos, como a API).
+  - Fumaça `apps/loja/src/fumaca.spec.ts` (com `LOJA_URL_EXTERNA`): saúde, cada Host só com a própria loja em 20 requisições alternadas, nonce novo a cada resposta, 404 e carrinho `private, no-store`. Passou com 2 réplicas da API, do worker e da loja. Parar uma réplica da loja durante o tráfego: 60 de 60 respostas 200.
+  - Depois do `seguranca-revisor` (nada crítico nem alto), entraram estas mudanças:
+    - O campo do cache leva o Host além do caminho. O id da loja pode vir do índice (até 60 s) e o dado vem da API pelo Host; se um endereço passar para outra loja nessa janela, o dado gravado na chave antiga não aparece nos outros endereços dela.
+    - O resultado do MULTI é conferido (o ioredis não lança erro por comando). Se algum comando falhar, o campo é apagado, para não ficar sem TTL.
+    - O matcher do `proxy.ts` exclui só `/saude/vivo` e `/saude/pronto` exatos (e `favicon.ico` exato). Qualquer outro caminho sob `/saude` recebe a CSP.
+  - **Requisitos de produção (da revisão):**
+    - Redis 7.4 ou mais novo (`HEXPIRE`).
+    - Cache da vitrine num Redis (ou instância) separado das filas e sessões, com `maxmemory` e `allkeys-lru`. Com o Redis único de hoje e `noeviction`, um robô varrendo páginas poderia encher a memória e travar as filas.
+    - Usuário ACL próprio para a loja, só com `~host:vitrine:*` e `~tenant:*:vitrine` e os comandos usados (na fatia 5, mais `~tenant:*:carrinho:*`). Hoje a loja, exposta à internet, tem acesso total ao Redis (sessões e filas).
+    - Responder 404 na borda para `/saude/*` vindo de fora (mostra versão e estado do Redis; sem segredos).
+    - Contêiner da loja com `read_only`, `cap_drop: [ALL]`, `no-new-privileges` e imagem base fixada por digest.
+    - Limite de leitura por IP na borda (Cloudflare) e, se preciso, teto de chamadas simultâneas à API por réplica.
+  - **Riscos e pendências:**
+    - O `next/font/google` baixa as fontes no build. Um build no Docker falhou uma vez por falha de rede até `fonts.gstatic.com`. Para o CI, avaliar `next/font/local` com os arquivos no repositório.
+    - O Caddy local não limita leitura por IP: a imagem oficial não traz o módulo. Fica para a borda de produção (Cloudflare).
+    - Recriar todas as réplicas de uma vez (`--force-recreate`) derruba a loja por alguns segundos. A troca gradual é papel do orquestrador de produção.
+- **Na 4b:** o consumidor de `tema.publicado` e dos eventos do catálogo apaga `tenant:<id>:vitrine`. Suspender a loja, trocar ou liberar um subdomínio apagam também `host:vitrine:<host>` dos endereços envolvidos e `tenant:<id>:vitrine`.
 
 ### Fatia 5: carrinho
 - Guardado no **Redis** (`tenant:{id}:carrinho:{token}`, TTL de 7 dias renovado a cada uso). O carrinho é efêmero, e o pedido tira a foto dos itens no checkout.

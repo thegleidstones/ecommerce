@@ -6,7 +6,8 @@ Plano: `docs/planos/etapa-4-loja-checkout.md` (4a, fatias 4 e 5). Decisão: `000
 - **A loja vem do Host**, conferido com `subdominioDoHost` do contrato. Nunca de um id na URL ou no corpo.
 - **CSP estrita com nonce** (`src/proxy.ts`): nada de script de terceiros, `<script>` inline sem nonce, `style={...}` ou `unsafe-inline`. Pixel e GA4 entram depois, com consentimento.
 - **Nada de CSS, HTML ou JS do lojista.** O tema chega como dados validados e vira variáveis com `cssDoTema`.
-- **O cache fica nos dados, nunca no HTML** (o HTML leva o nonce). As chaves levam o Host e as tags levam a loja (`loja:{tenantId}`). Nada do visitante entra numa leitura em cache.
+- **O cache fica nos dados, nunca no HTML** (o HTML leva o nonce). Cache no Redis por `src/lib/cache-vitrine.ts`: o dado de loja fica em `tenant:{id}:vitrine`, e o índice `host:vitrine:{host}` guarda só o id. Nada de cache em memória ou disco da réplica (`unstable_cache`, `'use cache'`). Nada do visitante entra numa leitura em cache, e o que sai do cache passa de novo pelo schema.
+- Saúde em `/saude/vivo` e `/saude/pronto` (fora do `proxy.ts`). Fumaça com réplicas: `LOJA_URL_EXTERNA=http://lojas.localhost:8080 pnpm --filter @ecommerce/loja test`.
 - Carrinho e checkout: `Cache-Control: private, no-store`.
 - Mobile-first, componentes de `@ecommerce/ui`, imagens com `srcset` das versões prontas (sem otimizador do Next).
 - Next 16: o middleware se chama `proxy.ts`. Leia `node_modules/next/dist/docs` antes de usar uma API do Next.

@@ -303,6 +303,9 @@ importers:
       '@ecommerce/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      ioredis:
+        specifier: 6.2.0
+        version: 6.2.0(supports-color@11.0.0)
       next:
         specifier: 16.5.2
         version: 16.5.2(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

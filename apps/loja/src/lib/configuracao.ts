@@ -29,6 +29,19 @@ const esquema = z.object({
     .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'DOMINIO_LOJAS inválido.'),
   /** Origem das imagens públicas (R2/CDN), liberada no img-src da CSP. */
   IMAGENS_URL_PUBLICA: z.url({ protocol: /^https?$/ }).optional(),
+  /**
+   * Redis do cache da vitrine, compartilhado pelas réplicas. Obrigatório em produção: sem ele,
+   * cada página iria à API. Em dev, sem a variável, a loja lê direto da API.
+   */
+  REDIS_URL: z
+    .url({ protocol: /^rediss?$/ })
+    .optional()
+    .refine(
+      (valor) => process.env.NODE_ENV !== 'production' || valor !== undefined,
+      'REDIS_URL é obrigatória em produção.',
+    ),
+  /** Versão publicada (aparece no /saude). */
+  APP_VERSION: z.string().trim().min(1).default('local'),
 });
 
 export type ConfiguracaoLoja = z.infer<typeof esquema>;

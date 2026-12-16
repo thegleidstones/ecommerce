@@ -39,8 +39,9 @@ export const config = {
   matcher: [
     {
       // Arquivos estáticos não precisam de CSP nem de nonce. Os prefetches passam aqui também:
-      // sem isso, um x-nonce enviado pelo cliente chegaria intacto à renderização.
-      source: '/((?!_next/static|_next/image|favicon.ico).*)',
+      // sem isso, um x-nonce enviado pelo cliente chegaria intacto à renderização. Os health
+      // checks (/saude) devolvem JSON e precisam responder mesmo com a configuração inválida.
+      source: '/((?!_next/static/|_next/image|favicon\\.ico$|saude/(?:vivo|pronto)$).*)',
     },
   ],
 };

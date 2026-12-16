@@ -34,3 +34,26 @@ export const saudeProntoRespostaSchema = z.object({
   }),
 });
 export type SaudeProntoResposta = z.infer<typeof saudeProntoRespostaSchema>;
+
+/** GET /saude/vivo da loja (vitrine). */
+export const saudeVivoLojaRespostaSchema = z.object({
+  status: z.literal('ok'),
+  servico: z.literal('loja'),
+  versao: z.string().min(1),
+});
+export type SaudeVivoLojaResposta = z.infer<typeof saudeVivoLojaRespostaSchema>;
+
+/**
+ * GET /saude/pronto da loja. O Redis é só cache (sem ele a loja lê direto da API), então ele
+ * aparece no estado mas não derruba a prontidão: "desligado" é dev sem REDIS_URL. A API também
+ * não entra: uma réplica da loja sair do ar porque a API caiu não ajudaria ninguém.
+ */
+export const saudeProntoLojaRespostaSchema = z.object({
+  status: z.enum(['ok', 'falha']),
+  servico: z.literal('loja'),
+  versao: z.string().min(1),
+  dependencias: z.object({
+    redis: z.union([estadoDependenciaSchema, z.object({ status: z.literal('desligado') })]),
+  }),
+});
+export type SaudeProntoLojaResposta = z.infer<typeof saudeProntoLojaRespostaSchema>;
