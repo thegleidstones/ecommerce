@@ -57,11 +57,13 @@ describe('vitrine: resolução Host → loja', () => {
     const respostaB = await pedirLoja(hostDaLoja(brisa.subdominio));
     expect(respostaA.statusCode).toBe(200);
     expect(respostaB.statusCode).toBe(200);
-    expect(lojaVitrineSchema.parse(respostaA.json())).toEqual({
+    // O tema da Aurora muda em test/aparencia (arquivos rodam em paralelo): conferido lá.
+    expect(lojaVitrineSchema.parse(respostaA.json())).toMatchObject({
       id: aurora.id,
       nome: aurora.nome,
       subdominio: aurora.subdominio,
     });
+    expect(Object.keys(respostaA.json()).sort()).toEqual(['id', 'nome', 'subdominio', 'tema']);
     expect(lojaVitrineSchema.parse(respostaB.json()).id).toBe(brisa.id);
     expect(respostaA.json()).not.toHaveProperty('documento');
   });

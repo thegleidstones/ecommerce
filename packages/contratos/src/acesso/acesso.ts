@@ -31,6 +31,7 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * `catalogo.ler`: produtos, variações, opções, categorias, imagens e saldos.
  * `catalogo.editar`: criar e alterar o catálogo (inclui preços e imagens).
  * `estoque.ajustar`: alterar saldo (gera movimentação imutável).
+ * `aparencia.editar`: salvar o rascunho do tema e publicá-lo (ler o tema vem com `loja.ler`).
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -38,6 +39,7 @@ export const permissoesLojista = [
   'catalogo.ler',
   'catalogo.editar',
   'estoque.ajustar',
+  'aparencia.editar',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -60,8 +62,22 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
 export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
   Record<PapelLojista, readonly PermissaoLojista[]>
 > = {
-  dono: ['loja.ler', 'auditoria.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
-  gerente: ['loja.ler', 'auditoria.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
+  dono: [
+    'loja.ler',
+    'auditoria.ler',
+    'catalogo.ler',
+    'catalogo.editar',
+    'estoque.ajustar',
+    'aparencia.editar',
+  ],
+  gerente: [
+    'loja.ler',
+    'auditoria.ler',
+    'catalogo.ler',
+    'catalogo.editar',
+    'estoque.ajustar',
+    'aparencia.editar',
+  ],
   operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
   somente_leitura: ['loja.ler', 'catalogo.ler'],
 };

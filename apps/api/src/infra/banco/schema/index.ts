@@ -10,3 +10,4 @@ export * from './tenants.js';
 export * from './usuarios-equipe.js';
 export * from './usuarios-lojista.js';
 export * from './catalogo.js';
+export * from './aparencia.js';

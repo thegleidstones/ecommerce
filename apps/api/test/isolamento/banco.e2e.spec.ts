@@ -56,9 +56,13 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   estoque_movimentacoes: { app: ['SELECT', 'INSERT'] },
   produto_categorias: { app: ['SELECT', 'INSERT', 'DELETE'] },
   slug_redirecionamentos: { app: ['SELECT', 'INSERT', 'DELETE'] },
+  // Aparência (tema fase 1): histórico imutável; imagens com exclusão lógica; sem plataforma.
+  temas_loja: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  temas_loja_versoes: { app: ['SELECT', 'INSERT'] },
+  imagens_loja: { app: ['SELECT', 'INSERT', 'UPDATE'] },
 };
 
-/** Tabelas de loja do catálogo: com a loja A, nada da B aparece; sem loja, nada aparece. */
+/** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
 const TABELAS_CATALOGO = [
   'produtos',
   'variacoes',
@@ -71,6 +75,9 @@ const TABELAS_CATALOGO = [
   'estoque_saldos',
   'estoque_movimentacoes',
   'slug_redirecionamentos',
+  'temas_loja',
+  'temas_loja_versoes',
+  'imagens_loja',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -564,6 +571,66 @@ describe('isolamento: catálogo entre as lojas A e B (papel app)', () => {
         ).rows,
     );
     expect(achados).toEqual([{ id: a.produto }]);
+  });
+});
+
+describe('isolamento: aparência entre as lojas A e B (papel app)', () => {
+  async function imagemDaLoja(tenantId: string): Promise<string> {
+    return naLoja(poolApp, tenantId, async (c) => {
+      const { rows } = await c.query<{ id: string }>(
+        `insert into imagens_loja (tenant_id, tipo_original, tamanho_bytes)
+         values ($1, 'image/png', 10) returning id`,
+        [tenantId],
+      );
+      return rows[0]!.id;
+    });
+  }
+
+  it('com a loja A, ler e alterar tema e imagens da B afeta zero linhas', async () => {
+    const imagemB = await imagemDaLoja(B);
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      temaLido: (await c.query('select 1 from temas_loja where tenant_id = $1', [B])).rowCount,
+      temaAlterado: (
+        await c.query('update temas_loja set revisao = revisao + 1 where tenant_id = $1', [B])
+      ).rowCount,
+      versoesLidas: (await c.query('select 1 from temas_loja_versoes where tenant_id = $1', [B]))
+        .rowCount,
+      imagemLida: (await c.query('select 1 from imagens_loja where id = $1', [imagemB])).rowCount,
+      imagemAlterada: (
+        await c.query('update imagens_loja set excluido_em = now() where id = $1', [imagemB])
+      ).rowCount,
+    }));
+    expect(resultado).toEqual({
+      temaLido: 0,
+      temaAlterado: 0,
+      versoesLidas: 0,
+      imagemLida: 0,
+      imagemAlterada: 0,
+    });
+  });
+
+  it('com a loja A, gravar com tenant_id da B ou mover linha para a B é rejeitado', async () => {
+    await imagemDaLoja(A);
+    for (const sql of [
+      `insert into temas_loja (tenant_id, rascunho) values ('${B}', '{}')`,
+      `insert into temas_loja_versoes (tenant_id, versao, tema) values ('${B}', 9999, '{}')`,
+      `insert into imagens_loja (tenant_id, tipo_original, tamanho_bytes) values ('${B}', 'image/png', 10)`,
+      `update temas_loja set tenant_id = '${B}'`,
+      `update imagens_loja set tenant_id = '${B}'`,
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('histórico imutável e sem DELETE no tema e nas imagens', async () => {
+    for (const sql of [
+      "update temas_loja_versoes set tema = '{}'",
+      'delete from temas_loja_versoes',
+      'delete from temas_loja',
+      'delete from imagens_loja',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
   });
 });
 

@@ -57,6 +57,24 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 - **Nenhum CSS, HTML ou JS livre.** O tema vira variáveis CSS geradas no servidor a partir de valores já validados.
 - Rotas do painel (`/painel/tema`: ler, salvar rascunho, publicar) e a rota pública que devolve só o `publicado`.
 - A tela "Aparência" no painel fica para a 4c. Na 4a, o tema vem da semente e da API.
+- **Feito (16/12/2026):**
+  - Contrato `packages/contratos/src/tema`: `temaSchema` estrito (`esquema: 1`, 4 cores com contraste mínimo de 4,5:1 para texto/fundo e texto/primária, fontes de títulos e texto de uma lista fechada, raio `reto|suave|arredondado`, `logoImagemId`, cabeçalho e rodapé com 3 modelos cada, até 5 banners com link interno estruturado `inicio|categoria|produto`, nunca URL livre). `cssDoTema` revalida e gera só `:root { --loja-* }` (nomes estáveis em `VARIAVEIS_TEMA`).
+  - Migrações 0011 (tabelas) e 0012 (RLS e grants): `temas_loja` (uma linha por loja: `rascunho`, `revisao`, `publicado`, `versao`, `revisao_publicada`, `publicado_em`), `temas_loja_versoes` (histórico imutável) e `imagens_loja` (exclusão lógica). Plataforma sem acesso.
+  - Rotas `GET /painel/tema` (`loja.ler`), `PUT /painel/tema/rascunho` e `POST /painel/tema/publicar` (permissão nova `aparencia.editar`, só dono e gerente). A `revisao` evita sobrescrever a edição de outra pessoa (409). Publicar de novo a mesma revisão não cria versão. A publicação grava a versão, o evento `tema.publicado` no outbox e a auditoria.
+  - A imagem do tema precisa ser da loja e não estar excluída para salvar, e precisa estar pronta para publicar.
+  - `GET /vitrine/loja` passou a trazer `tema`: o publicado ou o padrão (`versao: 0`), com as URLs das imagens. Logo que deixou de estar pronto vira `null` e banner nessa situação some. O JSON é validado de novo ao ler, e um formato inválido cai no padrão com aviso no log.
+  - Semente: tema publicado (v1) para Aurora e Brisa, sem imagens.
+  - Depois do `seguranca-revisor` (nada crítico nem alto), entraram estas mudanças:
+    - A primária pede contraste de 3:1 sobre o fundo, por ser usada em links.
+    - O texto recusa também caracteres invisíveis e separadores de linha (Cf, Zl e Zp).
+    - Os objetos internos do tema ficaram estritos.
+    - `cssDoTema` passou a receber só o recorte de estilo, então serve também ao `TemaVitrine`.
+    - O histórico não guarda mais quem publicou. Isso fica só na auditoria, e assim nenhum dado pessoal vai para uma tabela imutável.
+    - Salvar o rascunho agora é auditado (`tema.rascunho_salvo`, só a revisão).
+    - Para publicar, a imagem precisa estar pronta e já ter as versões geradas.
+    - As consultas filtram pela loja além do RLS.
+    - A suíte de isolamento do banco ganhou os testes de escrita cruzada e de imutabilidade das 3 tabelas.
+- **Pendente na 4c:** envio e processamento de `imagens_loja` (caminhos `…/aparencia/` já em `caminhos.ts`), rotas de histórico e "voltar à anterior" e a tela Aparência. **Na 4b:** consumidor de `tema.publicado` → revalidar `loja:{tenant}`.
 
 ### Fatia 4: `packages/ui` e `apps/loja` (Next.js)
 - Criar `packages/ui`: tokens (variáveis com nomes estáveis, por exemplo `--loja-cor-primaria`) e componentes básicos (botão, campo, preço, seletor de grade tamanho/cor, selo esgotado). O painel adota o pacote depois, sem pressa.

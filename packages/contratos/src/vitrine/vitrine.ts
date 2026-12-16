@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { temaVitrineSchema } from '../tema/tema.js';
 
 /*
  * Vitrine (decisão 0005, etapa 4a). A loja (Next.js) chama a API pelo servidor (BFF): o navegador
@@ -49,5 +50,7 @@ export const lojaVitrineSchema = z.object({
   id: z.uuid(),
   nome: z.string(),
   subdominio: z.string(),
+  /** Tema publicado (ou o padrão, se a loja nunca publicou), com as URLs das imagens. */
+  tema: temaVitrineSchema,
 });
 export type LojaVitrine = z.infer<typeof lojaVitrineSchema>;

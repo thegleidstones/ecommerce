@@ -58,3 +58,39 @@ export function versoesPublicas(
     .sort((a, b) => a - b)
     .map((largura) => ({ largura, url: `${raiz}/${caminhoDerivada(ref, largura)}` }));
 }
+
+/** Imagem da loja que não é de produto (logo e banners do tema). */
+export interface RefImagemLoja {
+  tenantId: string;
+  imagemId: string;
+  versao: number;
+}
+
+function validarLoja(ref: RefImagemLoja): RefImagemLoja {
+  for (const campo of ['tenantId', 'imagemId'] as const) {
+    if (!UUID.test(ref[campo])) throw new CaminhoInvalidoError(campo);
+  }
+  if (!Number.isInteger(ref.versao) || ref.versao < 1) throw new CaminhoInvalidoError('versao');
+  return ref;
+}
+
+/** Derivada em WebP da imagem da loja (pública, cache longo). */
+export function caminhoDerivadaLoja(ref: RefImagemLoja, largura: LarguraImagem): string {
+  const { tenantId, imagemId, versao } = validarLoja(ref);
+  if (!LARGURAS_IMAGEM.includes(largura)) throw new CaminhoInvalidoError('largura');
+  return `publico/lojas/${tenantId}/aparencia/${imagemId}-v${versao}-${largura}.webp`;
+}
+
+/** URLs públicas das versões prontas da imagem da loja, da menor para a maior. */
+export function versoesPublicasLoja(
+  base: string | undefined,
+  ref: RefImagemLoja,
+  larguras: readonly number[],
+): { largura: number; url: string }[] {
+  if (!base) return [];
+  const raiz = base.replace(/\/+$/, '');
+  return [...larguras]
+    .filter((l): l is LarguraImagem => (LARGURAS_IMAGEM as readonly number[]).includes(l))
+    .sort((a, b) => a - b)
+    .map((largura) => ({ largura, url: `${raiz}/${caminhoDerivadaLoja(ref, largura)}` }));
+}
