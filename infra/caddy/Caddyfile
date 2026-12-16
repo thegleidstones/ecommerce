@@ -14,6 +14,12 @@ http://armazenamento.localhost {
 }
 
 http://api.localhost {
+	# /vitrine é só da loja (BFF), pela rede interna: no endereço público não existe. Se a
+	# CHAVE_VITRINE vazar, ninguém de fora chega às rotas que confiam nela. Em produção, a mesma
+	# regra na borda (Cloudflare).
+	@vitrine path /vitrine /vitrine/*
+	respond @vitrine 404
+
 	reverse_proxy {
 		dynamic a {
 			name api

@@ -36,6 +36,37 @@ describe('carregarConfiguracao: chaves de exemplo', () => {
   });
 });
 
+describe('carregarConfiguracao: vitrine em produção', () => {
+  const CHAVE_A = 'QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=';
+
+  it('recusa a CHAVE_VITRINE igual a outra chave, sem mostrar o valor', () => {
+    let mensagem = '';
+    try {
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        CHAVE_SEGREDOS: `v1:${CHAVE_A}`,
+        CHAVE_VITRINE: CHAVE_A,
+      });
+    } catch (erro) {
+      mensagem = (erro as Error).message;
+    }
+    expect(mensagem).toContain('CHAVE_VITRINE: igual a CHAVE_SEGREDOS');
+    expect(mensagem).not.toContain(CHAVE_A);
+  });
+
+  it('recusa origem de loja no CORS', () => {
+    expect(() =>
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        DOMINIO_LOJAS: 'lojas.exemplo.com',
+        CORS_ORIGINS: 'https://painel.exemplo.com,https://aurora.lojas.exemplo.com',
+      }),
+    ).toThrow(/CORS_ORIGINS: origem de loja não pode ter CORS/);
+  });
+});
+
 describe('carregarConfiguracao: armazenamento', () => {
   it('em produção exige o armazenamento e a URL pública das imagens, sem mostrar valores', () => {
     expect(() =>

@@ -175,6 +175,7 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 
 ### Fecho da 4a
 Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fumaça com 2 réplicas da API e da loja.
+- **Feito (16/12/2026):** decisão `docs/decisoes/0005-vitrine-carrinho.md`. A semente com tema já tinha entrado na fatia 3. A revisão transversal não achou nada crítico nem alto; as correções (`/vitrine` fora do endereço público da API, chaves distintas, formato único da `CHAVE_VITRINE`, nenhuma origem de loja no CORS, `IMAGENS_URL_PUBLICA` obrigatória na loja) e o que ficou registrado estão no fim da 0005.
 
 ---
 

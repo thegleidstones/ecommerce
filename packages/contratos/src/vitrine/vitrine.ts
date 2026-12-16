@@ -61,6 +61,12 @@ export function textoAssinaturaVitrine(partes: PartesAssinaturaVitrine): string 
 }
 
 /**
+ * Formato da CHAVE_VITRINE (32 bytes em base64), o mesmo na API e na loja: uma chave que um lado
+ * aceita e o outro recusa viraria 401 em toda chamada.
+ */
+export const FORMATO_CHAVE_VITRINE = /^[A-Za-z0-9+/]{43}=$/;
+
+/**
  * Subdomínio da loja a partir do Host (seção 7): `<subdominio>.<DOMINIO_LOJAS>`, com um único
  * rótulo antes do domínio. Ignora porta, maiúsculas e o ponto final. Devolve null para endereço
  * fora do domínio das lojas, com mais de um rótulo, inválido ou reservado (www, api, painel...).

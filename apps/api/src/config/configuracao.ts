@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FORMATO_CHAVE_VITRINE } from '@ecommerce/contratos';
 
 const listaSeparadaPorVirgula = z.string().transform((valor) =>
   valor
@@ -86,7 +87,7 @@ export const configuracaoSchema = z.object({
    */
   CHAVE_VITRINE: z
     .string()
-    .regex(/^[A-Za-z0-9+/]{43}=$/, { message: 'use 32 bytes em base64' })
+    .regex(FORMATO_CHAVE_VITRINE, { message: 'use 32 bytes em base64' })
     .optional(),
   /** Endereço público do painel do lojista (links de convite). */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
@@ -159,6 +160,39 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
       for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de exemplo em produção' });
+        }
+      }
+      // Cada chave com uma função: a CHAVE_VITRINE também fica na loja, exposta à internet, e não
+      // pode servir para os segredos nem para o HMAC da API.
+      const semVersao = (valor: string | undefined) => valor?.replace(/^v\d+:/, '');
+      const vistas = new Map<string, string>();
+      for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
+        const valor = semVersao(config[nome]);
+        if (!valor) continue;
+        const anterior = vistas.get(valor);
+        if (anterior) {
+          ctx.addIssue({ code: 'custom', path: [nome], message: `igual a ${anterior}` });
+        }
+        vistas.set(valor, nome);
+      }
+      // A vitrine fala com a API só pelo servidor (BFF): uma origem de loja no CORS ganharia
+      // credenciais e passaria no GuardOrigem das rotas do painel.
+      const dominioLojas = config.DOMINIO_LOJAS;
+      if (dominioLojas) {
+        for (const origem of config.CORS_ORIGINS) {
+          let host: string;
+          try {
+            host = new URL(origem).hostname.toLowerCase();
+          } catch {
+            continue;
+          }
+          if (host === dominioLojas || host.endsWith(`.${dominioLojas}`)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['CORS_ORIGINS'],
+              message: 'origem de loja não pode ter CORS',
+            });
+          }
         }
       }
     })

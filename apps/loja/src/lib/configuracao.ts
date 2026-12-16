@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FORMATO_CHAVE_VITRINE } from '@ecommerce/contratos';
 
 /*
  * Configuração da loja, só por variáveis de ambiente (nunca localhost fixo). Lida na primeira
@@ -10,11 +11,11 @@ const CHAVE_VITRINE_EXEMPLO = 'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=';
 const esquema = z.object({
   /** Endereço da API visto pelo servidor da loja (rede interna). */
   API_URL_INTERNA: z.url({ protocol: /^https?$/ }),
-  /** Chave HMAC das chamadas /vitrine (base64, pelo menos 32 bytes). Igual à da API. */
+  /** Chave HMAC das chamadas /vitrine (32 bytes em base64, mesmo formato da API). Igual à da API. */
   CHAVE_VITRINE: z
     .string()
     .trim()
-    .refine((valor) => /^[A-Za-z0-9+/]+={0,2}$/.test(valor), 'CHAVE_VITRINE deve estar em base64.')
+    .refine((valor) => FORMATO_CHAVE_VITRINE.test(valor), 'CHAVE_VITRINE: use 32 bytes em base64.')
     .refine(
       (valor) => process.env.NODE_ENV !== 'production' || valor !== CHAVE_VITRINE_EXEMPLO,
       'CHAVE_VITRINE de exemplo em produção.',
@@ -27,8 +28,14 @@ const esquema = z.object({
     .trim()
     .toLowerCase()
     .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'DOMINIO_LOJAS inválido.'),
-  /** Origem das imagens públicas (R2/CDN), liberada no img-src da CSP. */
-  IMAGENS_URL_PUBLICA: z.url({ protocol: /^https?$/ }).optional(),
+  /** Origem das imagens públicas (R2/CDN), liberada no img-src da CSP. Obrigatória em produção. */
+  IMAGENS_URL_PUBLICA: z
+    .url({ protocol: /^https?$/ })
+    .optional()
+    .refine(
+      (valor) => process.env.NODE_ENV !== 'production' || valor !== undefined,
+      'IMAGENS_URL_PUBLICA é obrigatória em produção.',
+    ),
   /**
    * Redis do cache da vitrine, compartilhado pelas réplicas. Obrigatório em produção: sem ele,
    * cada página iria à API. Em dev, sem a variável, a loja lê direto da API.

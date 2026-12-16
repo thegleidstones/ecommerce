@@ -25,7 +25,9 @@ function obter(url: URL): Promise<{ status: number; corpo: unknown }> {
         let dados = '';
         res.setEncoding('utf8');
         res.on('data', (parte: string) => (dados += parte));
-        res.on('end', () => resolver({ status: res.statusCode ?? 0, corpo: JSON.parse(dados) }));
+        res.on('end', () =>
+          resolver({ status: res.statusCode ?? 0, corpo: dados ? JSON.parse(dados) : null }),
+        );
       },
     );
     req.on('timeout', () => req.destroy(new Error('tempo_limite')));
@@ -40,6 +42,13 @@ describe.skipIf(!base)('saúde contra API em execução', () => {
       const { status, corpo } = await obter(new URL('/saude/pronto', base));
       expect(status).toBe(200);
       expect(saudeProntoRespostaSchema.parse(corpo).status).toBe('ok');
+    }
+  });
+
+  it('não expõe /vitrine no endereço público da API (só a loja, pela rede interna)', async () => {
+    for (const caminho of ['/vitrine', '/vitrine/loja', '/vitrine/carrinho']) {
+      const { status } = await obter(new URL(caminho, base));
+      expect(status).toBe(404);
     }
   });
 });

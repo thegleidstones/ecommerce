@@ -1,8 +1,8 @@
 # apps/loja: vitrine (Next.js, SSR)
 
-Plano: `docs/planos/etapa-4-loja-checkout.md` (4a, fatias 4 e 5). Decisão: `0005` (a escrever no fecho da 4a).
+Plano: `docs/planos/etapa-4-loja-checkout.md` (4a, fatias 4 e 5). Decisão: `docs/decisoes/0005-vitrine-carrinho.md`.
 
-- **Só o servidor fala com a API** (BFF). As rotas `/vitrine/*` exigem assinatura HMAC (`CHAVE_VITRINE`): use sempre `src/lib/api-vitrine.ts`, que assina o caminho exatamente como ele é enviado. A chave nunca vai para um componente de cliente.
+- **Só o servidor fala com a API** (BFF), pela rede interna (`API_URL_INTERNA`; `/vitrine` não existe no endereço público da API). As rotas `/vitrine/*` exigem assinatura HMAC (`CHAVE_VITRINE`): use sempre `src/lib/api-vitrine.ts`, que assina o caminho exatamente como ele é enviado. A chave nunca vai para um componente de cliente.
 - **A loja vem do Host**, conferido com `subdominioDoHost` do contrato. Nunca de um id na URL ou no corpo.
 - **CSP estrita com nonce** (`src/proxy.ts`): nada de script de terceiros, `<script>` inline sem nonce, `style={...}` ou `unsafe-inline`. Pixel e GA4 entram depois, com consentimento.
 - **Nada de CSS, HTML ou JS do lojista.** O tema chega como dados validados e vira variáveis com `cssDoTema`.
