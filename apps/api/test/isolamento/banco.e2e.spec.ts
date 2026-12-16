@@ -10,7 +10,13 @@ const A = SEMENTE.lojas.aurora.id;
 const B = SEMENTE.lojas.brisa.id;
 const SEM_PERMISSAO = '42501';
 
-const PAPEIS_APLICACAO = ['app', 'plataforma', 'sistema', 'resolvedor_acesso'] as const;
+const PAPEIS_APLICACAO = [
+  'app',
+  'plataforma',
+  'sistema',
+  'login_lojista',
+  'resolvedor_acesso',
+] as const;
 const PRIVILEGIOS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
 
 /**
@@ -32,6 +38,11 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
     plataforma: ['SELECT', 'INSERT'],
     sistema: ['SELECT'],
   },
+  // Só privilégios de coluna (plataforma: usuario_id; resolvedor: usuario_id e hash_senha).
+  credenciais_lojista: {},
+  convites_lojista: { plataforma: ['SELECT', 'INSERT'] },
+  credenciais_equipe: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
+  codigos_recuperacao_equipe: { plataforma: ['SELECT', 'INSERT', 'DELETE'] },
 };
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -86,7 +97,7 @@ describe('isolamento: estrutura do banco', () => {
       const daTabela = politicas.filter((p) => p.tablename === tabela);
       const deLoja = daTabela.filter(
         (p) =>
-          p.roles.includes('app') &&
+          (p.roles.includes('app') || p.roles.includes('plataforma')) &&
           `${p.qual ?? ''}${p.with_check ?? ''}`.includes('app.tenant_id'),
       );
       expect(deLoja.length, `política de loja em ${tabela}`).toBeGreaterThan(0);
@@ -102,9 +113,15 @@ describe('isolamento: estrutura do banco', () => {
     const plataformaEmLoja = rows.filter(
       (p) =>
         p.roles.includes('plataforma') &&
-        !['tenants', 'usuarios_equipe', 'usuarios_lojista', 'auditoria_plataforma'].includes(
-          p.tablename,
-        ),
+        ![
+          'tenants',
+          'usuarios_equipe',
+          'usuarios_lojista',
+          'auditoria_plataforma',
+          'credenciais_lojista',
+          'credenciais_equipe',
+          'codigos_recuperacao_equipe',
+        ].includes(p.tablename),
     );
     expect(plataformaEmLoja).toEqual([]);
   });
@@ -116,6 +133,7 @@ describe('isolamento: estrutura do banco', () => {
     const obtida: Record<string, Record<string, string[]>> = {};
     for (const { relname } of tabelas) {
       if (TABELAS_DE_CONTROLE.includes(relname)) continue;
+      obtida[relname] = {};
       expect(
         MATRIZ[relname],
         `tabela ${relname} sem entrada na matriz de privilégios`,
@@ -182,24 +200,24 @@ describe('isolamento: estrutura do banco', () => {
     const { rows } = await poolApp.query(`
       select m.roleid::regrole::text as papel, m.member::regrole::text as membro
       from pg_auth_members m
-      where m.roleid::regrole::text in ('app', 'plataforma', 'sistema')
-         or m.member::regrole::text in ('app', 'plataforma', 'sistema')`);
+      where m.roleid::regrole::text in ('app', 'plataforma', 'sistema', 'login_lojista')
+         or m.member::regrole::text in ('app', 'plataforma', 'sistema', 'login_lojista')`);
     expect(rows).toEqual([]);
   });
 
   it('nenhum papel da aplicação é dono de tabela', async () => {
     const { rows } = await poolApp.query(`
       select tablename, tableowner from pg_tables
-      where schemaname = 'public' and tableowner in ('app', 'plataforma', 'sistema')`);
+      where schemaname = 'public' and tableowner in ('app', 'plataforma', 'sistema', 'login_lojista')`);
     expect(rows).toEqual([]);
   });
 
-  it('funções do public não são executáveis por PUBLIC; as de acesso, só pelo app', async () => {
+  it('funções do public não são executáveis por PUBLIC; as de acesso, só pelo app e as de credencial, só pelo login_lojista', async () => {
     const { rows } = await poolApp.query<{ funcao: string; papel: string; pode: boolean }>(`
       select p.proname as funcao, r.papel, has_function_privilege(r.papel, p.oid, 'EXECUTE') as pode
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
-      cross join unnest(array['app', 'plataforma', 'sistema']) r(papel)
+      cross join unnest(array['app', 'plataforma', 'sistema', 'login_lojista']) r(papel)
       where n.nspname = 'public'
       union all
       select p.proname, 'PUBLIC', coalesce(aclcontains(p.proacl, makeaclitem(0, p.proowner, 'EXECUTE', false)), true)
@@ -210,8 +228,13 @@ describe('isolamento: estrutura do banco', () => {
       .map((r) => `${r.funcao}:${r.papel}`)
       .sort();
     expect(executaveis).toEqual([
+      'credencial_lojista_para_login:login_lojista',
+      'definir_senha_por_convite:login_lojista',
       'lojas_do_usuario:app',
       'lojista_por_email:app',
+      'lojista_por_id:login_lojista',
+      'painel_lojas_do_usuario:login_lojista',
+      'registrar_auth_lojista:login_lojista',
       'registrar_negacao_lojista:app',
     ]);
   });

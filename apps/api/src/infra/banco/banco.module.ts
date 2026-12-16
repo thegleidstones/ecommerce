@@ -3,6 +3,7 @@ import pg from 'pg';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { BancoLoja } from './banco-loja.service.js';
 import { POOL_PG } from './pool-app.js';
+import { POOL_LOGIN } from './pool-login.js';
 import { POOL_PLATAFORMA } from './pool-plataforma.js';
 import { ResolvedorAcesso } from './resolvedor-acesso.service.js';
 
@@ -25,7 +26,8 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
 
 /**
  * Pools do Postgres: "app" (todos os módulos, via BancoLoja) e "plataforma" (só o módulo Master,
- * via BancoPlataforma). Total de conexões = réplicas × (DB_POOL_MAX + DB_POOL_PLATAFORMA_MAX).
+ * via BancoPlataforma) e "login_lojista" (só as funções de credencial, via CredenciaisLojista).
+ * Total de conexões = réplicas × (DB_POOL_MAX + DB_POOL_PLATAFORMA_MAX + DB_POOL_LOGIN_MAX).
  */
 @Global()
 @Module({
@@ -48,18 +50,31 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
             )
           : null,
     },
+    {
+      provide: POOL_LOGIN,
+      inject: [CONFIGURACAO],
+      useFactory: (configuracao: Configuracao): pg.Pool | null =>
+        configuracao.LOGIN_DATABASE_URL
+          ? criarPool(
+              configuracao.LOGIN_DATABASE_URL,
+              configuracao.DB_POOL_LOGIN_MAX,
+              'ecommerce-api-login',
+            )
+          : null,
+    },
     BancoLoja,
     ResolvedorAcesso,
   ],
-  exports: [POOL_PG, POOL_PLATAFORMA, BancoLoja, ResolvedorAcesso],
+  exports: [POOL_PG, POOL_PLATAFORMA, POOL_LOGIN, BancoLoja, ResolvedorAcesso],
 })
 export class BancoModule implements OnApplicationShutdown {
   constructor(
     @Inject(POOL_PG) private readonly pool: pg.Pool,
     @Inject(POOL_PLATAFORMA) private readonly poolPlataforma: pg.Pool | null,
+    @Inject(POOL_LOGIN) private readonly poolLogin: pg.Pool | null,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
-    await Promise.all([this.pool.end(), this.poolPlataforma?.end()]);
+    await Promise.all([this.pool.end(), this.poolPlataforma?.end(), this.poolLogin?.end()]);
   }
 }

@@ -18,9 +18,10 @@ import {
   type TipoAcesso,
 } from '../../src/infra/auth/metadados.js';
 import { GuardLojista } from '../../src/infra/auth/guard-lojista.js';
+import { GuardSessaoLojista } from '../../src/infra/auth/guard-sessao-lojista.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { GuardEquipe } from '../../src/infra/plataforma/guard-equipe.js';
-import { comoEquipe, comoLojista, criarApp } from '../apoio/app.js';
+import { comoEquipe, comoLojista, criarApp, ORIGEM_MASTER } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 
 // Itens 3 e 7 da seção 5: todas as rotas autenticadas como A tentando dados da B (403/404),
@@ -98,6 +99,13 @@ async function negacaoDaRequisicao(requestId: string): Promise<Linha[]> {
   return rows;
 }
 
+/** Rotas do painel que dependem da loja (x-loja), conferidas pelo GuardLojista. */
+function rotasDeLoja(): Rota[] {
+  return rotasRegistradas().filter(
+    (r) => r.acesso === 'lojista' && r.guards.includes(GuardLojista),
+  );
+}
+
 function novoRequestId(): string {
   return `teste-${randomUUID()}`;
 }
@@ -135,10 +143,13 @@ describe('isolamento: rotas da API', () => {
   });
 
   it('toda rota de lojista ou equipe tem o guard correspondente (não só o metadado)', () => {
-    const esperado = { lojista: GuardLojista, equipe: GuardEquipe } as const;
+    const esperado: Record<TipoAcesso, unknown[]> = {
+      lojista: [GuardLojista, GuardSessaoLojista],
+      equipe: [GuardEquipe],
+    };
     const semGuard = rotasRegistradas()
       .filter((r) => r.acesso === 'lojista' || r.acesso === 'equipe')
-      .filter((r) => !r.guards.includes(esperado[r.acesso as TipoAcesso]))
+      .filter((r) => !esperado[r.acesso as TipoAcesso].some((guard) => r.guards.includes(guard)))
       .map((r) => `${r.metodo} ${r.caminho}`);
     expect(semGuard).toEqual([]);
   });
@@ -148,13 +159,14 @@ describe('isolamento: rotas da API', () => {
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
         url: preencher(rota.caminho, B),
+        headers: { origin: ORIGEM_MASTER },
       });
       expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
     }
   });
 
   it('lojista de A pedindo a loja B em qualquer rota do painel recebe 403, auditado', async () => {
-    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+    for (const rota of rotasDeLoja()) {
       const requestId = novoRequestId();
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
@@ -175,7 +187,7 @@ describe('isolamento: rotas da API', () => {
   });
 
   it('lojista de A na própria loja, com ids da B, recebe 404 e nunca dado da B', async () => {
-    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+    for (const rota of rotasDeLoja()) {
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
         url: preencher(rota.caminho, idAuditoriaDeB),
@@ -201,29 +213,26 @@ describe('isolamento: rotas da API', () => {
     expect(resposta.body).not.toMatch(/uuid|postgres|syntax/i);
   });
 
-  it('lojista nas rotas do Master recebe 403, e a negação fica auditada', async () => {
+  it('sessão de lojista não autentica nas rotas do Master (401)', async () => {
     for (const rota of rotasRegistradas().filter((r) => r.acesso === 'equipe')) {
-      const requestId = novoRequestId();
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
         url: preencher(rota.caminho, A),
-        headers: { ...comoLojista(donoA, A), 'x-request-id': requestId },
+        headers: { ...comoLojista(donoA, A), origin: ORIGEM_MASTER },
       });
-      const rotulo = `${rota.metodo} ${rota.caminho}`;
-      expect(resposta.statusCode, rotulo).toBe(403);
-      expect(await negacaoDaRequisicao(requestId), rotulo).toMatchObject([
-        { ator_tipo: 'lojista', ator_id: donoA, dados: { motivo: 'nao_e_equipe' } },
-      ]);
+      expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
     }
   });
 
-  it('equipe nas rotas do painel do lojista recebe 403', async () => {
-    const resposta = await app.inject({
-      method: 'GET',
-      url: '/painel/loja',
-      headers: { ...comoEquipe(admin), 'x-loja': A },
-    });
-    expect(resposta.statusCode).toBe(403);
+  it('sessão da equipe não autentica nas rotas do painel do lojista (401)', async () => {
+    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+      const resposta = await app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, A),
+        headers: { ...comoEquipe(admin), 'x-loja': A },
+      });
+      expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
+    }
   });
 
   it('operador não vê o histórico da loja (permissão do papel), auditado', async () => {
@@ -261,7 +270,12 @@ describe('Master: lojas', () => {
       method: 'POST',
       url: '/master/lojas',
       headers: comoEquipe(quem),
-      payload: { nome: 'Loja de Teste', subdominio, documento },
+      payload: {
+        nome: 'Loja de Teste',
+        subdominio,
+        documento,
+        dono: { nome: 'Dona de Teste', email: `dona-${subdominio}@teste.exemplo` },
+      },
     });
   }
 
@@ -279,7 +293,9 @@ describe('Master: lojas', () => {
     expect(resposta.body).not.toContain(documento);
 
     const { rows } = await naLoja(poolPlataforma, loja.id, (c) =>
-      c.query<Linha>('select ator_tipo, ator_id, acao, dados, request_id from auditoria_loja'),
+      c.query<Linha>(
+        `select ator_tipo, ator_id, acao, dados, request_id from auditoria_loja where acao = 'loja.cadastrada'`,
+      ),
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ ator_tipo: 'equipe', ator_id: admin, acao: 'loja.cadastrada' });
@@ -509,7 +525,7 @@ describe('painel: status da loja', () => {
   });
 
   it('dono de loja suspensa recebe 403 "Loja suspensa." em toda rota do painel', async () => {
-    for (const rota of rotasRegistradas().filter((r) => r.acesso === 'lojista')) {
+    for (const rota of rotasDeLoja()) {
       const requestId = novoRequestId();
       const resposta = await app.inject({
         method: rota.metodo as 'GET',

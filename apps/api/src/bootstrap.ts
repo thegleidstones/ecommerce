@@ -6,6 +6,7 @@ import type { Servico } from '@ecommerce/contratos';
 import type { Logger } from 'pino';
 import { carregarConfiguracao, type Configuracao } from './config/configuracao.js';
 import { opcoesFastify } from './infra/http/opcoes-fastify.js';
+import { registrarPluginsHttp } from './infra/http/plugins.js';
 import { criarLogger, LoggerPino } from './infra/logs/logger.js';
 import { EstadoProcesso } from './modules/saude/estado-processo.service.js';
 
@@ -27,6 +28,7 @@ export async function iniciar(
     { logger: new LoggerPino(logger) },
   );
 
+  if (servico === 'api') await registrarPluginsHttp(app);
   if (servico === 'api' && configuracao.CORS_ORIGINS.length > 0) {
     app.enableCors({ origin: configuracao.CORS_ORIGINS, credentials: true });
   }

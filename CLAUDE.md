@@ -51,8 +51,8 @@ Node 26 LTS e pnpm 12 (versão fixada em `packageManager`). Pacotes com escopo `
 - Desenvolvimento: `pnpm --filter @ecommerce/api dev` (porta 3000), `pnpm --filter @ecommerce/api dev:worker`, `pnpm --filter @ecommerce/painel dev` (porta 3001).
 - Verificar: `pnpm turbo run lint typecheck test build` (só o que mudou: `--filter=...[origin/main]`). Formatação: `pnpm format:check`.
 - Testes e2e (inclui a suíte de isolamento entre lojas): `pnpm --filter @ecommerce/api test:e2e` com `REDIS_URL` definida e o Docker no ar (o Postgres sobe pelo Testcontainers).
-- Dados de exemplo (lojas Aurora e Brisa): `pnpm --filter @ecommerce/api db:seed`. Decisões do núcleo multi-tenant em `docs/decisoes/0002-nucleo-multitenant.md`.
-- Réplicas: `docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2` em `infra/`, depois a fumaça com `API_URL_EXTERNA=http://api.localhost:8080`.
+- Dados de exemplo (lojas Aurora e Brisa, senha `desenvolvimento-local`): `pnpm --filter @ecommerce/api db:seed`. Decisões do núcleo multi-tenant em `docs/decisoes/0002-nucleo-multitenant.md`; autenticação em `docs/decisoes/0003-autenticacao.md` (banco local criado antes dela precisa do papel `login_lojista`).
+- Réplicas: `docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2` em `infra/` (exige `CHAVE_SEGREDOS` e `CHAVE_HMAC` em `infra/.env`), depois a fumaça com `API_URL_EXTERNA=http://api.localhost:8080`.
 - Migrações (Drizzle, papel `migrador`, etapa separada do deploy): `pnpm --filter @ecommerce/api db:generate` e `db:migrate`.
 
 ## Compact instructions

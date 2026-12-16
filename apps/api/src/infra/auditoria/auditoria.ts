@@ -15,6 +15,7 @@ const CHAVES_PERMITIDAS = new Set([
   'pagina',
   'motivo',
   'evento_id',
+  'metodo',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

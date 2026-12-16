@@ -1,21 +1,13 @@
-import { Injectable } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import type { TipoAcesso } from './metadados.js';
 import type { Principal } from './tipos.js';
 
 /**
- * Reconhece quem fez a requisição (sessão da equipe ou do lojista). A implementação real
- * (Better Auth, sessão no Redis, 2FA da equipe) entra na etapa de autenticação.
+ * Reconhece quem fez a requisição. `tipo` é o domínio de login que a rota exige: só a sessão
+ * desse domínio vale (o cookie do lojista nunca abre rota do Master, e vice-versa).
  */
 export interface Autenticador {
-  autenticar(requisicao: FastifyRequest): Promise<Principal | null>;
+  autenticar(requisicao: FastifyRequest, tipo: TipoAcesso): Promise<Principal | null>;
 }
 
 export const AUTENTICADOR = Symbol('AUTENTICADOR');
-
-/** Padrão enquanto não há login: ninguém é reconhecido, e toda rota protegida responde 401. */
-@Injectable()
-export class AutenticadorIndisponivel implements Autenticador {
-  autenticar(): Promise<Principal | null> {
-    return Promise.resolve(null);
-  }
-}

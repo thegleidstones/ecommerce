@@ -5,30 +5,40 @@ import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { AUTENTICADOR } from '../../src/infra/auth/autenticador.js';
 import { CABECALHO_LOJA } from '../../src/infra/auth/guard-lojista.js';
 import { opcoesFastify } from '../../src/infra/http/opcoes-fastify.js';
+import { registrarPluginsHttp } from '../../src/infra/http/plugins.js';
 import { AutenticadorFalso, CABECALHO_ATOR_TESTE } from './autenticador-falso.js';
 
-/** A API inteira, com o autenticador falso no lugar do real. */
-export async function criarApp(): Promise<NestFastifyApplication> {
+/** Origens liberadas nos testes (CORS_ORIGINS do setup-ambiente). */
+export const ORIGEM_PAINEL = 'http://painel.teste';
+export const ORIGEM_MASTER = 'http://master.teste';
+
+/**
+ * A API inteira. Por padrão com o autenticador falso no lugar do real (cabeçalho x-teste-ator);
+ * `{ autenticadorReal: true }` usa as sessões de verdade (cookies e Redis).
+ */
+export async function criarApp(
+  opcoes: { autenticadorReal?: boolean } = {},
+): Promise<NestFastifyApplication> {
   const configuracao = carregarConfiguracao({ ...process.env, LOG_LEVEL: 'silent' });
-  const modulo = await Test.createTestingModule({
-    imports: [AppModule.registrar(configuracao)],
-  })
-    .overrideProvider(AUTENTICADOR)
-    .useClass(AutenticadorFalso)
-    .compile();
+  const construtor = Test.createTestingModule({ imports: [AppModule.registrar(configuracao)] });
+  if (!opcoes.autenticadorReal) {
+    construtor.overrideProvider(AUTENTICADOR).useClass(AutenticadorFalso);
+  }
+  const modulo = await construtor.compile();
   const app = modulo.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter(opcoesFastify(configuracao)),
     { logger: false },
   );
+  await registrarPluginsHttp(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   return app;
 }
 
 export function comoEquipe(id: string): Record<string, string> {
-  return { [CABECALHO_ATOR_TESTE]: `equipe:${id}` };
+  return { [CABECALHO_ATOR_TESTE]: `equipe:${id}`, origin: ORIGEM_MASTER };
 }
 
 export function comoLojista(id: string, loja: string): Record<string, string> {
-  return { [CABECALHO_ATOR_TESTE]: `lojista:${id}`, [CABECALHO_LOJA]: loja };
+  return { [CABECALHO_ATOR_TESTE]: `lojista:${id}`, [CABECALHO_LOJA]: loja, origin: ORIGEM_PAINEL };
 }

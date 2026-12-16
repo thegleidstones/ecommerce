@@ -16,12 +16,14 @@ export type PapelLojista = z.infer<typeof papelLojistaSchema>;
 /**
  * `lojas.documento.ler`: ver o CPF completo do lojista (GET /master/lojas/:id/documento).
  * Separada de `lojas.ler` por minimização da LGPD: as demais respostas trazem o documento mascarado.
+ * `lojas.convidar_dono`: gerar novo link para o dono definir a primeira senha.
  */
 export const permissoesEquipe = [
   'lojas.ler',
   'lojas.cadastrar',
   'lojas.ativar',
   'lojas.documento.ler',
+  'lojas.convidar_dono',
 ] as const;
 export type PermissaoEquipe = (typeof permissoesEquipe)[number];
 
@@ -32,7 +34,13 @@ export type PermissaoLojista = (typeof permissoesLojista)[number];
 export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
   Record<PapelEquipe, readonly PermissaoEquipe[]>
 > = {
-  administrador: ['lojas.ler', 'lojas.cadastrar', 'lojas.ativar', 'lojas.documento.ler'],
+  administrador: [
+    'lojas.ler',
+    'lojas.cadastrar',
+    'lojas.ativar',
+    'lojas.documento.ler',
+    'lojas.convidar_dono',
+  ],
   suporte: ['lojas.ler'],
   financeiro: ['lojas.ler', 'lojas.documento.ler'],
   somente_leitura: ['lojas.ler'],

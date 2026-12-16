@@ -1,0 +1,36 @@
+import {
+  type CanActivate,
+  type ExecutionContext,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
+import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+
+const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Proteção contra CSRF: todo método que altera algo exige o cabeçalho Origin igual, exatamente, a
+ * uma das origens dos painéis. Origin ausente é recusado. SameSite=Strict sozinho não basta: as
+ * vitrines são subdomínios do mesmo site e podem ter código do lojista.
+ */
+@Injectable()
+export class GuardOrigem implements CanActivate {
+  private readonly logger = new Logger(GuardOrigem.name);
+  private readonly origens: ReadonlySet<string>;
+
+  constructor(@Inject(CONFIGURACAO) configuracao: Configuracao) {
+    this.origens = new Set(configuracao.CORS_ORIGINS);
+  }
+
+  canActivate(execucao: ExecutionContext): boolean {
+    const requisicao = execucao.switchToHttp().getRequest<FastifyRequest>();
+    if (METODOS_SEGUROS.has(requisicao.method)) return true;
+    const origem = requisicao.headers.origin;
+    if (typeof origem === 'string' && this.origens.has(origem)) return true;
+    this.logger.warn({ metodo: requisicao.method }, 'origem recusada');
+    throw new ForbiddenException('Origem não permitida.');
+  }
+}

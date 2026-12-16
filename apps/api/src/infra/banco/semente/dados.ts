@@ -3,6 +3,11 @@
  * saberem o que é da loja A (Aurora) e o que é da loja B (Brisa).
  */
 export const SEMENTE = {
+  /**
+   * Senha de todos os usuários de exemplo (lojistas e equipe). A semente recusa produção e
+   * qualquer banco fora do compose local ou dos testes.
+   */
+  senha: 'desenvolvimento-local',
   lojas: {
     aurora: {
       id: '0a000000-0000-4000-8000-00000000000a',

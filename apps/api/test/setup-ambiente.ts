@@ -4,5 +4,11 @@ import { inject } from 'vitest';
 const banco = inject('bancoE2E');
 process.env.DATABASE_URL = banco.urlApp;
 process.env.PLATAFORMA_DATABASE_URL = banco.urlPlataforma;
+process.env.LOGIN_DATABASE_URL = banco.urlLogin;
 process.env.DB_POOL_MAX ??= '4';
 process.env.DB_POOL_PLATAFORMA_MAX ??= '2';
+// Valores só de teste.
+process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
+process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';
+process.env.PAINEL_URL = 'http://painel.teste';
+process.env.CORS_ORIGINS = 'http://painel.teste,http://master.teste';

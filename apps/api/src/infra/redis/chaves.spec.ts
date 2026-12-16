@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chaveRedisDaLoja } from './chaves.js';
+import { chaveRedisDaLoja, chaveRedisGlobal, type NamespaceGlobal } from './chaves.js';
 
 // Item 4 da seção 5: chaves do Redis sempre com o prefixo da loja.
 const LOJA = '0a000000-0000-4000-8000-00000000000a';
@@ -17,5 +17,17 @@ describe('chaveRedisDaLoja', () => {
     expect(() => chaveRedisDaLoja(LOJA)).toThrow();
     expect(() => chaveRedisDaLoja(LOJA, '')).toThrow();
     expect(() => chaveRedisDaLoja(LOJA, `x:tenant:outra`)).toThrow();
+  });
+});
+
+describe('chaveRedisGlobal', () => {
+  it('aceita só os namespaces da lista', () => {
+    expect(chaveRedisGlobal('auth', 'sessao', 'abc')).toBe('auth:sessao:abc');
+    expect(() => chaveRedisGlobal('tenant' as NamespaceGlobal, 'x')).toThrow();
+  });
+
+  it('recusa partes vazias ou com ":"', () => {
+    expect(() => chaveRedisGlobal('auth')).toThrow();
+    expect(() => chaveRedisGlobal('limite', 'a:b')).toThrow();
   });
 });

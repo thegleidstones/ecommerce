@@ -11,6 +11,7 @@ export interface BancoE2E {
   urlPlataforma: string;
   urlSistema: string;
   urlMigrador: string;
+  urlLogin: string;
 }
 
 declare module 'vitest' {
@@ -24,13 +25,14 @@ const SENHAS = {
   MIGRATOR_DB_PASSWORD: 'migrador_e2e',
   PLATAFORMA_DB_PASSWORD: 'plataforma_e2e',
   SISTEMA_DB_PASSWORD: 'sistema_e2e',
+  LOGIN_LOJISTA_DB_PASSWORD: 'login_lojista_e2e',
 };
 
 /**
  * Banco dos testes e2e: um Postgres novo no Testcontainers, com o MESMO script de papéis do compose
  * (infra/postgres/init), as migrações aplicadas pelo "migrador" e a semente gravada pelos papéis reais.
  * Para usar um banco já no ar (com os papéis criados), defina E2E_DATABASE_URL, E2E_PLATAFORMA_DATABASE_URL,
- * E2E_SISTEMA_DATABASE_URL e E2E_MIGRATOR_DATABASE_URL.
+ * E2E_SISTEMA_DATABASE_URL, E2E_MIGRATOR_DATABASE_URL e E2E_LOGIN_DATABASE_URL.
  */
 export default async function prepararBanco(projeto: TestProject): Promise<() => Promise<void>> {
   let container: StartedPostgreSqlContainer | undefined;
@@ -42,6 +44,7 @@ export default async function prepararBanco(projeto: TestProject): Promise<() =>
       urlPlataforma: obrigatoria('E2E_PLATAFORMA_DATABASE_URL'),
       urlSistema: obrigatoria('E2E_SISTEMA_DATABASE_URL'),
       urlMigrador: obrigatoria('E2E_MIGRATOR_DATABASE_URL'),
+      urlLogin: obrigatoria('E2E_LOGIN_DATABASE_URL'),
     };
   } else {
     container = await new PostgreSqlContainer('postgres:18.7-alpine')
@@ -63,6 +66,7 @@ export default async function prepararBanco(projeto: TestProject): Promise<() =>
       urlPlataforma: url('plataforma', SENHAS.PLATAFORMA_DB_PASSWORD),
       urlSistema: url('sistema', SENHAS.SISTEMA_DB_PASSWORD),
       urlMigrador: url('migrador', SENHAS.MIGRATOR_DB_PASSWORD),
+      urlLogin: url('login_lojista', SENHAS.LOGIN_LOJISTA_DB_PASSWORD),
     };
   }
 
@@ -80,6 +84,7 @@ export default async function prepararBanco(projeto: TestProject): Promise<() =>
   await semear({
     urlApp: banco.urlApp,
     urlPlataforma: banco.urlPlataforma,
+    urlLogin: banco.urlLogin,
     ambiente: 'test',
     hostsExtras: container ? [container.getHost()] : [],
   });

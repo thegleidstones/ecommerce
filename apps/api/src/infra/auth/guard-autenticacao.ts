@@ -39,7 +39,7 @@ export class GuardAutenticacao implements CanActivate {
     }
 
     const requisicao = execucao.switchToHttp().getRequest<FastifyRequest>();
-    const principal = await this.autenticador.autenticar(requisicao);
+    const principal = await this.autenticador.autenticar(requisicao, tipo);
     if (!principal) throw new UnauthorizedException();
     requisicao.principal = principal;
     return true;

@@ -57,11 +57,22 @@ describe('cadastrarLojaEntradaSchema', () => {
       nome: ' Aurora Modas ',
       subdominio: 'Aurora',
       documento: '11.222.333/0001-81',
+      dono: { nome: ' Ana Aurora ', email: ' Ana@Aurora.Exemplo ' },
     });
     expect(entrada).toEqual({
       nome: 'Aurora Modas',
       subdominio: 'aurora',
       documento: '11222333000181',
+      dono: { nome: 'Ana Aurora', email: 'ana@aurora.exemplo' },
     });
+  });
+
+  it('exige o dono com e-mail válido', () => {
+    const base = { nome: 'Aurora', subdominio: 'aurora', documento: '11222333000181' };
+    expect(cadastrarLojaEntradaSchema.safeParse(base).success).toBe(false);
+    expect(
+      cadastrarLojaEntradaSchema.safeParse({ ...base, dono: { nome: 'Ana', email: 'ana' } })
+        .success,
+    ).toBe(false);
   });
 });

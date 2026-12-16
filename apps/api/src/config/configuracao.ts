@@ -48,6 +48,27 @@ export const configuracaoSchema = z.object({
    */
   PLATAFORMA_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   DB_POOL_PLATAFORMA_MAX: z.coerce.number().int().min(1).max(10).default(2),
+  /**
+   * Papel "login_lojista": o único que executa as funções de credencial do lojista. Obrigatório na
+   * API, ausente no worker.
+   */
+  LOGIN_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
+  DB_POOL_LOGIN_MAX: z.coerce.number().int().min(1).max(10).default(2),
+  /**
+   * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
+   * Cifra o segredo do TOTP da equipe. Obrigatória na API. Troca pelo KMS quando a nuvem for decidida.
+   */
+  CHAVE_SEGREDOS: z
+    .string()
+    .regex(/^v\d+:[A-Za-z0-9+/]{43}=$/, { message: 'use "v1:" seguido de 32 bytes em base64' })
+    .optional(),
+  /** Chave do HMAC que esconde e-mail e IP nas chaves de limite do Redis (32 bytes em base64). */
+  CHAVE_HMAC: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{43}=$/, { message: 'use 32 bytes em base64' })
+    .optional(),
+  /** Endereço público do painel do lojista (links de convite). */
+  PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   CORS_ORIGINS: listaSeparadaPorVirgula.default([]),
   TRUST_PROXY: trustProxy.default(false),
@@ -61,8 +82,23 @@ export type Configuracao = z.infer<typeof configuracaoSchema>;
 
 export const CONFIGURACAO = Symbol('CONFIGURACAO');
 
+/** Chaves públicas dos exemplos (.env.example e compose): nunca valem em produção. */
+const CHAVES_DE_EXEMPLO = [
+  'v1:ZGVzZW52b2x2aW1lbnRvLXNvbWVudGUtMzItYnl0ZXM=',
+  'ZGVzZW52b2x2aW1lbnRvLWhtYWMtc29tZW50ZS0zMmI=',
+];
+
 export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Configuracao {
-  const resultado = configuracaoSchema.safeParse(env);
+  const resultado = configuracaoSchema
+    .superRefine((config, ctx) => {
+      if (config.NODE_ENV !== 'production') return;
+      for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC'] as const) {
+        if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {
+          ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de exemplo em produção' });
+        }
+      }
+    })
+    .safeParse(env);
   if (!resultado.success) {
     // Só nomes de variáveis e o motivo: nunca o valor, que pode ser um segredo.
     const problemas = resultado.error.issues.map(

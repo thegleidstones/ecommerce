@@ -1,50 +1,89 @@
-import { randomUUID } from 'node:crypto';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   CadastrarLojaEntrada,
+  ConviteResposta,
   DocumentoLojaResposta,
   ListaLojasResposta,
   ListarLojasConsulta,
+  LojaCadastradaResposta,
   LojaResposta,
 } from '@ecommerce/contratos';
-import { and, count, desc, eq, ilike, ne, or, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, isNull, ne, or, type SQL } from 'drizzle-orm';
+import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import {
   autorDoContexto,
   registrarAuditoriaLoja,
   registrarAuditoriaPlataforma,
 } from '../../infra/auditoria/auditoria.js';
 import { violouUnicidade } from '../../infra/banco/erros.js';
-import { outboxEventos, tenants } from '../../infra/banco/schema/index.js';
+import {
+  convitesLojista,
+  credenciaisLojista,
+  membrosLoja,
+  outboxEventos,
+  tenants,
+  usuariosLojista,
+} from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { BancoPlataforma } from '../../infra/plataforma/banco-plataforma.service.js';
 import { escaparLike, paraLojaResposta } from './master-lojas.mapeamento.js';
 
+const VALIDADE_CONVITE_MS = 72 * 3600_000;
+
+type TransacaoPlataforma = Parameters<Parameters<BancoPlataforma['transacaoNaLoja']>[1]>[0];
+
 @Injectable()
 export class MasterLojasService {
+  private readonly painelUrl: string;
+
   constructor(
     private readonly banco: BancoPlataforma,
     private readonly contexto: ContextoRequisicao,
-  ) {}
+    @Inject(CONFIGURACAO) configuracao: Configuracao,
+  ) {
+    if (!configuracao.PAINEL_URL) throw new Error('PAINEL_URL não configurada.');
+    this.painelUrl = configuracao.PAINEL_URL.replace(/\/+$/, '');
+  }
 
   private autor() {
     return autorDoContexto(this.contexto.atual());
   }
 
-  /** Cadastra a loja como "pendente". O histórico fica na própria loja (auditoria_loja). */
-  async cadastrar(entrada: CadastrarLojaEntrada): Promise<LojaResposta> {
+  /**
+   * Cadastra a loja como "pendente", com o dono. Dono sem login ganha um convite; dono que já tem
+   * login (outra loja) só ganha o vínculo: o convite nunca serve para trocar uma senha existente.
+   * O histórico fica na própria loja (auditoria_loja), sem e-mail.
+   */
+  async cadastrar(entrada: CadastrarLojaEntrada): Promise<LojaCadastradaResposta> {
     const id = randomUUID();
+    const { dono, ...dadosLoja } = entrada;
     try {
       return await this.banco.transacaoNaLoja(id, async (tx) => {
         const [loja] = await tx
           .insert(tenants)
-          .values({ id, ...entrada })
+          .values({ id, ...dadosLoja })
           .returning();
+        const [existente] = await tx
+          .select({ id: usuariosLojista.id })
+          .from(usuariosLojista)
+          .where(eq(usuariosLojista.email, dono.email));
+        // Usuário que existe mas ainda não tem senha tem um convite pendente em outra loja: um
+        // convite desta loja daria acesso também àquela. Ele precisa definir a senha antes.
+        if (existente && !(await this.temSenha(tx, existente.id))) this.recusarPendente();
+        const usuarioId =
+          existente?.id ??
+          (await tx.insert(usuariosLojista).values(dono).returning({ id: usuariosLojista.id }))[0]!
+            .id;
+        await tx.insert(membrosLoja).values({ tenantId: id, usuarioId, papel: 'dono' });
         await registrarAuditoriaLoja(tx, this.autor(), id, {
           acao: 'loja.cadastrada',
           alvo: `loja:${id}`,
-          dados: { campos: ['nome', 'subdominio', 'documento'], status_novo: 'pendente' },
+          dados: { campos: ['nome', 'subdominio', 'documento', 'dono'], status_novo: 'pendente' },
         });
-        return paraLojaResposta(loja!);
+        // Usuário novo recebe o convite; quem já tinha login só ganha o vínculo.
+        const convite = existente ? null : await this.emitirConvite(tx, id, usuarioId);
+        return { ...paraLojaResposta(loja!), convite };
       });
     } catch (erro) {
       if (violouUnicidade(erro, 'tenants_subdominio_key')) {
@@ -52,6 +91,92 @@ export class MasterLojasService {
       }
       throw erro;
     }
+  }
+
+  /** Novo link para o dono que ainda não definiu a senha. O convite aberto anterior deixa de valer. */
+  async novoConvite(id: string): Promise<ConviteResposta> {
+    try {
+      return await this.emitirNovoConvite(id);
+    } catch (erro) {
+      // Duas chamadas ao mesmo tempo: só uma cria o convite aberto.
+      if (violouUnicidade(erro, 'convites_lojista_aberto_key')) {
+        throw new ConflictException('Outro convite acabou de ser gerado. Tente de novo.');
+      }
+      throw erro;
+    }
+  }
+
+  private recusarPendente(): never {
+    throw new ConflictException(
+      'Este e-mail tem um convite pendente em outra loja. O dono precisa definir a senha antes de ser vinculado a uma nova loja.',
+    );
+  }
+
+  private emitirNovoConvite(id: string): Promise<ConviteResposta> {
+    return this.banco.transacaoNaLoja(id, async (tx) => {
+      const [dono] = await tx
+        .select({ usuarioId: membrosLoja.usuarioId })
+        .from(membrosLoja)
+        .where(and(eq(membrosLoja.tenantId, id), eq(membrosLoja.papel, 'dono')))
+        .orderBy(membrosLoja.createdAt)
+        .limit(1);
+      if (!dono) throw new NotFoundException();
+      if (await this.temSenha(tx, dono.usuarioId)) {
+        throw new ConflictException('O dono já definiu a senha.');
+      }
+      return this.emitirConvite(tx, id, dono.usuarioId);
+    });
+  }
+
+  private async temSenha(tx: TransacaoPlataforma, usuarioId: string): Promise<boolean> {
+    const linhas = await tx
+      .select({ usuarioId: credenciaisLojista.usuarioId })
+      .from(credenciaisLojista)
+      .where(eq(credenciaisLojista.usuarioId, usuarioId));
+    return linhas.length > 0;
+  }
+
+  /**
+   * Convite de uso único, válido por 72 h. Só o hash do token vai para o banco; o link aparece
+   * uma única vez, nesta resposta. Revoga o convite aberto anterior do mesmo dono na loja.
+   */
+  private async emitirConvite(
+    tx: TransacaoPlataforma,
+    tenantId: string,
+    usuarioId: string,
+  ): Promise<ConviteResposta> {
+    const agora = new Date();
+    await tx
+      .update(convitesLojista)
+      .set({ revogadoEm: agora })
+      .where(
+        and(
+          eq(convitesLojista.tenantId, tenantId),
+          eq(convitesLojista.usuarioId, usuarioId),
+          isNull(convitesLojista.usadoEm),
+          isNull(convitesLojista.revogadoEm),
+        ),
+      );
+    const token = randomBytes(32).toString('base64url');
+    const expiraEm = new Date(agora.getTime() + VALIDADE_CONVITE_MS);
+    const [convite] = await tx
+      .insert(convitesLojista)
+      .values({
+        tenantId,
+        usuarioId,
+        tokenHash: createHash('sha256').update(token).digest('hex'),
+        expiraEm,
+        criadoPor: this.autor().atorId,
+      })
+      .returning({ id: convitesLojista.id });
+    await registrarAuditoriaLoja(tx, this.autor(), tenantId, {
+      acao: 'convite.criado',
+      alvo: `convite:${convite!.id}`,
+    });
+    return {
+      link: `${this.painelUrl}/definir-senha#convite=${token}`,
+      expiraEm: expiraEm.toISOString(),
+    };
   }
 
   /**

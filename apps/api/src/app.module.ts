@@ -6,6 +6,8 @@ import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
 import { ErrosModule } from './infra/erros/erros.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
+import { AuthLojistaModule } from './modules/auth-lojista/auth-lojista.module.js';
+import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
 import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
@@ -24,6 +26,8 @@ export class AppModule {
         RedisModule,
         AuthModule,
         SaudeModule.registrar('api'),
+        AuthLojistaModule,
+        MasterAuthModule,
         MasterLojasModule,
         PainelLojaModule,
       ],

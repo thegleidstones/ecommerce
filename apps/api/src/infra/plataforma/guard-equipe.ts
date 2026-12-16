@@ -14,7 +14,7 @@ import {
 import { eq } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { registrarAuditoriaPlataforma } from '../auditoria/auditoria.js';
-import { METADADO_PERMISSAO } from '../auth/metadados.js';
+import { METADADO_PERMISSAO, METADADO_SO_SESSAO } from '../auth/metadados.js';
 import { usuariosEquipe } from '../banco/schema/index.js';
 import { BancoPlataforma } from './banco-plataforma.service.js';
 
@@ -42,7 +42,14 @@ export class GuardEquipe implements CanActivate {
     }
     const papel = await this.papelAtivo(principal!.id);
     if (!papel) await this.negar(requisicao, 'usuario_inativo');
-    if (!permissao || !equipePode(papel!, permissao)) await this.negar(requisicao, 'sem_permissao');
+    // Só do método: um @SessaoEquipe() na classe não pode anular a permissão de um método.
+    const soSessao = this.reflector.get<boolean | undefined>(
+      METADADO_SO_SESSAO,
+      execucao.getHandler(),
+    );
+    if (!soSessao && (!permissao || !equipePode(papel!, permissao))) {
+      await this.negar(requisicao, 'sem_permissao');
+    }
 
     requisicao.acesso = {
       ator: { tipo: 'equipe', id: principal!.id, papel: papel! },

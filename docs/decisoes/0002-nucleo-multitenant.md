@@ -45,7 +45,7 @@ Depois: `db:migrate` (com `MIGRATOR_DATABASE_URL`) e `db:seed` (com `DATABASE_UR
 
 ## Pendências
 
-- **Autenticação:** Better Auth, sessão no Redis, 2FA obrigatório da equipe e o papel que vai gravar em `usuarios_lojista` no cadastro (hoje só a `plataforma` grava).
+- ~~**Autenticação**~~: resolvido na decisão 0003 (15/12/2026).
 - **Partições futuras:** rotina (pg_partman ou migração periódica) que cria os meses seguintes de `auditoria_loja` e aplica o mesmo `REVOKE` e RLS forçado. Sem ela, a partir de dezembro de 2028 os registros caem na partição padrão.
 - **Publicador do outbox** no worker (papel `sistema`, `FOR UPDATE SKIP LOCKED`). A URL do `sistema` deve ir só para o worker.
 - **Acesso assistido do suporte** (sessão própria, motivo, duração, faixa de aviso) e **resolução Host → loja** para a vitrine.

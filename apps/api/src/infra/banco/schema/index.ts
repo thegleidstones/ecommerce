@@ -3,6 +3,7 @@
 // RLS, políticas, grants, partições e funções ficam na migração custom (drizzle/0001_*.sql).
 export * from './auditoria-loja.js';
 export * from './auditoria-plataforma.js';
+export * from './credenciais.js';
 export * from './membros-loja.js';
 export * from './outbox-eventos.js';
 export * from './tenants.js';

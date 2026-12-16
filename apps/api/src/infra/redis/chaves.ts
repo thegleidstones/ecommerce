@@ -8,3 +8,18 @@ export function chaveRedisDaLoja(tenantId: string, ...partes: string[]): string 
   }
   return `tenant:${tenantId.toLowerCase()}:${partes.join(':')}`;
 }
+
+/**
+ * Namespaces globais (sem loja): sessões de login e limites de tentativas. Não guardam dado de
+ * loja. Lista fechada: um namespace novo exige revisão (decisão 0003).
+ */
+export const NAMESPACES_GLOBAIS = ['auth', 'limite'] as const;
+export type NamespaceGlobal = (typeof NAMESPACES_GLOBAIS)[number];
+
+export function chaveRedisGlobal(namespace: NamespaceGlobal, ...partes: string[]): string {
+  if (!NAMESPACES_GLOBAIS.includes(namespace)) throw new Error('Namespace global não permitido.');
+  if (partes.length === 0 || partes.some((parte) => parte.length === 0 || parte.includes(':'))) {
+    throw new Error('Partes da chave de Redis vazias ou com ":".');
+  }
+  return `${namespace}:${partes.join(':')}`;
+}

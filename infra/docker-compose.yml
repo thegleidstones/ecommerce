@@ -13,6 +13,7 @@ services:
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrador_dev}
       PLATAFORMA_DB_PASSWORD: ${PLATAFORMA_DB_PASSWORD:-plataforma_dev}
       SISTEMA_DB_PASSWORD: ${SISTEMA_DB_PASSWORD:-sistema_dev}
+      LOGIN_LOJISTA_DB_PASSWORD: ${LOGIN_LOJISTA_DB_PASSWORD:-login_lojista_dev}
     ports:
       - '${POSTGRES_PORT:-5432}:5432'
     volumes:

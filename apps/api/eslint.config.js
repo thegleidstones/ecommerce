@@ -38,6 +38,11 @@ const semPool = {
   message:
     'Consultas de loja só por BancoLoja (o pool e a transação crua ficam em src/infra/banco).',
 };
+const semLogin = {
+  group: ['**/infra/banco/credenciais-lojista*', '**/infra/banco/pool-login*'],
+  message:
+    'O papel "login_lojista" (hashes de senha) é exclusivo do módulo src/modules/auth-lojista.',
+};
 const semPlataforma = {
   group: ['**/infra/plataforma/*', '**/infra/banco/pool-plataforma*'],
   message: 'O papel "plataforma" é exclusivo dos módulos do Master (src/modules/master-*).',
@@ -57,7 +62,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semPlataforma] },
+        { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin] },
       ],
       'no-restricted-syntax': ['error', ...sqlProibido],
     },
@@ -67,7 +72,18 @@ export default defineConfig(
     files: ['src/modules/master-*/**/*.ts'],
     ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
     rules: {
-      'no-restricted-imports': ['error', { paths: [semDriver], patterns: [semPool] }],
+      'no-restricted-imports': ['error', { paths: [semDriver], patterns: [semPool, semLogin] }],
+    },
+  },
+  {
+    // Login do lojista: pode usar o papel "login_lojista" (não o pool do app nem o da plataforma).
+    files: ['src/modules/auth-lojista/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: [semDriver], patterns: [semPool, semPlataforma] },
+      ],
     },
   },
   {

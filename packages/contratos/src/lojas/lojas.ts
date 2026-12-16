@@ -108,11 +108,18 @@ export function mascararDocumento(documento: string): string {
 export const statusLojaSchema = z.enum(['pendente', 'ativa', 'suspensa']);
 export type StatusLoja = z.infer<typeof statusLojaSchema>;
 
-/** POST /master/lojas */
+/**
+ * POST /master/lojas. O dono entra pelo e-mail: se ainda não tem login, recebe um convite; se já
+ * tem (um login para várias lojas), só ganha o vínculo e vê a loja no próximo acesso.
+ */
 export const cadastrarLojaEntradaSchema = z.object({
   nome: z.string().trim().min(2).max(120),
   subdominio: subdominioSchema,
   documento: documentoSchema,
+  dono: z.object({
+    nome: z.string().trim().min(2).max(120),
+    email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
+  }),
 });
 export type CadastrarLojaEntrada = z.infer<typeof cadastrarLojaEntradaSchema>;
 
@@ -130,6 +137,22 @@ export const lojaRespostaSchema = z.object({
   criadaEm: z.iso.datetime(),
 });
 export type LojaResposta = z.infer<typeof lojaRespostaSchema>;
+
+/**
+ * Link para o dono definir a primeira senha (uso único). Aparece só na resposta que o gerou, e a
+ * equipe envia ao lojista. O token vai no fragmento (#), que não chega a servidores nem a logs.
+ */
+export const conviteRespostaSchema = z.object({
+  link: z.url(),
+  expiraEm: z.iso.datetime(),
+});
+export type ConviteResposta = z.infer<typeof conviteRespostaSchema>;
+
+/** Resposta do cadastro: `convite` é null quando o dono já tinha login. */
+export const lojaCadastradaRespostaSchema = lojaRespostaSchema.extend({
+  convite: conviteRespostaSchema.nullable(),
+});
+export type LojaCadastradaResposta = z.infer<typeof lojaCadastradaRespostaSchema>;
 
 /** Item da listagem do Master: mesmo formato do detalhe. */
 export const lojaResumoSchema = lojaRespostaSchema;

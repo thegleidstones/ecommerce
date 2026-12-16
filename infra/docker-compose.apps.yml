@@ -10,7 +10,7 @@ x-ambiente-api: &ambiente-api
   DATABASE_URL: postgres://app:${APP_DB_PASSWORD:-app_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
   DB_POOL_MAX: '5'
   REDIS_URL: redis://redis:6379
-  CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://localhost:3001
+  CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://master.localhost:${PROXY_PORT:-8080},http://localhost:3001,http://localhost:3002
   SHUTDOWN_DELAY_MS: '3000'
   # Só o proxy do compose (rede interna do Docker) pode informar o IP do cliente.
   TRUST_PROXY: uniquelocal
@@ -20,6 +20,14 @@ x-ambiente-so-api: &ambiente-so-api
   <<: *ambiente-api
   PLATAFORMA_DATABASE_URL: postgres://plataforma:${PLATAFORMA_DB_PASSWORD:-plataforma_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
   DB_POOL_PLATAFORMA_MAX: '2'
+  # Login do lojista: papel próprio, o único que chega às funções de credencial.
+  LOGIN_DATABASE_URL: postgres://login_lojista:${LOGIN_LOJISTA_DB_PASSWORD:-login_lojista_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
+  DB_POOL_LOGIN_MAX: '2'
+  PAINEL_URL: http://painel.localhost:${PROXY_PORT:-8080}
+  # Obrigatórias (a API recusa as chaves de exemplo com NODE_ENV=production). Defina em infra/.env:
+  #   node -e "console.log('v1:' + require('node:crypto').randomBytes(32).toString('base64'))"
+  CHAVE_SEGREDOS: ${CHAVE_SEGREDOS:?defina CHAVE_SEGREDOS em infra/.env}
+  CHAVE_HMAC: ${CHAVE_HMAC:?defina CHAVE_HMAC em infra/.env}
 
 x-saude: &saude
   interval: 5s

@@ -29,6 +29,20 @@
       "when": 1797379166658,
       "tag": "0003_negacao_lojista_auditada",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797381352749,
+      "tag": "0004_autenticacao_tabelas",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797381356393,
+      "tag": "0005_autenticacao_acesso",
+      "breakpoints": true
     }
   ]
 }

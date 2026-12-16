@@ -11,10 +11,12 @@ import {
 } from '@nestjs/common';
 import {
   type CadastrarLojaEntrada,
+  type ConviteResposta,
   cadastrarLojaEntradaSchema,
   type DocumentoLojaResposta,
   type ListaLojasResposta,
   type ListarLojasConsulta,
+  type LojaCadastradaResposta,
   listarLojasConsultaSchema,
   type LojaResposta,
 } from '@ecommerce/contratos';
@@ -33,8 +35,17 @@ export class MasterLojasController {
   @Header('Cache-Control', 'no-store')
   cadastrar(
     @Body(new ValidacaoZod(cadastrarLojaEntradaSchema)) entrada: CadastrarLojaEntrada,
-  ): Promise<LojaResposta> {
+  ): Promise<LojaCadastradaResposta> {
     return this.lojas.cadastrar(entrada);
+  }
+
+  /** Novo link de convite para o dono que ainda não definiu a senha (aparece só nesta resposta). */
+  @Post(':id/convite')
+  @AcessoEquipe('lojas.convidar_dono')
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  novoConvite(@Param('id', new ParseUUIDPipe()) id: string): Promise<ConviteResposta> {
+    return this.lojas.novoConvite(id);
   }
 
   @Post(':id/ativar')

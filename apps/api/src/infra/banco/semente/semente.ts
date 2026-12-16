@@ -1,6 +1,12 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
+import { gerarHashSenha } from '../../auth/senhas.js';
 import {
   auditoriaLoja,
+  convitesLojista,
+  credenciaisEquipe,
+  credenciaisLojista,
   membrosLoja,
   tenants,
   usuariosEquipe,
@@ -24,6 +30,8 @@ export interface OpcoesSemente {
   urlApp: string;
   /** Papel "plataforma" (lojas, equipe e usuários). */
   urlPlataforma: string;
+  /** Papel "login_lojista" (senhas dos lojistas, pelo mesmo fluxo do convite). */
+  urlLogin: string;
   ambiente: string | undefined;
   hostsExtras?: string[];
 }
@@ -31,7 +39,7 @@ export interface OpcoesSemente {
 function conferirDestino(opcoes: OpcoesSemente): void {
   if (opcoes.ambiente === 'production') throw new SementeRecusadaError('NODE_ENV=production.');
   const permitidos = [...HOSTS_PERMITIDOS, ...(opcoes.hostsExtras ?? [])];
-  for (const url of [opcoes.urlApp, opcoes.urlPlataforma]) {
+  for (const url of [opcoes.urlApp, opcoes.urlPlataforma, opcoes.urlLogin]) {
     const host = new URL(url).hostname;
     if (!permitidos.includes(host)) {
       throw new SementeRecusadaError('o banco não é o do compose local nem o dos testes.');
@@ -47,7 +55,9 @@ export async function semear(opcoes: OpcoesSemente): Promise<void> {
   conferirDestino(opcoes);
   const poolPlataforma = new pg.Pool({ connectionString: opcoes.urlPlataforma, max: 2 });
   const poolApp = new pg.Pool({ connectionString: opcoes.urlApp, max: 2 });
+  const poolLogin = new pg.Pool({ connectionString: opcoes.urlLogin, max: 1 });
   try {
+    const hashSenha = await gerarHashSenha(SEMENTE.senha);
     await executarTransacao(poolPlataforma, null, async (tx) => {
       await tx
         .insert(tenants)
@@ -66,6 +76,17 @@ export async function semear(opcoes: OpcoesSemente): Promise<void> {
       await tx
         .insert(usuariosLojista)
         .values(Object.values(SEMENTE.lojistas).map(({ id, nome, email }) => ({ id, nome, email })))
+        .onConflictDoNothing();
+      // Equipe: senha e cadastro do segundo fator liberado (o TOTP é cadastrado no primeiro login).
+      await tx
+        .insert(credenciaisEquipe)
+        .values(
+          Object.values(SEMENTE.equipe).map(({ id }) => ({
+            usuarioId: id,
+            hashSenha,
+            cadastro2faLiberado: true,
+          })),
+        )
         .onConflictDoNothing();
     });
 
@@ -96,7 +117,37 @@ export async function semear(opcoes: OpcoesSemente): Promise<void> {
         ]);
       });
     }
+
+    // Lojistas: a senha entra pelo mesmo caminho do convite (plataforma cria, login_lojista consome).
+    for (const lojista of Object.values(SEMENTE.lojistas)) {
+      const loja = SEMENTE.lojas[lojista.loja];
+      const tokenHash = createHash('sha256').update(randomBytes(32)).digest('hex');
+      const criou = await executarTransacao(poolPlataforma, loja.id, async (tx) => {
+        const comSenha = await tx
+          .select({ usuarioId: credenciaisLojista.usuarioId })
+          .from(credenciaisLojista)
+          .where(eq(credenciaisLojista.usuarioId, lojista.id));
+        if (comSenha.length > 0) return false;
+        await tx
+          .update(convitesLojista)
+          .set({ revogadoEm: new Date() })
+          .where(eq(convitesLojista.usuarioId, lojista.id));
+        await tx.insert(convitesLojista).values({
+          tenantId: loja.id,
+          usuarioId: lojista.id,
+          tokenHash,
+          expiraEm: new Date(Date.now() + 60_000),
+        });
+        return true;
+      });
+      if (criou) {
+        await poolLogin.query('select definir_senha_por_convite($1, $2, null, null)', [
+          tokenHash,
+          hashSenha,
+        ]);
+      }
+    }
   } finally {
-    await Promise.all([poolPlataforma.end(), poolApp.end()]);
+    await Promise.all([poolPlataforma.end(), poolApp.end(), poolLogin.end()]);
   }
 }
