@@ -26,7 +26,8 @@ export async function iniciar(
   const app = await NestFactory.create<NestFastifyApplication>(
     criarModulo(configuracao),
     adaptador,
-    { logger: new LoggerPino(logger) },
+    // rawBody: os bytes exatos do corpo entram na assinatura da vitrine (e nos webhooks, 4b).
+    { logger: new LoggerPino(logger), rawBody: true },
   );
 
   if (servico === 'api') await registrarPluginsHttp(app);

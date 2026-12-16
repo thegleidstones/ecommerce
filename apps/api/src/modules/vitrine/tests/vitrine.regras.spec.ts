@@ -1,6 +1,10 @@
-import { CABECALHOS_VITRINE, VALIDADE_ASSINATURA_VITRINE_MS } from '@ecommerce/contratos';
+import {
+  CABECALHOS_VITRINE,
+  RESUMO_CORPO_VAZIO,
+  VALIDADE_ASSINATURA_VITRINE_MS,
+} from '@ecommerce/contratos';
 import { describe, expect, it } from 'vitest';
-import { assinarVitrine, conferirAssinaturaVitrine } from '../assinatura-vitrine.js';
+import { assinarVitrine, conferirAssinaturaVitrine, resumoCorpo } from '../assinatura-vitrine.js';
 import { subdominioDoHost } from '../host.js';
 
 const DOMINIO = 'lojas.exemplo.com.br';
@@ -45,6 +49,8 @@ describe('assinatura da vitrine', () => {
     caminho: '/vitrine/loja',
     host: 'aurora.lojas.exemplo.com.br',
     ip: '203.0.113.7',
+    corpo: RESUMO_CORPO_VAZIO,
+    carrinho: '',
   };
 
   it('confere o vetor fixo que a loja também testa (apps/loja/src/lib/assinatura.spec.ts)', () => {
@@ -55,19 +61,23 @@ describe('assinatura da vitrine', () => {
       caminho: '/vitrine/produtos?categoria=vestidos&ordem=menor_preco',
       host: 'aurora.lojas.teste',
       ip: '0.0.0.0',
+      corpo: RESUMO_CORPO_VAZIO,
+      carrinho: '',
     };
     expect(assinarVitrine(chaveDev, partes)).toBe(
-      'eef7e66b3f90f63497a2cde3e7b246338af4b9b5505c6d9b62ed8c56e460d125',
+      'd3cf6cd96b3bb955631c86e722c836a5b8f83d1198d86f9ab2d3688f51ce6a1b',
     );
   });
 
   function cabecalhos(partes = base, assinatura = assinarVitrine(chave, partes)) {
-    return {
+    const c: Record<string, string> = {
       [CABECALHOS_VITRINE.host]: partes.host,
       [CABECALHOS_VITRINE.ip]: partes.ip,
       [CABECALHOS_VITRINE.momento]: partes.momento,
       [CABECALHOS_VITRINE.assinatura]: assinatura,
     };
+    if (partes.carrinho) c[CABECALHOS_VITRINE.carrinho] = partes.carrinho;
+    return c;
   }
 
   const conferir = (
@@ -75,10 +85,43 @@ describe('assinatura da vitrine', () => {
     caminho = base.caminho,
     metodo = 'GET',
     em = agora,
-  ) => conferirAssinaturaVitrine(chave, c, metodo, caminho, em);
+    corpo?: Buffer,
+  ) => conferirAssinaturaVitrine(chave, c, { metodo, caminho, corpo }, em);
 
   it('aceita a assinatura certa e devolve Host e IP', () => {
-    expect(conferir(cabecalhos())).toEqual({ host: base.host, ip: base.ip });
+    expect(conferir(cabecalhos())).toEqual({ host: base.host, ip: base.ip, carrinho: null });
+  });
+
+  it('confere o corpo exato e o token do carrinho', () => {
+    const corpo = Buffer.from('{"variacaoId":"x","quantidade":1}');
+    const token = 'a'.repeat(43);
+    const partes = { ...base, metodo: 'POST', corpo: resumoCorpo(corpo), carrinho: token };
+    const c = cabecalhos(partes);
+    expect(conferir(c, base.caminho, 'POST', agora, corpo)).toEqual({
+      host: base.host,
+      ip: base.ip,
+      carrinho: token,
+    });
+    // Corpo trocado, sem corpo, ou outro carrinho: recusado.
+    const outroCorpo = Buffer.from('{"variacaoId":"x","quantidade":9}');
+    expect(conferir(c, base.caminho, 'POST', agora, outroCorpo)).toBeNull();
+    expect(conferir(c, base.caminho, 'POST', agora)).toBeNull();
+    expect(
+      conferir(
+        { ...c, [CABECALHOS_VITRINE.carrinho]: 'b'.repeat(43) },
+        base.caminho,
+        'POST',
+        agora,
+        corpo,
+      ),
+    ).toBeNull();
+    const semCarrinho = { ...c };
+    delete semCarrinho[CABECALHOS_VITRINE.carrinho];
+    expect(conferir(semCarrinho, base.caminho, 'POST', agora, corpo)).toBeNull();
+  });
+
+  it('recusa token de carrinho fora do formato, mesmo assinado', () => {
+    expect(conferir(cabecalhos({ ...base, carrinho: 'curto' }))).toBeNull();
   });
 
   it('recusa Host, IP, caminho ou método trocados depois de assinar', () => {

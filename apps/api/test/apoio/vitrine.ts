@@ -1,5 +1,5 @@
 import { CABECALHOS_VITRINE } from '@ecommerce/contratos';
-import { assinarVitrine } from '../../src/modules/vitrine/assinatura-vitrine.js';
+import { assinarVitrine, resumoCorpo } from '../../src/modules/vitrine/assinatura-vitrine.js';
 
 /** Domínio das lojas nos testes (DOMINIO_LOJAS do setup-ambiente). */
 export const DOMINIO_LOJAS_TESTE = 'lojas.teste';
@@ -25,7 +25,14 @@ export function comoVitrine(
   host: string,
   metodo: string,
   caminho: string,
-  opcoes: { chave?: Buffer; ip?: string; momento?: number } = {},
+  opcoes: {
+    chave?: Buffer;
+    ip?: string;
+    momento?: number;
+    /** Corpo exato que vai na requisição (assinado como bytes). */
+    corpo?: string;
+    carrinho?: string;
+  } = {},
 ): Record<string, string> {
   const chave = opcoes.chave ?? Buffer.from(process.env.CHAVE_VITRINE!, 'base64');
   const partes = {
@@ -34,8 +41,11 @@ export function comoVitrine(
     caminho,
     host,
     ip: opcoes.ip ?? IP_CLIENTE_TESTE,
+    corpo: resumoCorpo(opcoes.corpo === undefined ? undefined : Buffer.from(opcoes.corpo)),
+    carrinho: opcoes.carrinho ?? '',
   };
   return {
+    ...(opcoes.carrinho ? { [CABECALHOS_VITRINE.carrinho]: opcoes.carrinho } : {}),
     [CABECALHOS_VITRINE.host]: partes.host,
     [CABECALHOS_VITRINE.ip]: partes.ip,
     [CABECALHOS_VITRINE.momento]: partes.momento,

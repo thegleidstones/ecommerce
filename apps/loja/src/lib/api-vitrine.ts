@@ -1,9 +1,11 @@
 import {
+  CARRINHO_VAZIO,
+  carrinhoVitrineSchema,
   listaCategoriasVitrineRespostaSchema,
   listaProdutosVitrineRespostaSchema,
   lojaVitrineSchema,
   produtoVitrineRespostaSchema,
-  subdominioDoHost,
+  type CarrinhoVitrine,
   type CategoriaVitrine,
   type ListaProdutosVitrineResposta,
   type ListarProdutosVitrineConsulta,
@@ -13,10 +15,12 @@ import {
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
-import { cabecalhosAssinados } from './assinatura';
+import { cabecalhosAssinados, resumoCorpo } from './assinatura';
 import { cacheVitrine } from './cache-vitrine';
 import { configuracao } from './configuracao';
 import { montarConsulta } from './consulta';
+import { hostDaRequisicao } from './host';
+import { ipDoCliente } from './ip-cliente';
 
 /*
  * Cliente da API para as rotas /vitrine (BFF, decisão 0005). Só roda no servidor da loja: a chave
@@ -55,6 +59,8 @@ async function lerDaApi(host: string, caminhoComConsulta: string): Promise<unkno
     caminho,
     host,
     ip: IP_LEITURA_EM_CACHE,
+    corpo: resumoCorpo(undefined),
+    carrinho: '',
   });
 
   let resposta: Response;
@@ -135,12 +141,13 @@ export interface ContextoLoja {
   loja: LojaVitrine;
 }
 
-/** Host da requisição, se for de uma loja (`<subdominio>.<DOMINIO_LOJAS>`); senão, null. */
 async function hostDaLoja(): Promise<string | null> {
-  const host = (await headers()).get('host');
-  if (!host) return null;
-  const subdominio = subdominioDoHost(host, configuracao().DOMINIO_LOJAS);
-  return subdominio ? `${subdominio}.${configuracao().DOMINIO_LOJAS}` : null;
+  const cabecalhos = await headers();
+  return hostDaRequisicao(
+    cabecalhos.get('host'),
+    cabecalhos.get('x-forwarded-host'),
+    configuracao().DOMINIO_LOJAS,
+  );
 }
 
 /**
@@ -185,3 +192,106 @@ export const listarCategorias = cache(
     return dados === null ? [] : listaCategoriasVitrineRespostaSchema.parse(dados).itens;
   },
 );
+
+/** Resposta do carrinho: o carrinho atualizado ou o status do erro (400, 404, 409, 429). */
+export type ResultadoCarrinho =
+  { ok: true; carrinho: CarrinhoVitrine } | { ok: false; status: number };
+
+/**
+ * Chamada ao carrinho, nunca em cache: leva o IP real do cliente (limite de escrita por IP), o
+ * token do carrinho e o corpo exato, tudo na assinatura.
+ */
+async function chamarCarrinho(
+  contexto: ContextoLoja,
+  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  caminho: string,
+  token: string | null,
+  dados?: unknown,
+): Promise<ResultadoCarrinho> {
+  const { API_URL_INTERNA, CHAVE_VITRINE, SALTOS_PROXY } = configuracao();
+  const url = new URL(caminho, API_URL_INTERNA);
+  const corpo = dados === undefined ? undefined : JSON.stringify(dados);
+  const ip = ipDoCliente((await headers()).get('x-forwarded-for'), SALTOS_PROXY);
+  const cabecalhos = cabecalhosAssinados(CHAVE_VITRINE, {
+    momento: String(Date.now()),
+    metodo,
+    caminho: `${url.pathname}${url.search}`,
+    host: contexto.host,
+    ip,
+    corpo: resumoCorpo(corpo),
+    carrinho: token ?? '',
+  });
+
+  let resposta: Response;
+  try {
+    resposta = await fetch(url, {
+      method: metodo,
+      headers: {
+        ...cabecalhos,
+        accept: 'application/json',
+        ...(corpo === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(corpo === undefined ? {} : { body: corpo }),
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+    });
+  } catch (erro) {
+    throw new ErroVitrine(null, 'API da vitrine inacessível.', { cause: erro });
+  }
+  if (resposta.ok)
+    return { ok: true, carrinho: carrinhoVitrineSchema.parse(await resposta.json()) };
+  // Erros esperados de quem compra (item esgotado, removido, limite): a página mostra o aviso.
+  if ([400, 404, 409, 429].includes(resposta.status)) return { ok: false, status: resposta.status };
+  throw new ErroVitrine(resposta.status, `API da vitrine respondeu ${resposta.status}.`);
+}
+
+export async function lerCarrinho(
+  contexto: ContextoLoja,
+  token: string | null,
+): Promise<CarrinhoVitrine> {
+  if (!token) return CARRINHO_VAZIO;
+  const resultado = await chamarCarrinho(contexto, 'GET', '/vitrine/carrinho', token);
+  if (!resultado.ok) throw new ErroVitrine(resultado.status, 'Carrinho indisponível.');
+  return resultado.carrinho;
+}
+
+export function adicionarAoCarrinho(
+  contexto: ContextoLoja,
+  token: string,
+  variacaoId: string,
+  quantidade: number,
+): Promise<ResultadoCarrinho> {
+  return chamarCarrinho(contexto, 'POST', '/vitrine/carrinho/itens', token, {
+    variacaoId,
+    quantidade,
+  });
+}
+
+export function alterarNoCarrinho(
+  contexto: ContextoLoja,
+  token: string,
+  variacaoId: string,
+  quantidade: number,
+): Promise<ResultadoCarrinho> {
+  return chamarCarrinho(
+    contexto,
+    'PATCH',
+    `/vitrine/carrinho/itens/${encodeURIComponent(variacaoId)}`,
+    token,
+    { quantidade },
+  );
+}
+
+export function removerDoCarrinho(
+  contexto: ContextoLoja,
+  token: string,
+  variacaoId: string,
+): Promise<ResultadoCarrinho> {
+  return chamarCarrinho(
+    contexto,
+    'DELETE',
+    `/vitrine/carrinho/itens/${encodeURIComponent(variacaoId)}`,
+    token,
+  );
+}

@@ -87,6 +87,8 @@ services:
       DOMINIO_LOJAS: lojas.localhost
       IMAGENS_URL_PUBLICA: http://armazenamento.localhost:${PROXY_PORT:-8080}/${ARMAZENAMENTO_BUCKET:-ecommerce-dev}
       REDIS_URL: redis://redis:6379
+      # O Caddy é o único proxy na frente da loja (ele sobrescreve o X-Forwarded-For de fora).
+      SALTOS_PROXY: 1
     depends_on:
       api: { condition: service_started }
       redis: { condition: service_healthy }

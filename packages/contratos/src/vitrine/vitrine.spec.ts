@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TEMA_PADRAO } from '../tema/tema.js';
-import { lojaVitrineSchema, textoAssinaturaVitrine } from './vitrine.js';
+import { lojaVitrineSchema, RESUMO_CORPO_VAZIO, textoAssinaturaVitrine } from './vitrine.js';
 
 const partes = {
   momento: '1797400000000',
@@ -8,13 +8,22 @@ const partes = {
   caminho: '/vitrine/loja',
   host: 'aurora.lojas.teste',
   ip: '203.0.113.7',
+  corpo: RESUMO_CORPO_VAZIO,
+  carrinho: '',
 };
 
 describe('contrato da vitrine', () => {
   it('monta o texto assinado com versão e método em maiúsculas', () => {
     expect(textoAssinaturaVitrine(partes)).toBe(
-      'vitrine-v1\n1797400000000\nGET\n/vitrine/loja\naurora.lojas.teste\n203.0.113.7',
+      `vitrine-v2\n1797400000000\nGET\n/vitrine/loja\naurora.lojas.teste\n203.0.113.7\n${RESUMO_CORPO_VAZIO}\n`,
     );
+  });
+
+  it('corpo e carrinho entram no texto (trocar um deles muda a assinatura)', () => {
+    const base = textoAssinaturaVitrine(partes);
+    expect(textoAssinaturaVitrine({ ...partes, corpo: 'a'.repeat(64) })).not.toBe(base);
+    expect(textoAssinaturaVitrine({ ...partes, carrinho: 'x'.repeat(43) })).not.toBe(base);
+    expect(() => textoAssinaturaVitrine({ ...partes, carrinho: 'a\nb' })).toThrow();
   });
 
   it('recusa parte com quebra de linha (não dá para forjar outra combinação)', () => {

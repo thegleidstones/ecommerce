@@ -7,6 +7,11 @@ import { gerarNonce, montarCsp } from './lib/csp';
  * dinâmica. O cache fica nos dados da API, nunca no HTML (que leva o nonce).
  */
 export function proxy(requisicao: NextRequest) {
+  // Os únicos POST da loja são Server Actions. O Next confere Origin com Host, mas aceita a
+  // chamada sem Origin (navegadores antigos): aqui ela é recusada, para fechar o CSRF de vez.
+  if (requisicao.method === 'POST' && !requisicao.headers.get('origin')) {
+    return new NextResponse(null, { status: 403 });
+  }
   const nonce = gerarNonce();
   const csp = montarCsp({
     nonce,

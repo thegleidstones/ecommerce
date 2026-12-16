@@ -1,9 +1,9 @@
 import { applyDecorators, SetMetadata, UseGuards } from '@nestjs/common';
 import { Publica } from '../../infra/auth/decoradores.js';
 import { GuardVitrine } from './guard-vitrine.js';
+import { METADADO_VITRINE } from './metadado-vitrine.js';
 
-/** Marca as rotas da vitrine (a suíte de isolamento confere que todas passam pelo GuardVitrine). */
-export const METADADO_VITRINE = 'acesso:vitrine';
+export { METADADO_VITRINE };
 
 /**
  * Rota pública da vitrine: sem sessão, mas só pela loja (assinatura) e sempre com a loja do Host

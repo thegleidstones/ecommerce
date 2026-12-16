@@ -27,7 +27,7 @@ export async function criarApp(
   const modulo = await construtor.compile();
   const app = modulo.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter(opcoesFastify(configuracao)),
-    { logger: false },
+    { logger: false, rawBody: true },
   );
   await registrarPluginsHttp(app);
   await app.init();

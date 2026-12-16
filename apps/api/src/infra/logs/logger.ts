@@ -25,6 +25,10 @@ export function criarLogger(
       paths: [
         'req.headers.authorization',
         'req.headers.cookie',
+        // Vitrine: token do carrinho (vale como credencial), IP do comprador e assinatura.
+        'req.headers["x-vitrine-carrinho"]',
+        'req.headers["x-vitrine-ip"]',
+        'req.headers["x-vitrine-assinatura"]',
         'res.headers["set-cookie"]',
         '*.senha',
         '*.password',

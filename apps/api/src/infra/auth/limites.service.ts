@@ -132,6 +132,14 @@ export class LimitesService {
     if ((await this.contarPorIp(acao, ip)) > maximo) throw new MuitasTentativasException();
   }
 
+  /**
+   * Teto por um valor qualquer (ex.: o token do carrinho). O valor entra na chave só como HMAC.
+   */
+  async porValor(acao: string, valor: string, maximo: number): Promise<void> {
+    const total = await this.contar(chaveRedisGlobal('limite', acao, this.resumo('valor', valor)));
+    if (total > maximo) throw new MuitasTentativasException();
+  }
+
   /** Conta mais uma ocorrência da ação para o IP na janela e devolve o total (sem lançar). */
   contarPorIp(acao: string, ip: string | null): Promise<number> {
     return this.contar(chaveRedisGlobal('limite', acao, this.resumo('ip', ip ?? 'sem-ip')));

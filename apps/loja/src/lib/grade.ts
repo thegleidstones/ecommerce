@@ -53,3 +53,21 @@ export function variacaoEmDestaque(variacoes: VariacaoLojaResposta[]): VariacaoL
     null,
   );
 }
+
+/**
+ * Variação escolhida na grade: a que tem exatamente um valor selecionado para cada opção dela.
+ * Produto sem opções tem uma variação só. Seleção incompleta ou combinação inexistente: null.
+ */
+export function variacaoDaSelecao(
+  variacoes: VariacaoLojaResposta[],
+  selecao: ReadonlyMap<string, string>,
+): VariacaoLojaResposta | null {
+  if (variacoes.length === 1 && variacoes[0]!.valores.length === 0) return variacoes[0]!;
+  return (
+    variacoes.find(
+      (v) =>
+        v.valores.length > 0 &&
+        v.valores.every((valor) => selecao.get(valor.opcaoId) === valor.valorId),
+    ) ?? null
+  );
+}

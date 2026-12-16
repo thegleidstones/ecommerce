@@ -40,6 +40,21 @@ const esquema = z.object({
       (valor) => process.env.NODE_ENV !== 'production' || valor !== undefined,
       'REDIS_URL é obrigatória em produção.',
     ),
+  /**
+   * Proxies confiáveis na frente da loja (Caddy, CDN), contados da direita no X-Forwarded-For.
+   * O IP do cliente vai para a API nas escritas (limite por IP). 0 = sem proxy (dev): o IP fica
+   * desconhecido. Obrigatório (1 ou mais) em produção.
+   */
+  SALTOS_PROXY: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(5)
+    .default(0)
+    .refine(
+      (valor) => process.env.NODE_ENV !== 'production' || valor >= 1,
+      'SALTOS_PROXY precisa ser 1 ou mais em produção.',
+    ),
   /** Versão publicada (aparece no /saude). */
   APP_VERSION: z.string().trim().min(1).default('local'),
 });

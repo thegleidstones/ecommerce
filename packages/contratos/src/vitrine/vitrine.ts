@@ -13,10 +13,16 @@ export const CABECALHOS_VITRINE = {
   ip: 'x-vitrine-ip',
   momento: 'x-vitrine-momento',
   assinatura: 'x-vitrine-assinatura',
+  /** Token do carrinho do visitante (cookie da loja), quando houver. Entra na assinatura. */
+  carrinho: 'x-vitrine-carrinho',
 } as const;
 
 /** Tolerância entre o relógio da loja e o da API ao conferir a assinatura. */
 export const VALIDADE_ASSINATURA_VITRINE_MS = 60_000;
+
+/** SHA-256 (hex) do corpo vazio: o `corpo` das chamadas sem corpo (GET, DELETE). */
+export const RESUMO_CORPO_VAZIO =
+  'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 export interface PartesAssinaturaVitrine {
   /** Milissegundos desde 1970, em texto (o mesmo valor do cabeçalho). */
@@ -26,11 +32,17 @@ export interface PartesAssinaturaVitrine {
   caminho: string;
   host: string;
   ip: string;
+  /** SHA-256 (hex) dos bytes exatos do corpo; `RESUMO_CORPO_VAZIO` quando não há corpo. */
+  corpo: string;
+  /** Token do carrinho enviado em `x-vitrine-carrinho`; texto vazio quando não há. */
+  carrinho: string;
 }
 
 /**
  * Texto que a loja assina e a API confere. Uma linha por parte: nenhuma parte pode conter quebra
  * de linha (quem monta recusa), então duas combinações diferentes nunca geram o mesmo texto.
+ * v2 (fatia 5): o corpo e o token do carrinho entram, para que uma escrita interceptada não possa
+ * ter o corpo trocado nem ser aplicada a outro carrinho.
  */
 export function textoAssinaturaVitrine(partes: PartesAssinaturaVitrine): string {
   const lista = [
@@ -39,11 +51,13 @@ export function textoAssinaturaVitrine(partes: PartesAssinaturaVitrine): string 
     partes.caminho,
     partes.host,
     partes.ip,
+    partes.corpo,
+    partes.carrinho,
   ];
   if (lista.some((parte) => /[\r\n]/.test(parte))) {
     throw new Error('Parte da assinatura da vitrine com quebra de linha.');
   }
-  return ['vitrine-v1', ...lista].join('\n');
+  return ['vitrine-v2', ...lista].join('\n');
 }
 
 /**

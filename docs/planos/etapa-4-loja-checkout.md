@@ -34,7 +34,7 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 - Loja `pendente` ou `suspensa`: página própria e 404 genérico na API, sem revelar o motivo.
 - **Confiança loja → API:** a vitrine chama a API pelo servidor (BFF). As rotas `/vitrine/*` recebem o host da loja e o IP real do cliente em cabeçalhos assinados por HMAC (`CHAVE_VITRINE`, só nas duas aplicações). Isso protege os limites de tentativa sem expor a API para cada domínio de loja.
 - **Feito (16/12/2026):** a assinatura ficou **obrigatória** (sem ela, 401), mais simples e mais estrita que aceitar chamadas sem assinatura. Ela cobre momento (validade de 60 s), método, caminho com query, Host e IP; o corpo ainda não entra e deve entrar na fatia 5, que tem escrita. `DOMINIO_LOJAS` e `CHAVE_VITRINE` são obrigatórias em produção; sem elas, `/vitrine` responde 503. Ativar uma loja pelo Master limpa o cache. Ainda não existe rota de suspensão: quando ela vier, precisa chamar `ResolucaoLojaService.invalidar`. Rota de teste: `GET /vitrine/loja`.
-- **Pendente na fatia 5:** o `GuardOrigem` recusa métodos de escrita sem a origem de um painel. As escritas do carrinho precisam de uma exceção para chamadas com assinatura válida da vitrine.
+- **Resolvido na fatia 5:** o corpo entrou na assinatura (v2), e o `GuardOrigem` deixa passar as rotas marcadas como vitrine, que exigem a assinatura.
 
 ### Fatia 2: rotas públicas de leitura (contrato → API)
 - `packages/contratos/vitrine`: loja (nome, tema publicado), lista e detalhe de produto, categorias. Tudo com `.pick`.
@@ -125,7 +125,7 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
   - **Requisitos de produção (da revisão):**
     - Redis 7.4 ou mais novo (`HEXPIRE`).
     - Cache da vitrine num Redis (ou instância) separado das filas e sessões, com `maxmemory` e `allkeys-lru`. Com o Redis único de hoje e `noeviction`, um robô varrendo páginas poderia encher a memória e travar as filas.
-    - Usuário ACL próprio para a loja, só com `~host:vitrine:*` e `~tenant:*:vitrine` e os comandos usados (na fatia 5, mais `~tenant:*:carrinho:*`). Hoje a loja, exposta à internet, tem acesso total ao Redis (sessões e filas).
+    - Usuário ACL próprio para a loja, só com `~host:vitrine:*` e `~tenant:*:vitrine` e os comandos usados. O carrinho fica no Redis da API: a loja não acessa `tenant:*:carrinho:*`. Hoje a loja, exposta à internet, tem acesso total ao Redis (sessões e filas).
     - Responder 404 na borda para `/saude/*` vindo de fora (mostra versão e estado do Redis; sem segredos).
     - Contêiner da loja com `read_only`, `cap_drop: [ALL]`, `no-new-privileges` e imagem base fixada por digest.
     - Limite de leitura por IP na borda (Cloudflare) e, se preciso, teto de chamadas simultâneas à API por réplica.
@@ -143,6 +143,35 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 - Rotas `/vitrine/carrinho` (ler, adicionar, alterar, remover) com contrato Zod. Server Actions na loja.
 - **Sem reserva de estoque no carrinho**: a reserva acontece só no checkout (4b).
 - Testes: token de uma loja não abre carrinho na outra, variação de outra loja é recusada, 2 réplicas.
+- **Feito (16/12/2026):**
+  - **Assinatura v2** (`vitrine-v2`): o texto assinado ganhou o SHA-256 dos bytes exatos do corpo e o token do carrinho (cabeçalho `x-vitrine-carrinho`, com formato conferido). A API lê o corpo bruto (`rawBody` do Nest), que o webhook da 4b também vai usar. O vetor fixo foi atualizado na loja e na API.
+  - O `GuardOrigem` deixa passar as rotas com `METADADO_VITRINE`. Elas exigem a assinatura, que um navegador não produz; o CSRF fica com as Server Actions (o Next confere Origin com Host). As escritas do painel sem Origin seguem recusadas (teste).
+  - API: `GET /vitrine/carrinho`, `POST /vitrine/carrinho/itens`, `PATCH` e `DELETE /vitrine/carrinho/itens/:variacaoId`, todas devolvendo o carrinho inteiro (`carrinhoVitrineSchema`), com `no-store`.
+  - Chave `tenant:{id}:carrinho:{sha256 do token}`: um dump do Redis não entrega tokens usáveis. Um HASH com um campo por variação, gravado por script Lua (tetos de 50 linhas e 20 unidades e validade de 7 dias no mesmo passo, seguro com réplicas). Toda leitura renova a validade.
+  - **Mudou:** além da quantidade, a linha guarda o preço visto ao adicionar, só para o aviso `preco_alterado`. O preço que vale é sempre o do banco.
+  - A disponibilidade continua booleana: quantidade acima do saldo vira `disponivel: false` com o aviso `indisponivel`, e o item sai do subtotal. Adicionar esgotado dá 409; inexistente, inativo, rascunho, arquivado ou de outra loja, o mesmo 404. Linha cuja variação não existe mais na loja sai do carrinho na leitura.
+  - Limites de escrita no `LimitesService` (os tetos estão nos ajustes da revisão, abaixo). A leitura não conta.
+  - Loja: cookie `__Host-carrinho` em produção (`HttpOnly; Secure; SameSite=Lax; Path=/`, 7 dias) e `carrinho` sem `Secure` em dev. O token (32 bytes) nasce na primeira adição, numa Server Action.
+  - Server Actions sem JavaScript: o formulário do produto manda o slug e a grade, e a action relê o produto e acha a variação no servidor. Os erros voltam por `?erro=`, de uma lista fechada. A página `/carrinho` tem quantidade, remover, avisos, subtotal e "Finalizar compra" desabilitado (4b).
+  - IP do cliente: `SALTOS_PROXY`, contados da direita no `X-Forwarded-For` (0 em dev, 1 atrás do Caddy, obrigatório em produção). Sem proxy, vai `0.0.0.0`.
+  - **Achado:** depois do `redirect` de uma Server Action, o Next renderiza o destino com um fetch interno à própria réplica (Host interno e Host original em `X-Forwarded-Host`). A loja só usa o `X-Forwarded-Host` quando o Host não é de loja, e pela mesma regra (`src/lib/host.ts`).
+  - Testes: 17 e2e do carrinho (fluxo, tetos, corpo e token adulterados, avisos, limite por IP e isolamento entre lojas, inclusive por escrita direta no Redis), unitários de assinatura, IP, Host e grade, e fumaça com 2 réplicas (formulário sem JS, cookie, mesmo carrinho nas réplicas, outro Host não vê, Origin de fora recusada).
+  - Depois do `seguranca-revisor` (nada crítico nem alto), entraram estas mudanças:
+    - Limites: 60 escritas por carrinho, 120 por IP **na loja** (CGNAT não soma lojas) e 20 carrinhos novos por IP na loja. Sem o IP do cliente (`0.0.0.0`), só vale o teto por carrinho, com aviso no log: um balde único travaria a loja inteira.
+    - Carrinho novo vale 24 h, e a primeira leitura pela página do carrinho estende para 7 dias. Robô que só adiciona não ocupa o Redis por 7 dias.
+    - Cada assinatura de escrita vale uma vez (`SET NX` em `tenant:{id}:vitrine-assinatura:{assinatura}` por 2 min). Uma chamada copiada da rede interna não se repete.
+    - O `GuardOrigem` exige também o caminho `/vitrine/` além do metadado.
+    - `x-vitrine-carrinho`, `x-vitrine-ip` e `x-vitrine-assinatura` entraram no `redact` do log.
+    - Linha do Redis com campo que não é UUID é descartada na leitura (antes quebraria a consulta).
+    - O `proxy.ts` da loja recusa POST sem Origin (o Next aceita Server Action sem ele).
+  - **Riscos aceitos e pendências da revisão:**
+    - Com PATCH de 1 a 20 dá para descobrir o saldo exato até 20 unidades (o aviso `indisponivel`). Aceito: a mesma informação aparece no checkout; o limite por carrinho e por IP freia a varredura.
+    - SQL cru (`tx.execute`) na consulta das variações do carrinho, parametrizado e com filtro de loja, como na listagem da fatia 2. Registrar a aprovação na decisão 0005.
+    - Produção: a borda tem de sobrescrever `X-Forwarded-Host` e `X-Forwarded-For` e a loja não pode ser alcançada sem proxy. Com Cloudflare na frente do Caddy, configurar `trusted_proxies` do Caddy com as faixas da Cloudflare e `SALTOS_PROXY` igual ao número de saltos. Entra na decisão 0005.
+    - `API_URL_INTERNA` em `http` pressupõe rede interna privada (registrar na 0005 ou exigir `https`).
+    - Redis do carrinho junto com filas e sessões: avaliar instância separada com `maxmemory` e alerta (como o cache da vitrine).
+    - Contador de itens no cabeçalho (exigiria uma chamada à API por página).
+    - `import 'server-only'` continua pendente (o pacote não está instalado).
 
 ### Fecho da 4a
 Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fumaça com 2 réplicas da API e da loja.

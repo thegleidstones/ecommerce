@@ -8,12 +8,38 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { CABECALHOS_VITRINE, VALIDADE_ASSINATURA_VITRINE_MS } from '@ecommerce/contratos';
 import type { FastifyRequest } from 'fastify';
+import type { Redis } from 'ioredis';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { LimitesService, MuitasTentativasException } from '../../infra/auth/limites.service.js';
+import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
+import { REDIS } from '../../infra/redis/redis.module.js';
 import { conferirAssinaturaVitrine } from './assinatura-vitrine.js';
 import { subdominioDoHost } from './host.js';
 import { ResolucaoLojaService } from './resolucao-loja.service.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Corpo exato recebido (rawBody do Nest), para conferir a assinatura da vitrine. */
+    rawBody?: Buffer;
+    /** Token do carrinho conferido na assinatura (rotas /vitrine/carrinho). */
+    carrinhoVitrine?: string | null;
+  }
+}
+
+/**
+ * Corpo bruto da requisição. Corpo já interpretado sem os bytes originais (um parser sem rawBody)
+ * não tem como ser conferido: vira um valor que nunca confere com a assinatura.
+ */
+function corpoBruto(requisicao: FastifyRequest): Buffer | undefined {
+  if (requisicao.rawBody) return requisicao.rawBody;
+  return requisicao.body === undefined || requisicao.body === null
+    ? undefined
+    : Buffer.from('corpo-sem-bytes-originais');
+}
+
+const METODOS_LEITURA = new Set(['GET', 'HEAD']);
 
 /** Chamadas sem assinatura válida por IP de conexão, na janela dos limites (15 min). */
 const MAX_ASSINATURAS_INVALIDAS = 30;
@@ -34,6 +60,7 @@ export class GuardVitrine implements CanActivate {
     @Inject(CONFIGURACAO) configuracao: Configuracao,
     private readonly resolucao: ResolucaoLojaService,
     private readonly limites: LimitesService,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {
     this.chave = configuracao.CHAVE_VITRINE
       ? Buffer.from(configuracao.CHAVE_VITRINE, 'base64')
@@ -49,8 +76,7 @@ export class GuardVitrine implements CanActivate {
     const origem = conferirAssinaturaVitrine(
       this.chave,
       requisicao.headers,
-      requisicao.method,
-      requisicao.url,
+      { metodo: requisicao.method, caminho: requisicao.url, corpo: corpoBruto(requisicao) },
       Date.now(),
     );
     if (!origem) {
@@ -71,11 +97,26 @@ export class GuardVitrine implements CanActivate {
     const loja = subdominio ? await this.resolucao.porSubdominio(subdominio) : null;
     if (loja?.status !== 'ativa') throw new NotFoundException('Loja não encontrada.');
 
+    // Escrita: cada assinatura vale uma vez. Quem copiar uma chamada da rede interna não consegue
+    // repeti-la dentro da validade (somaria itens; no checkout, criaria outra tentativa).
+    if (!METODOS_LEITURA.has(requisicao.method)) {
+      const assinatura = String(requisicao.headers[CABECALHOS_VITRINE.assinatura]);
+      const usada = await this.redis.set(
+        chaveRedisDaLoja(loja.tenantId, 'vitrine-assinatura', assinatura),
+        '1',
+        'PX',
+        2 * VALIDADE_ASSINATURA_VITRINE_MS,
+        'NX',
+      );
+      if (usada === null) throw new UnauthorizedException();
+    }
+
     requisicao.acesso = {
       ator: { tipo: 'visitante', id: null },
       tenantId: loja.tenantId,
       ip: origem.ip,
     };
+    requisicao.carrinhoVitrine = origem.carrinho;
     return true;
   }
 }

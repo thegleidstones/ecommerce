@@ -1,6 +1,6 @@
 import type { VariacaoLojaResposta } from '@ecommerce/contratos';
 import { describe, expect, it } from 'vitest';
-import { opcoesDaGrade, variacaoEmDestaque } from './grade';
+import { opcoesDaGrade, variacaoDaSelecao, variacaoEmDestaque } from './grade';
 
 const TAM = '00000000-0000-4000-8000-000000000001';
 const COR = '00000000-0000-4000-8000-000000000002';
@@ -88,5 +88,34 @@ describe('grade do produto', () => {
     expect(variacaoEmDestaque(variacoes)?.id).toBe('b');
     expect(variacaoEmDestaque(variacoes.filter((v) => !v.emEstoque))?.id).toBe('a');
     expect(variacaoEmDestaque([])).toBeNull();
+  });
+
+  it('acha a variação pela combinação escolhida; incompleta ou inexistente: null', () => {
+    const selecao = (pares: [string, string][]) => new Map(pares);
+    expect(
+      variacaoDaSelecao(
+        variacoes,
+        selecao([
+          [TAM, 'm'],
+          [COR, 'az'],
+        ]),
+      )?.id,
+    ).toBe('b');
+    expect(variacaoDaSelecao(variacoes, selecao([[TAM, 'm']]))).toBeNull();
+    expect(
+      variacaoDaSelecao(
+        variacoes,
+        selecao([
+          [TAM, 'm'],
+          [COR, 'vm'],
+        ]),
+      ),
+    ).toBeNull();
+    expect(variacaoDaSelecao(variacoes, selecao([]))).toBeNull();
+  });
+
+  it('produto sem opções: a única variação, sem precisar escolher', () => {
+    const unica = variacao('u', [], true);
+    expect(variacaoDaSelecao([unica], new Map())?.id).toBe('u');
   });
 });

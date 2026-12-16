@@ -6,4 +6,5 @@ export * from './saude/saude.js';
 export * from './catalogo/index.js';
 export * from './vitrine/vitrine.js';
 export * from './vitrine/catalogo.js';
+export * from './vitrine/carrinho.js';
 export * from './tema/tema.js';
