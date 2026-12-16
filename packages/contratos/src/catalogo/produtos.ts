@@ -5,7 +5,7 @@ import {
   camposFiscaisRespostaSchema,
   pendenciaFiscalSchema,
 } from './fiscal.js';
-import { imagemRespostaSchema } from './imagens.js';
+import { imagemLojaRespostaSchema, imagemRespostaSchema } from './imagens.js';
 import {
   MAXIMO_VARIACOES_POR_PRODUTO,
   pendenciaPublicacaoSchema,
@@ -87,10 +87,12 @@ export const produtoLojaRespostaSchema = produtoPainelRespostaSchema
     descricao: true,
     marca: true,
     categoriaIds: true,
-    imagens: true,
     precoAPartirDeCentavos: true,
   })
-  .extend({ variacoes: z.array(variacaoLojaRespostaSchema) });
+  .extend({
+    variacoes: z.array(variacaoLojaRespostaSchema),
+    imagens: z.array(imagemLojaRespostaSchema),
+  });
 export type ProdutoLojaResposta = z.infer<typeof produtoLojaRespostaSchema>;
 
 /** GET /painel/produtos?q=&status=&categoriaId=&pagina=&porPagina= */

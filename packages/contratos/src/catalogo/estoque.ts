@@ -35,6 +35,9 @@ export type ListaSaldosResposta = z.infer<typeof listaSaldosRespostaSchema>;
  */
 export const ajustarEstoqueEntradaSchema = z.object({
   disponivel: z.int().min(0).max(1_000_000),
+  /** Saldo que o lojista viu. Se mudou nesse meio tempo (venda, reserva), a API responde 409. */
+  disponivelEsperado: z.int().min(0).optional(),
+  /** Texto livre: fica só na movimentação, nunca na auditoria. */
   motivo: z.string().trim().max(200).optional(),
 });
 export type AjustarEstoqueEntrada = z.infer<typeof ajustarEstoqueEntradaSchema>;

@@ -179,9 +179,24 @@ export const variacaoPainelRespostaSchema = z.object({
 });
 export type VariacaoPainelResposta = z.infer<typeof variacaoPainelRespostaSchema>;
 
-/** Na loja: sem custo, sem saldo exato (só se há estoque). */
+/**
+ * Na loja: sem custo e sem saldo exato (só se há estoque). Lista de campos permitidos: um campo
+ * interno novo no painel não vaza para a loja sem decisão explícita.
+ */
 export const variacaoLojaRespostaSchema = variacaoPainelRespostaSchema
-  .omit({ custoCentavos: true, estoque: true, ativa: true })
+  .pick({
+    id: true,
+    produtoId: true,
+    sku: true,
+    precoCentavos: true,
+    precoPromocionalCentavos: true,
+    gtin: true,
+    pesoG: true,
+    alturaMm: true,
+    larguraMm: true,
+    comprimentoMm: true,
+    valores: true,
+  })
   .extend({ emEstoque: z.boolean() });
 export type VariacaoLojaResposta = z.infer<typeof variacaoLojaRespostaSchema>;
 

@@ -9,3 +9,4 @@ export * from './outbox-eventos.js';
 export * from './tenants.js';
 export * from './usuarios-equipe.js';
 export * from './usuarios-lojista.js';
+export * from './catalogo.js';

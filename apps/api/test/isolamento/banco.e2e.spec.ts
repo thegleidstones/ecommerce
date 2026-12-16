@@ -43,7 +43,35 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   convites_lojista: { plataforma: ['SELECT', 'INSERT'] },
   credenciais_equipe: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
   codigos_recuperacao_equipe: { plataforma: ['SELECT', 'INSERT', 'DELETE'] },
+  // Catálogo (decisão 0004): exclusão lógica em produtos, variações e imagens (sem DELETE);
+  // movimentações imutáveis; plataforma sem acesso até existir rota do Master.
+  produtos: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  variacoes: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  imagens_produto: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  estoque_saldos: { app: ['SELECT', 'INSERT', 'UPDATE'] },
+  opcoes: { app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
+  opcao_valores: { app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
+  categorias: { app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
+  variacao_valores: { app: ['SELECT', 'INSERT'] },
+  estoque_movimentacoes: { app: ['SELECT', 'INSERT'] },
+  produto_categorias: { app: ['SELECT', 'INSERT', 'DELETE'] },
+  slug_redirecionamentos: { app: ['SELECT', 'INSERT', 'DELETE'] },
 };
+
+/** Tabelas de loja do catálogo: com a loja A, nada da B aparece; sem loja, nada aparece. */
+const TABELAS_CATALOGO = [
+  'produtos',
+  'variacoes',
+  'opcoes',
+  'opcao_valores',
+  'variacao_valores',
+  'categorias',
+  'produto_categorias',
+  'imagens_produto',
+  'estoque_saldos',
+  'estoque_movimentacoes',
+  'slug_redirecionamentos',
+];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
 const TABELAS_DE_CONTROLE = ['__migracoes'];
@@ -230,6 +258,7 @@ describe('isolamento: estrutura do banco', () => {
     expect(executaveis).toEqual([
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
+      'f_unaccent:app',
       'lojas_do_usuario:app',
       'lojista_por_email:app',
       'lojista_por_id:login_lojista',
@@ -243,7 +272,13 @@ describe('isolamento: estrutura do banco', () => {
 describe('isolamento: dados entre as lojas A e B (papel app)', () => {
   it('sem loja definida, nada aparece', async () => {
     const contagens = await naLoja(poolApp, null, async (c) => {
-      const tabelas = ['tenants', 'membros_loja', 'auditoria_loja', 'outbox_eventos'];
+      const tabelas = [
+        'tenants',
+        'membros_loja',
+        'auditoria_loja',
+        'outbox_eventos',
+        ...TABELAS_CATALOGO,
+      ];
       const contagens: number[] = [];
       for (const t of tabelas) {
         contagens.push(
@@ -252,7 +287,7 @@ describe('isolamento: dados entre as lojas A e B (papel app)', () => {
       }
       return contagens;
     });
-    expect(contagens).toEqual([0, 0, 0, 0]);
+    expect(contagens).toEqual(new Array(4 + TABELAS_CATALOGO.length).fill(0));
   });
 
   it('com a loja A, só a loja A aparece', async () => {
@@ -391,6 +426,132 @@ describe('isolamento: dados entre as lojas A e B (papel app)', () => {
     expect(await codigoDoErro(poolApp.query('select * from auditoria_plataforma'))).toBe(
       SEM_PERMISSAO,
     );
+  });
+});
+
+describe('isolamento: catálogo entre as lojas A e B (papel app)', () => {
+  /** Cria na loja indicada um produto com uma variação, saldo e uma movimentação. */
+  async function criarProduto(loja: string) {
+    return naLoja(poolApp, loja, async (c) => {
+      const sufixo = randomUUID().slice(0, 8);
+      const produto = (
+        await c.query<{ id: string }>(
+          "insert into produtos (tenant_id, nome, slug) values ($1, 'Calça Teste', $2) returning id",
+          [loja, `calca-${sufixo}`],
+        )
+      ).rows[0]!.id;
+      const variacao = (
+        await c.query<{ id: string }>(
+          "insert into variacoes (tenant_id, produto_id, sku, assinatura) values ($1, $2, $3, '') returning id",
+          [loja, produto, `SKU-${sufixo}`],
+        )
+      ).rows[0]!.id;
+      await c.query(
+        'insert into estoque_saldos (tenant_id, variacao_id, disponivel) values ($1, $2, 5)',
+        [loja, variacao],
+      );
+      await c.query(
+        `insert into estoque_movimentacoes (tenant_id, variacao_id, tipo, quantidade, saldo_apos, origem, ator_tipo)
+         values ($1, $2, 'entrada', 5, 5, 'cadastro', 'sistema')`,
+        [loja, variacao],
+      );
+      const categoria = (
+        await c.query<{ id: string }>(
+          "insert into categorias (tenant_id, nome, slug) values ($1, 'Teste', $2) returning id",
+          [loja, `teste-${sufixo}`],
+        )
+      ).rows[0]!.id;
+      return { produto, variacao, categoria };
+    });
+  }
+
+  it('com a loja A, ler, alterar e apagar o catálogo da B afeta zero linhas', async () => {
+    const b = await criarProduto(B);
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lidas: (await c.query('select * from produtos where id = $1', [b.produto])).rowCount,
+      alteradas: (await c.query("update variacoes set sku = 'X' where id = $1", [b.variacao]))
+        .rowCount,
+      saldo: (
+        await c.query('update estoque_saldos set disponivel = 0 where variacao_id = $1', [
+          b.variacao,
+        ])
+      ).rowCount,
+      movimentacoes: (
+        await c.query('select * from estoque_movimentacoes where variacao_id = $1', [b.variacao])
+      ).rowCount,
+      apagadas: (await c.query('delete from categorias where id = $1', [b.categoria])).rowCount,
+    }));
+    expect(resultado).toEqual({ lidas: 0, alteradas: 0, saldo: 0, movimentacoes: 0, apagadas: 0 });
+  });
+
+  it('com a loja A, ligar algo a um id da B é recusado pela FK composta (não só pelo RLS)', async () => {
+    const a = await criarProduto(A);
+    const b = await criarProduto(B);
+    const FK = '23503';
+    for (const [sql, params] of [
+      [
+        'insert into produto_categorias (tenant_id, produto_id, categoria_id) values ($1, $2, $3)',
+        [A, a.produto, b.categoria],
+      ],
+      [
+        "insert into variacoes (tenant_id, produto_id, sku, assinatura) values ($1, $2, 'CRUZADO', 'x')",
+        [A, b.produto],
+      ],
+      ['insert into estoque_saldos (tenant_id, variacao_id) values ($1, $2)', [A, b.variacao]],
+      [
+        "insert into categorias (tenant_id, nome, slug, categoria_pai_id) values ($1, 'Filha', 'filha-cruzada', $2)",
+        [A, b.categoria],
+      ],
+    ] as const) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql, [...params]))), sql).toBe(
+        FK,
+      );
+    }
+  });
+
+  it('movimentações são imutáveis e produtos, variações e imagens não são apagados fisicamente', async () => {
+    const a = await criarProduto(A);
+    for (const sql of [
+      'update estoque_movimentacoes set quantidade = 99',
+      'delete from estoque_movimentacoes',
+      'truncate estoque_movimentacoes',
+      'select * from estoque_movimentacoes_padrao',
+      `delete from variacoes where id = '${a.variacao}'`,
+      `delete from produtos where id = '${a.produto}'`,
+      'delete from imagens_produto',
+      'delete from estoque_saldos',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('o saldo nunca fica negativo, nem por UPDATE direto', async () => {
+    const a = await criarProduto(A);
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) =>
+          c.query('update estoque_saldos set disponivel = disponivel - 6 where variacao_id = $1', [
+            a.variacao,
+          ]),
+        ),
+      ),
+    ).toBe('23514');
+  });
+
+  it('busca sem acento usa a coluna normalizada', async () => {
+    const a = await criarProduto(A);
+    const achados = await naLoja(
+      poolApp,
+      A,
+      async (c) =>
+        (
+          await c.query<{ id: string }>(
+            "select id from produtos where busca_texto like '%' || lower(f_unaccent($1)) || '%' and id = $2",
+            ['CALCA', a.produto],
+          )
+        ).rows,
+    );
+    expect(achados).toEqual([{ id: a.produto }]);
   });
 });
 

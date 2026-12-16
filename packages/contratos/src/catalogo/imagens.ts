@@ -20,11 +20,16 @@ export const solicitarEnvioImagemEntradaSchema = z.object({
 });
 export type SolicitarEnvioImagemEntrada = z.infer<typeof solicitarEnvioImagemEntradaSchema>;
 
-/** O navegador envia um POST multipart para `url` com `campos` e, por último, o arquivo (`file`). */
+/**
+ * O navegador faz um PUT do arquivo em `url` com exatamente estes `cabecalhos` (Content-Type e
+ * Content-Length entram na assinatura). PUT assinado, e não POST com política, porque o R2 não
+ * aceita POST de formulário. A URL é um segredo de curta duração: não registrar em log.
+ */
 export const envioImagemRespostaSchema = z.object({
   imagemId: z.uuid(),
+  metodo: z.literal('PUT'),
   url: z.url(),
-  campos: z.record(z.string(), z.string()),
+  cabecalhos: z.record(z.string(), z.string()),
   expiraEm: z.iso.datetime(),
 });
 export type EnvioImagemResposta = z.infer<typeof envioImagemRespostaSchema>;
@@ -47,6 +52,16 @@ export const imagemRespostaSchema = z.object({
   versoes: z.array(versaoImagemSchema),
 });
 export type ImagemResposta = z.infer<typeof imagemRespostaSchema>;
+
+/** Na loja: só imagens prontas, sem status (lista de campos permitidos, não de proibidos). */
+export const imagemLojaRespostaSchema = imagemRespostaSchema.pick({
+  id: true,
+  ordem: true,
+  textoAlternativo: true,
+  opcaoValorId: true,
+  versoes: true,
+});
+export type ImagemLojaResposta = z.infer<typeof imagemLojaRespostaSchema>;
 
 export const atualizarImagemEntradaSchema = z
   .object({

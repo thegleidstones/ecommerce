@@ -192,7 +192,16 @@ describe('resposta da loja', () => {
         estoque: { disponivel: 3, reservado: 1 },
       },
     ],
-    imagens: [],
+    imagens: [
+      {
+        id: U(3),
+        status: 'pronta',
+        ordem: 0,
+        textoAlternativo: null,
+        opcaoValorId: null,
+        versoes: [{ largura: 320, url: 'https://img.exemplo/a-320.webp' }],
+      },
+    ],
     precoAPartirDeCentavos: 15990,
     pendenciasFiscais: ['ncm'],
     pendenciasPublicacao: [],
