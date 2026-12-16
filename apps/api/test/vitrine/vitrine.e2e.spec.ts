@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { comoEquipe, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
-import { comoVitrine, hostDaLoja } from '../apoio/vitrine.js';
+import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Vitrine (decisão 0005): a loja vem só do Host assinado pela loja (BFF), nunca de um id.
 const { aurora, brisa } = SEMENTE.lojas;
@@ -88,30 +88,38 @@ describe('vitrine: resolução Host → loja', () => {
 
   it('sem assinatura, com outra chave, vencida ou com Host trocado: 401', async () => {
     const host = hostDaLoja(aurora.subdominio);
-    const semAssinatura = await app.inject({
-      method: 'GET',
-      url: CAMINHO,
-      headers: { host },
-    });
-    expect(semAssinatura.statusCode).toBe(401);
+    const remoteAddress = ipAleatorio();
+    const pedir = (headers: Record<string, string>) =>
+      app.inject({ method: 'GET', url: CAMINHO, headers, remoteAddress });
 
-    const outraChave = await app.inject({
-      method: 'GET',
-      url: CAMINHO,
-      headers: comoVitrine(host, 'GET', CAMINHO, { chave: randomBytes(32) }),
-    });
-    expect(outraChave.statusCode).toBe(401);
-
-    const vencida = await app.inject({
-      method: 'GET',
-      url: CAMINHO,
-      headers: comoVitrine(host, 'GET', CAMINHO, { momento: Date.now() - 5 * 60_000 }),
-    });
-    expect(vencida.statusCode).toBe(401);
-
+    expect((await pedir({ host })).statusCode).toBe(401);
+    expect(
+      (await pedir(comoVitrine(host, 'GET', CAMINHO, { chave: randomBytes(32) }))).statusCode,
+    ).toBe(401);
+    expect(
+      (await pedir(comoVitrine(host, 'GET', CAMINHO, { momento: Date.now() - 5 * 60_000 })))
+        .statusCode,
+    ).toBe(401);
     // Assinado para a Aurora, mas com o Host da Brisa no cabeçalho: não vira a Brisa.
-    const trocado = await pedirLoja(host, { 'x-vitrine-host': hostDaLoja(brisa.subdominio) });
+    const trocado = await pedir({
+      ...comoVitrine(host, 'GET', CAMINHO),
+      'x-vitrine-host': hostDaLoja(brisa.subdominio),
+    });
     expect(trocado.statusCode).toBe(401);
+  });
+
+  it('passado o teto de assinaturas inválidas do mesmo IP, responde 429', async () => {
+    const remoteAddress = ipAleatorio();
+    const codigos: number[] = [];
+    for (let i = 0; i < 32; i++) {
+      const resposta = await app.inject({ method: 'GET', url: CAMINHO, remoteAddress });
+      codigos.push(resposta.statusCode);
+    }
+    expect(codigos.slice(0, 30).every((c) => c === 401)).toBe(true);
+    expect(codigos.slice(30)).toEqual([429, 429]);
+    // Outro IP não é afetado.
+    const outro = await app.inject({ method: 'GET', url: CAMINHO, remoteAddress: ipAleatorio() });
+    expect(outro.statusCode).toBe(401);
   });
 
   it('loja pendente responde o mesmo 404 da desconhecida; ao ativar, aparece na hora', async () => {

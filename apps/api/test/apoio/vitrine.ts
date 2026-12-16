@@ -5,6 +5,15 @@ import { assinarVitrine } from '../../src/modules/vitrine/assinatura-vitrine.js'
 export const DOMINIO_LOJAS_TESTE = 'lojas.teste';
 export const IP_CLIENTE_TESTE = '203.0.113.7';
 
+/**
+ * IP de conexão novo a cada chamada: os limites por IP ficam no Redis, que sobrevive entre
+ * execuções da suíte. Use em requisições que contam no limite (assinatura inválida).
+ */
+export function ipAleatorio(): string {
+  const octeto = () => Math.floor(Math.random() * 254) + 1;
+  return `10.${octeto()}.${octeto()}.${octeto()}`;
+}
+
 export function hostDaLoja(subdominio: string): string {
   return `${subdominio}.${DOMINIO_LOJAS_TESTE}`;
 }

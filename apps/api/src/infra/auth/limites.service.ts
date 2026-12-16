@@ -129,7 +129,11 @@ export class LimitesService {
 
   /** Rotas públicas sensíveis (definir senha por convite): teto por IP. */
   async porIp(acao: string, ip: string | null, maximo = 20): Promise<void> {
-    const chave = chaveRedisGlobal('limite', acao, this.resumo('ip', ip ?? 'sem-ip'));
-    if ((await this.contar(chave)) > maximo) throw new MuitasTentativasException();
+    if ((await this.contarPorIp(acao, ip)) > maximo) throw new MuitasTentativasException();
+  }
+
+  /** Conta mais uma ocorrência da ação para o IP na janela e devolve o total (sem lançar). */
+  contarPorIp(acao: string, ip: string | null): Promise<number> {
+    return this.contar(chaveRedisGlobal('limite', acao, this.resumo('ip', ip ?? 'sem-ip')));
   }
 }

@@ -10,9 +10,13 @@ import {
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { LimitesService, MuitasTentativasException } from '../../infra/auth/limites.service.js';
 import { conferirAssinaturaVitrine } from './assinatura-vitrine.js';
 import { subdominioDoHost } from './host.js';
 import { ResolucaoLojaService } from './resolucao-loja.service.js';
+
+/** Chamadas sem assinatura válida por IP de conexão, na janela dos limites (15 min). */
+const MAX_ASSINATURAS_INVALIDAS = 30;
 
 /**
  * Rotas /vitrine (decisão 0005). Só a loja (BFF) chama: sem assinatura válida, 401. A loja vem do
@@ -29,6 +33,7 @@ export class GuardVitrine implements CanActivate {
   constructor(
     @Inject(CONFIGURACAO) configuracao: Configuracao,
     private readonly resolucao: ResolucaoLojaService,
+    private readonly limites: LimitesService,
   ) {
     this.chave = configuracao.CHAVE_VITRINE
       ? Buffer.from(configuracao.CHAVE_VITRINE, 'base64')
@@ -49,7 +54,16 @@ export class GuardVitrine implements CanActivate {
       Date.now(),
     );
     if (!origem) {
-      this.logger.warn({ metodo: requisicao.method }, 'chamada da vitrine sem assinatura válida');
+      // Conta pelo IP da conexão (não há IP assinado). Só a primeira da janela vai para o log, e
+      // passado o teto responde 429. Chamadas com assinatura válida nunca passam por aqui, então
+      // um erro da própria loja (chave trocada, relógio fora) não bloqueia o tráfego bom.
+      const tentativas = await this.limites
+        .contarPorIp('vitrine-assinatura', requisicao.ip ?? null)
+        .catch(() => 0);
+      if (tentativas <= 1) {
+        this.logger.warn({ metodo: requisicao.method }, 'chamada da vitrine sem assinatura válida');
+      }
+      if (tentativas > MAX_ASSINATURAS_INVALIDAS) throw new MuitasTentativasException();
       throw new UnauthorizedException();
     }
 

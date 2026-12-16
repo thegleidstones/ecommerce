@@ -43,6 +43,13 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 - Guard próprio `GuardVitrine` (contexto da loja pelo host, ator `visitante`), limite por IP e respostas com `Cache-Control` adequado.
 - Busca textual fica fora (Typesense em etapa própria). A listagem usa o Postgres, paginada.
 - Testes: isolamento (host da Aurora nunca devolve produto da Brisa), produto rascunho e arquivado invisíveis, custo ausente.
+- **Feito (16/12/2026):** foram criadas `GET /vitrine/produtos` (filtros `categoria`, com subcategorias, e `ordem`: `recentes`, `menor_preco` ou `maior_preco`; até 48 por página e 500 páginas), `GET /vitrine/produtos/:slug` e `GET /vitrine/categorias`.
+  - A listagem mostra o preço "a partir de", o preço cheio só quando a variação mais barata está em promoção, `emEstoque` e a primeira imagem pronta.
+  - Produto sem variação ativa some da listagem e do detalhe.
+  - Slug antigo responde `{ tipo: 'redirecionamento', slug }`, e a loja devolve o 301. O 301 do HTTP não foi usado porque o fetch da loja o seguiria sozinho e a nova chamada iria sem assinatura.
+  - O detalhe reaproveita `ProdutosService.buscarAtivoPorSlug`.
+  - **Limite:** não há limite por IP nas leituras, porque o cache da loja e da CDN absorve o tráfego e um limite por IP prejudicaria robôs de busca. O que tem limite são as chamadas com assinatura inválida: contam pelo IP da conexão, respondem 429 depois de 30 em 15 min e só a primeira da janela vai para o log.
+  - **Para a fatia 4:** a loja deve assinar o caminho exatamente como vai enviá-lo, com a query já codificada (`%20`, não espaço).
 
 ### Fatia 3: tema fase 1 (contrato, banco e API)
 - Tabela `temas_loja` (skill `nova-tabela-multitenant`): `rascunho` e `publicado` em jsonb validados por Zod, `versao` e `publicado_em`. Histórico simples numa tabela `temas_loja_versoes`.

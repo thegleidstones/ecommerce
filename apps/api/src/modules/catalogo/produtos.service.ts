@@ -200,8 +200,8 @@ export class ProdutosService {
   }
 
   /**
-   * Leitura para a vitrine (sem rota ainda: depende da resolução Host → loja). Produto ativo pelo
-   * slug, ou o slug atual quando o pedido veio por um slug antigo (a vitrine responde 301).
+   * Leitura para a vitrine (GET /vitrine/produtos/:slug). Produto ativo pelo slug, ou o slug atual
+   * quando o pedido veio por um slug antigo (a loja responde 301).
    */
   async buscarAtivoPorSlug(
     slug: string,
