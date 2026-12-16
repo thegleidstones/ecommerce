@@ -47,7 +47,7 @@ Depois: `db:migrate` (com `MIGRATOR_DATABASE_URL`) e `db:seed` (com `DATABASE_UR
 
 - ~~**Autenticação**~~: resolvido na decisão 0003 (15/12/2026).
 - **Partições futuras:** rotina (pg_partman ou migração periódica) que cria os meses seguintes de `auditoria_loja` e aplica o mesmo `REVOKE` e RLS forçado. Sem ela, a partir de dezembro de 2028 os registros caem na partição padrão.
-- **Publicador do outbox** no worker (papel `sistema`, `FOR UPDATE SKIP LOCKED`). A URL do `sistema` deve ir só para o worker.
+- ~~**Publicador do outbox**~~: feito na fatia 1 da 4b (16/12/2026), com `SISTEMA_DATABASE_URL` só no worker. Detalhes no plano da etapa 4 e na decisão 0006.
 - **Acesso assistido do suporte** (sessão própria, motivo, duração, faixa de aviso) e **resolução Host → loja** para a vitrine.
 - **Typesense e R2:** itens 5 e 6 da suíte de isolamento, quando existirem.
 - **Limite de negações:** um lojista autenticado pode gerar muitas linhas de `acesso.negado` (uma por requisição negada). Entrar com o limite de requisições no Redis.

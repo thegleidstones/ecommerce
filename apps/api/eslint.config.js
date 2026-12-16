@@ -32,8 +32,8 @@ const sqlProibido = [
 // Saldo e movimentação mudam juntos, só no EstoqueService (revisão de segurança do catálogo):
 // um UPDATE de saldo em outro lugar mudaria o estoque sem deixar movimentação.
 const estoqueSoNoServico = {
-  selector: 'ImportSpecifier[imported.name=/^(estoqueSaldos|estoqueMovimentacoes)$/]',
-  message: 'Saldo e movimentações de estoque só em src/modules/catalogo/estoque.service.ts.',
+  selector: 'ImportSpecifier[imported.name=/^(estoqueSaldos|estoqueMovimentacoes|reservasEstoque)$/]',
+  message: 'Saldo, movimentações e reservas de estoque só em src/modules/catalogo/estoque.service.ts.',
 };
 
 const semDriver = {
@@ -41,17 +41,22 @@ const semDriver = {
   message: 'Acesso ao banco só por BancoLoja (ou BancoPlataforma no Master), em src/infra/banco.',
 };
 const semPool = {
-  group: ['**/infra/banco/pool-app*', '**/infra/banco/transacao*'],
+  group: ['**/banco/pool-app*', '**/banco/transacao*'],
   message:
     'Consultas de loja só por BancoLoja (o pool e a transação crua ficam em src/infra/banco).',
 };
 const semLogin = {
-  group: ['**/infra/banco/credenciais-lojista*', '**/infra/banco/pool-login*'],
+  group: ['**/banco/credenciais-lojista*', '**/banco/pool-login*'],
   message:
     'O papel "login_lojista" (hashes de senha) é exclusivo do módulo src/modules/auth-lojista.',
 };
+const semSistema = {
+  group: ['**/banco/pool-sistema*'],
+  message:
+    'O papel "sistema" é exclusivo do publicador do outbox (src/infra/banco/publicador-outbox.ts).',
+};
 const semPlataforma = {
-  group: ['**/infra/plataforma/*', '**/infra/banco/pool-plataforma*'],
+  group: ['**/infra/plataforma/*', '**/banco/pool-plataforma*'],
   message: 'O papel "plataforma" é exclusivo dos módulos do Master (src/modules/master-*).',
 };
 
@@ -69,7 +74,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin] },
+        { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin, semSistema] },
       ],
       'no-restricted-syntax': ['error', ...sqlProibido, estoqueSoNoServico],
     },
@@ -92,7 +97,10 @@ export default defineConfig(
     files: ['src/modules/master-*/**/*.ts'],
     ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
     rules: {
-      'no-restricted-imports': ['error', { paths: [semDriver], patterns: [semPool, semLogin] }],
+      'no-restricted-imports': [
+        'error',
+        { paths: [semDriver], patterns: [semPool, semLogin, semSistema] },
+      ],
     },
   },
   {
@@ -102,7 +110,25 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semPlataforma] },
+        { paths: [semDriver], patterns: [semPool, semPlataforma, semSistema] },
+      ],
+    },
+  },
+  {
+    // A auditoria grava dentro da transação recebida: só o tipo `Transacao`, nunca o pool.
+    files: ['src/infra/auditoria/auditoria.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [semDriver],
+          patterns: [
+            { ...semPool, group: ['**/banco/pool-app*'] },
+            semPlataforma,
+            semLogin,
+            semSistema,
+          ],
+        },
       ],
     },
   },

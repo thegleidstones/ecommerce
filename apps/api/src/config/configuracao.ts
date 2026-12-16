@@ -56,6 +56,17 @@ export const configuracaoSchema = z.object({
   LOGIN_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   DB_POOL_LOGIN_MAX: z.coerce.number().int().min(1).max(10).default(2),
   /**
+   * Papel "sistema": o publicador do outbox (lê os eventos de todas as lojas e só marca
+   * publicado_em). Obrigatório no worker, ausente na API.
+   */
+  SISTEMA_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
+  DB_POOL_SISTEMA_MAX: z.coerce.number().int().min(1).max(5).default(2),
+  /** Liga o laço do publicador do outbox no worker ("desligado" só para testes e manutenção). */
+  OUTBOX_PUBLICADOR: z.enum(['ligado', 'desligado']).default('ligado'),
+  /** Eventos por lote e pausa quando não há mais pendentes. */
+  OUTBOX_LOTE: z.coerce.number().int().min(1).max(1_000).default(100),
+  OUTBOX_INTERVALO_MS: z.coerce.number().int().min(50).max(60_000).default(1_000),
+  /**
    * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
    * Cifra o segredo do TOTP da equipe. Obrigatória na API. Troca pelo KMS quando a nuvem for decidida.
    */

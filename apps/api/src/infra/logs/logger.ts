@@ -40,6 +40,8 @@ export function criarLogger(
         '*.documento',
         '*.DATABASE_URL',
         '*.PLATAFORMA_DATABASE_URL',
+        '*.LOGIN_DATABASE_URL',
+        '*.SISTEMA_DATABASE_URL',
         '*.MIGRATOR_DATABASE_URL',
         '*.REDIS_URL',
         '*.APP_DB_PASSWORD',

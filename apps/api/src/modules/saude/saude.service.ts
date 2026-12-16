@@ -8,6 +8,7 @@ import type {
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { POOL_PG } from '../../infra/banco/pool-app.js';
 import { POOL_PLATAFORMA } from '../../infra/banco/pool-plataforma.js';
+import { POOL_SISTEMA } from '../../infra/banco/pool-sistema.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import { EstadoProcesso } from './estado-processo.service.js';
 
@@ -36,6 +37,10 @@ export class SaudeService {
     @Optional()
     @Inject(POOL_PLATAFORMA)
     private readonly bancoPlataforma: ConsultaBanco | null = null,
+    /** Só no worker (publicador do outbox); null na API. */
+    @Optional()
+    @Inject(POOL_SISTEMA)
+    private readonly bancoSistema: ConsultaBanco | null = null,
   ) {}
 
   vivo(): SaudeVivoResposta {
@@ -45,7 +50,11 @@ export class SaudeService {
   async pronto(): Promise<SaudeProntoResposta> {
     const [postgres, redis] = await Promise.all([
       this.medir('postgres', () =>
-        Promise.all([this.banco.query('select 1'), this.bancoPlataforma?.query('select 1')]),
+        Promise.all([
+          this.banco.query('select 1'),
+          this.bancoPlataforma?.query('select 1'),
+          this.bancoSistema?.query('select 1'),
+        ]),
       ),
       this.medir('redis', () => this.redis.ping()),
     ]);

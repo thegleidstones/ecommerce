@@ -1,10 +1,19 @@
-import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  type DynamicModule,
+  Inject,
+  Logger,
+  Module,
+  type OnApplicationShutdown,
+  type Provider,
+} from '@nestjs/common';
+import type { Servico } from '@ecommerce/contratos';
 import pg from 'pg';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { BancoLoja } from './banco-loja.service.js';
 import { POOL_PG } from './pool-app.js';
 import { POOL_LOGIN } from './pool-login.js';
 import { POOL_PLATAFORMA } from './pool-plataforma.js';
+import { POOL_SISTEMA } from './pool-sistema.js';
 import { ResolvedorAcesso } from './resolvedor-acesso.service.js';
 
 export { POOL_PG };
@@ -27,11 +36,15 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
 /**
  * Pools do Postgres: "app" (todos os módulos, via BancoLoja) e "plataforma" (só o módulo Master,
  * via BancoPlataforma) e "login_lojista" (só as funções de credencial, via CredenciaisLojista).
- * Total de conexões = réplicas × (DB_POOL_MAX + DB_POOL_PLATAFORMA_MAX + DB_POOL_LOGIN_MAX).
+ * No worker, "sistema" (só o publicador do outbox) no lugar de "plataforma" e "login_lojista".
+ * Total de conexões = réplicas da API × (DB_POOL_MAX + DB_POOL_PLATAFORMA_MAX + DB_POOL_LOGIN_MAX)
+ * + réplicas do worker × (DB_POOL_MAX + DB_POOL_SISTEMA_MAX).
+ *
+ * A API ignora SISTEMA_DATABASE_URL e o worker ignora PLATAFORMA_ e LOGIN_DATABASE_URL, mesmo quando
+ * o ambiente as traz (o .env de desenvolvimento é um só): cada papel só existe no serviço dele.
  */
-@Global()
-@Module({
-  providers: [
+function provedores(servico: Servico): Provider[] {
+  return [
     {
       provide: POOL_PG,
       inject: [CONFIGURACAO],
@@ -42,7 +55,7 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
       provide: POOL_PLATAFORMA,
       inject: [CONFIGURACAO],
       useFactory: (configuracao: Configuracao): pg.Pool | null =>
-        configuracao.PLATAFORMA_DATABASE_URL
+        servico === 'api' && configuracao.PLATAFORMA_DATABASE_URL
           ? criarPool(
               configuracao.PLATAFORMA_DATABASE_URL,
               configuracao.DB_POOL_PLATAFORMA_MAX,
@@ -54,7 +67,7 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
       provide: POOL_LOGIN,
       inject: [CONFIGURACAO],
       useFactory: (configuracao: Configuracao): pg.Pool | null =>
-        configuracao.LOGIN_DATABASE_URL
+        servico === 'api' && configuracao.LOGIN_DATABASE_URL
           ? criarPool(
               configuracao.LOGIN_DATABASE_URL,
               configuracao.DB_POOL_LOGIN_MAX,
@@ -62,19 +75,47 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
             )
           : null,
     },
+    {
+      provide: POOL_SISTEMA,
+      inject: [CONFIGURACAO],
+      useFactory: (configuracao: Configuracao): pg.Pool | null =>
+        servico === 'worker' && configuracao.SISTEMA_DATABASE_URL
+          ? criarPool(
+              configuracao.SISTEMA_DATABASE_URL,
+              configuracao.DB_POOL_SISTEMA_MAX,
+              'ecommerce-worker-sistema',
+            )
+          : null,
+    },
     BancoLoja,
     ResolvedorAcesso,
-  ],
-  exports: [POOL_PG, POOL_PLATAFORMA, POOL_LOGIN, BancoLoja, ResolvedorAcesso],
-})
+  ];
+}
+
+@Module({})
 export class BancoModule implements OnApplicationShutdown {
+  static registrar(servico: Servico): DynamicModule {
+    return {
+      module: BancoModule,
+      global: true,
+      providers: provedores(servico),
+      exports: [POOL_PG, POOL_PLATAFORMA, POOL_LOGIN, POOL_SISTEMA, BancoLoja, ResolvedorAcesso],
+    };
+  }
+
   constructor(
     @Inject(POOL_PG) private readonly pool: pg.Pool,
     @Inject(POOL_PLATAFORMA) private readonly poolPlataforma: pg.Pool | null,
     @Inject(POOL_LOGIN) private readonly poolLogin: pg.Pool | null,
+    @Inject(POOL_SISTEMA) private readonly poolSistema: pg.Pool | null,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
-    await Promise.all([this.pool.end(), this.poolPlataforma?.end(), this.poolLogin?.end()]);
+    await Promise.all([
+      this.pool.end(),
+      this.poolPlataforma?.end(),
+      this.poolLogin?.end(),
+      this.poolSistema?.end(),
+    ]);
   }
 }

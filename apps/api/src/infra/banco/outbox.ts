@@ -14,7 +14,7 @@ export interface EventoOutbox {
 
 /**
  * Grava o evento na MESMA transação do dado (seção 9). Chave repetida é ignorada (idempotente).
- * O publicador (papel "sistema", no worker) ainda é pendência da decisão 0002.
+ * Quem publica é o PublicadorOutbox (papel "sistema", no worker; decisão 0006).
  */
 export async function gravarEventoOutbox(tx: Transacao, evento: EventoOutbox): Promise<void> {
   await tx

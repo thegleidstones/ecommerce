@@ -187,6 +187,11 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 - Falhas repetidas → fila `eventos-problema`. A tela no Master fica para depois.
 - Despachante por `tipo` para os consumidores registrados. Os eventos atuais do catálogo passam a ser entregues.
 - Testes: Redis fora do ar → os eventos ficam pendentes e saem quando ele volta; 2 workers não publicam o mesmo evento duas vezes.
+- **Feito (16/12/2026):**
+  - `SISTEMA_DATABASE_URL` (no lugar do `DATABASE_URL_SISTEMA` previsto, no padrão das outras URLs) e `DB_POOL_SISTEMA_MAX` (2: publicador e saúde), só no worker (compose: `x-ambiente-worker`). Token `POOL_SISTEMA` restrito pelo lint a `src/infra/banco` e à saúde, que passa a conferir esse pool no `/saude/pronto` do worker.
+  - `PublicadorOutbox` (`src/infra/banco/publicador-outbox.ts`): lote em transação com `FOR UPDATE SKIP LOCKED`, `addBulk` com `jobId` = id do evento e nome = tipo, tempo limite de 5 s no envio (com o Redis fora, a conexão do BullMQ espera sem limite), pausa de 5 s depois de falha. Para antes de fechar pools e filas (`beforeApplicationShutdown`). `OUTBOX_PUBLICADOR`, `OUTBOX_LOTE` e `OUTBOX_INTERVALO_MS` na configuração; os e2e desligam o laço e chamam `publicarLote()`.
+  - `EventosWorkerModule.registrar([...consumidores])` (`src/infra/eventos`): filas `eventos` (8 tentativas, concluídos guardados por 24 h para o `jobId` não duplicar) e `eventos-problema` (sem consumidor), e o `DespachanteEventos`, que valida o job, abre o contexto da loja e entrega por tipo exato. Job malformado falha sem nova tentativa.
+  - Primeiro consumidor, adiantado da fatia 5: `InvalidacaoVitrineConsumidor` apaga `tenant:<id>:vitrine` em `produto.*`, `estoque.alterado` e `tema.publicado` (a loja vem do contexto, nunca dos dados).
 
 ### Fatia 2: pedidos e reservas (banco, contrato e serviço)
 - Tabelas (skill `nova-tabela-multitenant`):
@@ -216,7 +221,7 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 ### Fatia 5: expiração e invalidação de cache
 - Tarefa agendada no worker (repetível no BullMQ, com lock) a cada minuto: pega as reservas vencidas, **consulta o provedor antes de liberar** e então libera (pedido → `expirado`, evento `pedido.expirado`).
 - Pagamento que chega depois da expiração: tenta reservar de novo. Sem saldo, marca divergência para estorno manual (registrar em `docs/` como pendência de conciliação).
-- Consumidor de `produto.*` e `estoque.alterado` → chama a revalidação da loja (rota interna assinada com HMAC) pelas tags `produto:{tenant}:{id}`. O tema publicado revalida `loja:{tenant}`.
+- ~~Consumidor de `produto.*`, `estoque.alterado` e `tema.publicado` → apaga `tenant:<id>:vitrine`~~ (feito na fatia 1; a revalidação por rota HMAC e tags saiu na 4.2). Falta: suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` dos endereços envolvidos.
 
 ### Testes-chave da 4b
 - Concorrência: saldo 1 e 10 checkouts simultâneos → exatamente 1 pedido. Repetir com 2 réplicas da API.

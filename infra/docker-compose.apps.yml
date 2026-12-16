@@ -41,6 +41,12 @@ x-ambiente-so-api: &ambiente-so-api
   CHAVE_SEGREDOS: ${CHAVE_SEGREDOS:?defina CHAVE_SEGREDOS em infra/.env}
   CHAVE_HMAC: ${CHAVE_HMAC:?defina CHAVE_HMAC em infra/.env}
 
+# Só o worker recebe o papel "sistema" (publicador do outbox); a API não.
+x-ambiente-worker: &ambiente-worker
+  <<: *ambiente-api
+  SISTEMA_DATABASE_URL: postgres://sistema:${SISTEMA_DB_PASSWORD:-sistema_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
+  DB_POOL_SISTEMA_MAX: '2'
+
 x-saude: &saude
   interval: 5s
   timeout: 3s
@@ -64,7 +70,7 @@ services:
   worker:
     image: ecommerce-api:local
     command: ['node', 'dist/worker.js']
-    environment: *ambiente-api
+    environment: *ambiente-worker
     depends_on:
       api: { condition: service_started }
       postgres: { condition: service_healthy }

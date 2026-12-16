@@ -347,7 +347,7 @@ Todas seguem o mesmo padrão: **adaptador por provedor** com interface comum, cr
 
 - Ao gravar o pedido, grava-se na **mesma transação** um registro de evento (loja, tipo, dados e chave única).
 - Um processo de sistema (papel próprio, que enxerga todas as lojas) lê os eventos pendentes (`FOR UPDATE SKIP LOCKED`), publica na fila e marca como publicado.
-- Todo consumidor é **idempotente**. Eventos de um mesmo pedido saem em ordem. Falhas repetidas vão para uma fila de problemas visível no Master.
+- Todo consumidor é **idempotente** e **guardado pelo estado**: a ordem entre eventos não é garantida, nem a do mesmo pedido (decisão 0006). Falhas repetidas vão para uma fila de problemas visível no Master.
 - Se o Redis cair, os eventos ainda estão no banco e são republicados.
 
 ### Estoque

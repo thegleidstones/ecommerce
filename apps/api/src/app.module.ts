@@ -26,7 +26,7 @@ export class AppModule {
         ConfiguracaoModule.registrar(configuracao),
         ContextoModule,
         ErrosModule,
-        BancoModule,
+        BancoModule.registrar('api'),
         RedisModule,
         FilasModule,
         AuthModule,

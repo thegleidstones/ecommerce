@@ -6,10 +6,12 @@ import { GuardSomentePublica } from './infra/auth/guard-somente-publica.js';
 import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
 import { ErrosModule } from './infra/erros/erros.module.js';
+import { EventosWorkerModule } from './infra/eventos/eventos-worker.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
+import { InvalidacaoVitrineConsumidor } from './modules/vitrine/invalidacao-vitrine.consumidor.js';
 
 /**
  * Módulo raiz do worker: mesma imagem da API, outro comando (`node dist/worker.js`).
@@ -26,11 +28,12 @@ export class WorkerModule {
         ConfiguracaoModule.registrar(configuracao),
         ContextoModule,
         ErrosModule,
-        BancoModule,
+        BancoModule.registrar('worker'),
         RedisModule,
         FilasModule,
         SaudeModule.registrar('worker'),
         CatalogoWorkerModule,
+        EventosWorkerModule.registrar([InvalidacaoVitrineConsumidor]),
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],
     };
