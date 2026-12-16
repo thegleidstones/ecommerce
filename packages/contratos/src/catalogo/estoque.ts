@@ -14,10 +14,6 @@ export type TipoMovimentacao = z.infer<typeof tipoMovimentacaoSchema>;
 export const origemMovimentacaoSchema = z.enum(['painel', 'cadastro', 'pedido', 'sistema']);
 export type OrigemMovimentacao = z.infer<typeof origemMovimentacaoSchema>;
 
-/** GET /painel/estoque?produtoId= */
-export const listarSaldosConsultaSchema = z.object({ produtoId: z.uuid() });
-export type ListarSaldosConsulta = z.infer<typeof listarSaldosConsultaSchema>;
-
 export const saldoRespostaSchema = z.object({
   variacaoId: z.uuid(),
   sku: z.string(),
@@ -26,6 +22,7 @@ export const saldoRespostaSchema = z.object({
 });
 export type SaldoResposta = z.infer<typeof saldoRespostaSchema>;
 
+/** GET /painel/produtos/:id/estoque */
 export const listaSaldosRespostaSchema = z.object({ itens: z.array(saldoRespostaSchema) });
 export type ListaSaldosResposta = z.infer<typeof listaSaldosRespostaSchema>;
 

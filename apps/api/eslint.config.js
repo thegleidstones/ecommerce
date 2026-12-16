@@ -29,6 +29,13 @@ const sqlProibido = [
   },
 ];
 
+// Saldo e movimentação mudam juntos, só no EstoqueService (revisão de segurança do catálogo):
+// um UPDATE de saldo em outro lugar mudaria o estoque sem deixar movimentação.
+const estoqueSoNoServico = {
+  selector: 'ImportSpecifier[imported.name=/^(estoqueSaldos|estoqueMovimentacoes)$/]',
+  message: 'Saldo e movimentações de estoque só em src/modules/catalogo/estoque.service.ts.',
+};
+
 const semDriver = {
   name: 'pg',
   message: 'Acesso ao banco só por BancoLoja (ou BancoPlataforma no Master), em src/infra/banco.',
@@ -64,6 +71,19 @@ export default defineConfig(
         'error',
         { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin] },
       ],
+      'no-restricted-syntax': ['error', ...sqlProibido, estoqueSoNoServico],
+    },
+  },
+  {
+    // EstoqueService e a leitura do catálogo (só SELECT do saldo) usam as tabelas de estoque; a
+    // semente grava dados de exemplo pelos papéis reais.
+    files: [
+      'src/modules/catalogo/estoque.service.ts',
+      'src/modules/catalogo/catalogo.leitura.ts',
+      'src/infra/banco/schema/**/*.ts',
+      'src/infra/banco/semente/**/*.ts',
+    ],
+    rules: {
       'no-restricted-syntax': ['error', ...sqlProibido],
     },
   },

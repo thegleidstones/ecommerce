@@ -9,6 +9,7 @@ import { RedisModule } from './infra/redis/redis.module.js';
 import { AuthLojistaModule } from './modules/auth-lojista/auth-lojista.module.js';
 import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
+import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
 import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 
@@ -30,6 +31,7 @@ export class AppModule {
         MasterAuthModule,
         MasterLojasModule,
         PainelLojaModule,
+        CatalogoModule,
       ],
     };
   }

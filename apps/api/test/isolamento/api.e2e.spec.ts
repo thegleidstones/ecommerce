@@ -194,7 +194,12 @@ describe('isolamento: rotas da API', () => {
         headers: comoLojista(donoA, A),
       });
       const rotulo = `${rota.metodo} ${rota.caminho}`;
-      if (rota.caminho.includes(':')) {
+      if (rota.metodo !== 'GET') {
+        // Escrita sem corpo: a validação pode responder 400 antes do 404. Nunca sucesso nem dado
+        // da B; o isolamento das escritas com corpo válido está em test/catalogo/*.e2e.spec.ts.
+        expect([400, 404], rotulo).toContain(resposta.statusCode);
+        expect(resposta.body, rotulo).not.toContain(B);
+      } else if (rota.caminho.includes(':')) {
         expect(resposta.statusCode, rotulo).toBe(404);
       } else {
         expect(resposta.statusCode, rotulo).toBe(200);

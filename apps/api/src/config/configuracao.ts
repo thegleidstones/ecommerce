@@ -69,6 +69,14 @@ export const configuracaoSchema = z.object({
     .optional(),
   /** Endereço público do painel do lojista (links de convite). */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
+  /**
+   * Endereço público das imagens derivadas (domínio próprio na frente do R2, ou o MinIO no
+   * compose), terminado no bucket. Ex.: https://img.exemplo.com.br. As URLs viram
+   * <base>/publico/lojas/<loja>/produtos/<produto>/<imagem>-v<versao>-<largura>.webp.
+   */
+  IMAGENS_URL_PUBLICA: z.url({ protocol: /^https?$/ }).optional(),
+  /** Limite provisório de imagens por produto, até os planos (seção 8.10) definirem. */
+  LIMITE_IMAGENS_PRODUTO: z.coerce.number().int().min(1).max(100).default(20),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   CORS_ORIGINS: listaSeparadaPorVirgula.default([]),
   TRUST_PROXY: trustProxy.default(false),
