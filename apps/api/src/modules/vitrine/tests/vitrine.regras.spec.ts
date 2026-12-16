@@ -47,6 +47,20 @@ describe('assinatura da vitrine', () => {
     ip: '203.0.113.7',
   };
 
+  it('confere o vetor fixo que a loja também testa (apps/loja/src/lib/assinatura.spec.ts)', () => {
+    const chaveDev = Buffer.from('ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=', 'base64');
+    const partes = {
+      momento: '1797400000000',
+      metodo: 'GET',
+      caminho: '/vitrine/produtos?categoria=vestidos&ordem=menor_preco',
+      host: 'aurora.lojas.teste',
+      ip: '0.0.0.0',
+    };
+    expect(assinarVitrine(chaveDev, partes)).toBe(
+      'eef7e66b3f90f63497a2cde3e7b246338af4b9b5505c6d9b62ed8c56e460d125',
+    );
+  });
+
   function cabecalhos(partes = base, assinatura = assinarVitrine(chave, partes)) {
     return {
       [CABECALHOS_VITRINE.host]: partes.host,

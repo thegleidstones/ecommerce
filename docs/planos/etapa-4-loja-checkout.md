@@ -82,11 +82,33 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
 - **Cache por loja, sem estado local:**
   - Busca de dados com tags `loja:{tenantId}` e `produto:{tenantId}:{id}`, com revalidação por tempo (60 s) na 4a. A invalidação por evento chega na 4b.
   - `cacheHandler` do Next no Redis (o cache em disco quebraria com 2 réplicas). As chaves levam `tenant:{id}:`.
-  - CDN (Cloudflare) com `s-maxage` curto e `stale-while-revalidate`, variando por Host. Páginas com carrinho e checkout ficam `private, no-store`.
+  - ~~CDN (Cloudflare) com `s-maxage` curto e `stale-while-revalidate`, variando por Host.~~ **Mudou (16/12/2026):** a CSP com nonce exige um HTML diferente a cada requisição, então o HTML não fica na CDN. A CDN guarda só `/_next/static` e as imagens. O cache fica nos dados da API (Redis, por loja). Páginas com carrinho e checkout ficam `private, no-store`.
 - Imagens com `srcset` dos tamanhos já gerados, a principal com prioridade.
 - Health checks (`/saude/vivo` e `/saude/pronto`), encerramento gracioso, Dockerfile, serviço `loja` no `docker-compose.apps.yml` e Caddy com `*.localhost` → loja.
 - `.claude/launch.json`: entrada `loja`. Um `apps/loja/CLAUDE.md` curto com as regras da vitrine.
 - CSP estrita desde já: `script-src 'self'` com nonce e sem scripts de terceiros. Pixel e GA4 entram depois, com consentimento.
+- A fatia foi dividida em **4.1** (aplicação funcionando em dev) e **4.2** (cache no Redis, saúde, Dockerfile, compose, Caddy e fumaça com 2 réplicas).
+- **Feito na 4.1 (16/12/2026):**
+  - `packages/ui` (`@ecommerce/ui`): `Botao`, `Campo`, `Preco` ("de … por"), `SeletorGrade` (rádios nativos, valor esgotado desabilitado), `SeloEsgotado` e `Imagem` (`srcset` das versões prontas, prioridade opcional). CSS em `estilos.css` com as variáveis `--loja-*`, sem estilo inline.
+  - `apps/loja` (porta 3002, `output: 'standalone'`): `proxy.ts` (o antigo middleware no Next 16) gera o nonce e a CSP (`script-src 'self' 'nonce-…' 'strict-dynamic'`, `style-src` com nonce, `img-src` só da origem das imagens, `frame-ancestors 'none'`, sem `unsafe-inline`; `unsafe-eval` só em dev). Sem `upgrade-insecure-requests`, que quebraria as imagens `http://` do armazenamento local (o HTTPS fica com o HSTS na borda). O proxy também sobrescreve qualquer `x-nonce` que venha do cliente.
+  - Cliente da API (`src/lib/api-vitrine.ts`, só no servidor): assina o caminho depois da normalização do URL e valida cada resposta com o schema do contrato. 404 vira a página 404. Um vetor fixo de assinatura é testado na loja e na API.
+  - **O cache do `fetch` do Next não serve aqui:** a chave dele inclui os cabeçalhos, e a assinatura muda a cada chamada. A 4.1 usa `unstable_cache` com a chave `[host, caminho]` e as tags `host:{host}` (dados da loja) e `loja:{tenantId}` (catálogo). As leituras em cache vão com o IP fixo `0.0.0.0`, para nada do visitante entrar no cache (a API não limita leitura por IP). As escritas da fatia 5 levam o IP real.
+  - `subdominioDoHost` foi para o contrato: a API e a loja usam a mesma regra, e a loja nem chama a API com host de fora.
+  - Fontes: o `next/font` gera um nome de família próprio. Por isso `PILHAS_FONTE` passou a usar `var(--loja-familia-*, "Nome")` (`VARIAVEIS_FONTE` no contrato), e a loja define as variáveis. Sem preload: só a fonte usada pelo tema é baixada.
+  - Slug antigo responde **308** (`permanentRedirect` do Next), equivalente ao 301 para buscadores.
+  - Rotas `/`, `/c/[slug]` (ordem e página pela URL, valor inválido cai no padrão), `/p/[slug]` (grade por opção, preço da variação mais barata com estoque) e `/carrinho` (`private, no-store`, conteúdo na fatia 5). Uma 404 única para loja inexistente, pendente ou suspensa e para página inexistente.
+  - Depois do `seguranca-revisor` (nada crítico nem alto), entraram estas mudanças:
+    - O proxy roda também nos prefetches, para que um `x-nonce` do cliente nunca chegue à renderização.
+    - O 404 não fica em cache, então subdomínios inventados não enchem o cache local.
+    - `Strict-Transport-Security` em produção.
+    - O proxy lê a origem das imagens pela configuração validada.
+    - A loja recusa a `CHAVE_VITRINE` de exemplo em produção.
+    - O slug do redirecionamento é validado com `slugSchema` no contrato.
+  - **Riscos aceitos e pendências da revisão:**
+    - A vitrine não limita leitura por IP: vai para a borda (Caddy na 4.2, Cloudflare depois).
+    - Falta `import 'server-only'` nos módulos com a chave: hoje nenhum componente de cliente os importa.
+    - A suspensão de uma loja precisa invalidar `host:*` de todos os endereços dela (4b, junto com a rota de suspensão).
+- **Pendente na 4.2:** cache no Redis (`cacheComponents` + `'use cache: remote'`, com tags por produto via `cacheTag`), saúde, Dockerfile, compose, Caddy e fumaça. **Na 4b:** a invalidação de `loja:{tenant}` também precisa limpar `host:{host}` (dados da loja e tema).
 
 ### Fatia 5: carrinho
 - Guardado no **Redis** (`tenant:{id}:carrinho:{token}`, TTL de 7 dias renovado a cada uso). O carrinho é efêmero, e o pedido tira a foto dos itens no checkout.

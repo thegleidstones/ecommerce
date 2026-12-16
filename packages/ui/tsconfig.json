@@ -1,0 +1,9 @@
+{
+  "extends": "@ecommerce/config/tsconfig/base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx"
+  },
+  "include": ["src", "*.ts"]
+}

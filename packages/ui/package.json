@@ -1,0 +1,41 @@
+{
+  "name": "@ecommerce/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Componentes e variáveis de design compartilhados (vitrine primeiro; o painel adota depois).",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./estilos.css": "./estilos.css"
+  },
+  "files": [
+    "dist",
+    "estilos.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ecommerce/contratos": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@ecommerce/config": "workspace:*",
+    "@types/react": "19.3.4",
+    "eslint": "10.17.0",
+    "react": "19.3.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

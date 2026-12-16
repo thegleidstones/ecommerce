@@ -46,7 +46,7 @@ export type ListaProdutosVitrineResposta = z.infer<typeof listaProdutosVitrineRe
  */
 export const produtoVitrineRespostaSchema = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('produto'), produto: produtoLojaRespostaSchema }),
-  z.object({ tipo: z.literal('redirecionamento'), slug: z.string() }),
+  z.object({ tipo: z.literal('redirecionamento'), slug: slugSchema }),
 ]);
 export type ProdutoVitrineResposta = z.infer<typeof produtoVitrineRespostaSchema>;
 

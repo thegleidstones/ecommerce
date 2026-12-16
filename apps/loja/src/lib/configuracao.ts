@@ -1,0 +1,54 @@
+import { z } from 'zod';
+
+/*
+ * Configuração da loja, só por variáveis de ambiente (nunca localhost fixo). Lida na primeira
+ * requisição, não no build: o build não precisa das chaves.
+ */
+/** Chave pública do .env.example (a mesma lista da API): nunca vale em produção. */
+const CHAVE_VITRINE_EXEMPLO = 'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=';
+
+const esquema = z.object({
+  /** Endereço da API visto pelo servidor da loja (rede interna). */
+  API_URL_INTERNA: z.url({ protocol: /^https?$/ }),
+  /** Chave HMAC das chamadas /vitrine (base64, pelo menos 32 bytes). Igual à da API. */
+  CHAVE_VITRINE: z
+    .string()
+    .trim()
+    .refine((valor) => /^[A-Za-z0-9+/]+={0,2}$/.test(valor), 'CHAVE_VITRINE deve estar em base64.')
+    .refine(
+      (valor) => process.env.NODE_ENV !== 'production' || valor !== CHAVE_VITRINE_EXEMPLO,
+      'CHAVE_VITRINE de exemplo em produção.',
+    )
+    .transform((valor) => Buffer.from(valor, 'base64'))
+    .refine((chave) => chave.length >= 32, 'CHAVE_VITRINE precisa de pelo menos 32 bytes.'),
+  /** Lojas em <subdominio>.<DOMINIO_LOJAS>. */
+  DOMINIO_LOJAS: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'DOMINIO_LOJAS inválido.'),
+  /** Origem das imagens públicas (R2/CDN), liberada no img-src da CSP. */
+  IMAGENS_URL_PUBLICA: z.url({ protocol: /^https?$/ }).optional(),
+});
+
+export type ConfiguracaoLoja = z.infer<typeof esquema>;
+
+let atual: ConfiguracaoLoja | null = null;
+
+export function configuracao(): ConfiguracaoLoja {
+  if (!atual) {
+    const resultado = esquema.safeParse(process.env);
+    if (!resultado.success) {
+      // Só os nomes e as mensagens: nunca os valores (a chave é segredo).
+      const problemas = resultado.error.issues.map((p) => `${p.path.join('.')}: ${p.message}`);
+      throw new Error(`Configuração da loja inválida: ${problemas.join('; ')}`);
+    }
+    atual = resultado.data;
+  }
+  return atual;
+}
+
+/** Origem (esquema + host + porta) das imagens, para a CSP. */
+export function origemImagens(url: string | undefined): string | null {
+  return url ? new URL(url).origin : null;
+}

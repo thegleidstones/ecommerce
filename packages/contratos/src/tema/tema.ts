@@ -189,14 +189,26 @@ export const VARIAVEIS_TEMA = {
   raioBorda: '--loja-raio-borda',
 } as const;
 
+/**
+ * Variável com a família de cada fonte nomeada. A loja serve os arquivos (next/font, que gera um
+ * nome de família próprio) e define estas variáveis; quem não define cai no nome comum da fonte.
+ */
+export const VARIAVEIS_FONTE: Readonly<Record<Exclude<FonteTema, 'sistema'>, string>> = {
+  inter: '--loja-familia-inter',
+  montserrat: '--loja-familia-montserrat',
+  poppins: '--loja-familia-poppins',
+  lora: '--loja-familia-lora',
+  playfair: '--loja-familia-playfair',
+};
+
 /** Pilha de fontes de cada opção. As fontes nomeadas são servidas pela própria loja. */
 export const PILHAS_FONTE: Readonly<Record<FonteTema, string>> = {
   sistema: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  inter: '"Inter", system-ui, sans-serif',
-  montserrat: '"Montserrat", system-ui, sans-serif',
-  poppins: '"Poppins", system-ui, sans-serif',
-  lora: '"Lora", Georgia, serif',
-  playfair: '"Playfair Display", Georgia, serif',
+  inter: `var(${VARIAVEIS_FONTE.inter}, "Inter"), system-ui, sans-serif`,
+  montserrat: `var(${VARIAVEIS_FONTE.montserrat}, "Montserrat"), system-ui, sans-serif`,
+  poppins: `var(${VARIAVEIS_FONTE.poppins}, "Poppins"), system-ui, sans-serif`,
+  lora: `var(${VARIAVEIS_FONTE.lora}, "Lora"), Georgia, serif`,
+  playfair: `var(${VARIAVEIS_FONTE.playfair}, "Playfair Display"), Georgia, serif`,
 };
 
 export const RAIOS_BORDA_PX: Readonly<Record<RaioBordaTema, number>> = {
