@@ -116,7 +116,7 @@ export class OpcoesService {
       return await this.banco.transacao(async (tx) => {
         const [alterada] = await tx
           .update(opcoes)
-          .set(entrada)
+          .set({ ...entrada, updatedAt: new Date() })
           .where(eq(opcoes.id, id))
           .returning({ id: opcoes.id });
         if (!alterada) throw new NotFoundException();
@@ -173,7 +173,7 @@ export class OpcoesService {
       return await this.banco.transacao(async (tx) => {
         const [valor] = await tx
           .update(opcaoValores)
-          .set(entrada)
+          .set({ ...entrada, updatedAt: new Date() })
           .where(and(eq(opcaoValores.id, valorId), eq(opcaoValores.opcaoId, opcaoId)))
           .returning();
         if (!valor) throw new NotFoundException();

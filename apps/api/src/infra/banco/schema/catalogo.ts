@@ -267,6 +267,7 @@ export const imagensProduto = pgTable(
     ...marcasDeTempo,
   },
   (t) => [
+    unique('imagens_produto_tenant_id_key').on(t.tenantId, t.id),
     foreignKey({
       name: 'imagens_produto_produto_fk',
       columns: [t.tenantId, t.produtoId],
@@ -377,6 +378,7 @@ export const slugRedirecionamentos = pgTable(
     criadoEm: timestamp('criado_em', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (t) => [
+    unique('slug_redirecionamentos_tenant_id_key').on(t.tenantId, t.id),
     uniqueIndex('slug_redirecionamentos_tenant_slug_key').on(t.tenantId, t.slugAntigo),
     foreignKey({
       name: 'slug_redirecionamentos_produto_fk',

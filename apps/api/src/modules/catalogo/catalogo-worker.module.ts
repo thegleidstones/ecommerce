@@ -18,7 +18,7 @@ import {
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
 import { ImagensProcessamentoService } from './imagens-processamento.service.js';
 
-/** Consumidor da fila de imagens (só no worker). Concorrência baixa: o sharp usa muita memória. */
+/** Consumidor da fila de imagens (só no worker). Um job por vez: o sharp usa muita memória. */
 @Injectable()
 export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(ConsumidorImagens.name);
@@ -34,7 +34,7 @@ export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationS
     this.worker = new Worker(NOME_FILA_IMAGENS, (job) => this.executar(job), {
       connection: conexaoFila(this.config),
       prefix: this.config.FILAS_PREFIXO,
-      concurrency: 2,
+      concurrency: 1,
     });
     this.worker.on('failed', (job, erro) => {
       if (!job) return;

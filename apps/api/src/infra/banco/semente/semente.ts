@@ -13,6 +13,7 @@ import {
   usuariosLojista,
 } from '../schema/index.js';
 import { executarTransacao } from '../transacao.js';
+import { semearCatalogo } from './catalogo.js';
 import { SEMENTE } from './dados.js';
 
 /** Hosts onde a semente pode rodar: compose local, rede do compose e Testcontainers. */
@@ -147,6 +148,8 @@ export async function semear(opcoes: OpcoesSemente): Promise<void> {
         ]);
       }
     }
+
+    await semearCatalogo(poolApp);
   } finally {
     await Promise.all([poolPlataforma.end(), poolApp.end(), poolLogin.end()]);
   }

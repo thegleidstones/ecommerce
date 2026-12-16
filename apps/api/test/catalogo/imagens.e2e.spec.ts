@@ -15,7 +15,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
-import { FILA_IMAGENS } from '../../src/infra/filas/filas.js';
+import { ARMAZENAMENTO, type Armazenamento } from '../../src/infra/armazenamento/armazenamento.js';
+import { caminhoOriginal } from '../../src/infra/armazenamento/caminhos.js';
+import { FILA_IMAGENS, idJobImagem } from '../../src/infra/filas/filas.js';
 import { ImagensProcessamentoService } from '../../src/modules/catalogo/imagens-processamento.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
@@ -219,6 +221,54 @@ describe.skipIf(!minioNoAr)('imagens do produto (MinIO + worker)', () => {
       (await pedir('GET', `/painel/produtos/${produtoId}`)).json(),
     );
     expect(produto.imagens.some((i) => i.id === envio.imagemId)).toBe(false);
+  });
+
+  it('PUT feito depois de apagar a imagem: a limpeza final remove o original', async () => {
+    const corpo = await png(150, 150);
+    const envio = await solicitar(corpo);
+    const apagada = await pedir('DELETE', `/painel/imagens/${envio.imagemId}`);
+    expect(apagada.statusCode).toBe(204);
+    // Espera a limpeza imediata terminar: o PUT vem depois dela.
+    const fila = app.get<Queue>(FILA_IMAGENS);
+    const dadosJob = { tenantId: A, imagemId: envio.imagemId, versao: 1 };
+    const limite = Date.now() + 15_000;
+    while ((await fila.getJob(idJobImagem('apagar', dadosJob)))?.finishedOn === undefined) {
+      if (Date.now() > limite) throw new Error('limpeza imediata não terminou');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect((await enviar(envio, corpo)).ok).toBe(true); // a URL ainda vale
+
+    const armazenamento = worker.get<Armazenamento>(ARMAZENAMENTO);
+    const caminho = caminhoOriginal({
+      tenantId: A,
+      produtoId,
+      imagemId: envio.imagemId,
+      versao: 1,
+    });
+    expect(await armazenamento.metadados(caminho)).not.toBeNull();
+    // O job "expirar" (ou o "apagar" atrasado) encontra a imagem excluída e apaga o original.
+    await worker
+      .get(ContextoRequisicao)
+      .executar(
+        { requestId: 'teste-limpeza', tenantId: A, ator: { tipo: 'sistema', id: null }, ip: null },
+        () =>
+          worker
+            .get(ImagensProcessamentoService)
+            .expirar({ tenantId: A, imagemId: envio.imagemId, versao: 1 }),
+      );
+    expect(await armazenamento.metadados(caminho)).toBeNull();
+
+    const finais = (await fila.getJobs(['delayed'])).filter(
+      (j) => j.name === 'apagar' && (j.data as { imagemId?: string }).imagemId === envio.imagemId,
+    );
+    expect(finais).toHaveLength(1);
+  });
+
+  it('PATCH com corpo vazio não falha', async () => {
+    const corpo = await png(120, 120);
+    const envio = await solicitar(corpo);
+    const resposta = await pedir('PATCH', `/painel/imagens/${envio.imagemId}`, {});
+    expect(resposta.statusCode, resposta.body).toBe(200);
   });
 
   it('isolamento: a loja B não pede envio, confirma, altera nem apaga imagem da A (404)', async () => {

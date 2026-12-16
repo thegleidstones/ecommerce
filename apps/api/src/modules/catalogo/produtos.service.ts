@@ -442,7 +442,11 @@ export class ProdutosService {
           .for('update');
         if (!atual) throw new NotFoundException();
         this.conferirPromocional(atual, entrada);
-        await tx.update(variacoes).set(entrada).where(eq(variacoes.id, variacaoId));
+        // updatedAt garante um SET mesmo com corpo vazio (o gatilho também o atualiza).
+        await tx
+          .update(variacoes)
+          .set({ ...entrada, updatedAt: new Date() })
+          .where(eq(variacoes.id, variacaoId));
         await this.depoisDeMudarVariacoes(tx, tenantId, [atual.produtoId]);
         const lista = await carregarVariacoes(tx, atual.produtoId);
         return lista.find((v) => v.id === variacaoId)!;

@@ -1,4 +1,5 @@
 # Dependências de desenvolvimento, nas mesmas versões de produção.
+# Portas publicadas só no 127.0.0.1: nada fica acessível a outras máquinas da rede.
 # Uso: docker compose up -d   (na pasta infra/)
 name: ecommerce
 
@@ -15,7 +16,7 @@ services:
       SISTEMA_DB_PASSWORD: ${SISTEMA_DB_PASSWORD:-sistema_dev}
       LOGIN_LOJISTA_DB_PASSWORD: ${LOGIN_LOJISTA_DB_PASSWORD:-login_lojista_dev}
     ports:
-      - '${POSTGRES_PORT:-5432}:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres-dados:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -30,7 +31,7 @@ services:
     # noeviction: o BullMQ não pode perder chaves de fila por falta de memória.
     command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
     ports:
-      - '${REDIS_PORT:-6379}:6379'
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redis-dados:/data
     healthcheck:
@@ -46,7 +47,7 @@ services:
       - '--api-key=${TYPESENSE_API_KEY:-typesense_dev}'
       - '--enable-cors'
     ports:
-      - '${TYPESENSE_PORT:-8108}:8108'
+      - '127.0.0.1:${TYPESENSE_PORT:-8108}:8108'
     volumes:
       - typesense-dados:/data
     healthcheck:
@@ -71,7 +72,7 @@ services:
       MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:3001,http://painel.localhost:${PROXY_PORT:-8080}
       MINIO_BROWSER: 'off'
     ports:
-      - '${MINIO_PORT:-9000}:9000'
+      - '127.0.0.1:${MINIO_PORT:-9000}:9000'
     volumes:
       - minio-dados:/data
 

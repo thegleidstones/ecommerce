@@ -38,8 +38,11 @@ import { paraImagem } from './catalogo.leitura.js';
 const VALIDADE_ENVIO_SEG = 300;
 /** Envio não confirmado neste prazo é descartado (job "expirar", por loja). */
 const PRAZO_CONFIRMACAO_MS = 60 * 60_000;
-/** Pedidos de envio por loja por minuto. */
+/** Pedidos de envio e de confirmação por loja por minuto. */
 const LIMITE_ENVIOS_POR_MINUTO = 60;
+const LIMITE_CONFIRMACOES_POR_MINUTO = 120;
+/** Segunda limpeza depois de apagar: cobre um PUT feito com a URL ainda válida. */
+const ATRASO_LIMPEZA_FINAL_MS = (VALIDADE_ENVIO_SEG + 60) * 1000;
 
 type LinhaImagem = typeof imagensProduto.$inferSelect;
 
@@ -81,7 +84,7 @@ export class ImagensService {
         .for('update');
       if (!produto) throw new NotFoundException();
       this.exigirArmazenamento();
-      await this.limitarEnvios(tenantId);
+      await this.limitar(tenantId, 'imagens-envio', LIMITE_ENVIOS_POR_MINUTO);
       if (entrada.opcaoValorId) await this.conferirValor(tx, entrada.opcaoValorId);
 
       const [{ total, ultima } = { total: 0, ultima: null }] = await tx
@@ -119,7 +122,7 @@ export class ImagensService {
     const imagem = await this.banco.transacao(async (tx) => {
       await this.travar(tx, imagemId);
       this.exigirArmazenamento();
-      await this.limitarEnvios(tenantId);
+      await this.limitar(tenantId, 'imagens-envio', LIMITE_ENVIOS_POR_MINUTO);
       const [alterada] = await tx
         .update(imagensProduto)
         .set({
@@ -141,37 +144,64 @@ export class ImagensService {
    * confirmar de novo uma imagem em processamento só reenfileira (o id do job evita duplicar).
    */
   async confirmar(imagemId: string): Promise<ImagemResposta> {
-    const { imagem, recusada } = await this.banco.transacao(async (tx) => {
-      const atual = await this.travar(tx, imagemId);
-      if (atual.status === 'pronta' || atual.status === 'processando') {
-        return { imagem: atual, recusada: false };
-      }
-      if (atual.status === 'falhou') {
-        throw new ConflictException({ mensagem: 'A imagem falhou: envie o arquivo de novo.' });
-      }
-      const armazenamento = this.exigirArmazenamento();
-      const caminho = caminhoOriginal(this.ref(atual));
-      const meta = await armazenamento.metadados(caminho);
-      if (!meta) {
-        throw new UnprocessableEntityException({ mensagem: 'O arquivo ainda não foi enviado.' });
-      }
-      const confere = meta.tamanho === atual.tamanhoBytes && meta.tipo === atual.tipoOriginal;
-      if (!confere) await armazenamento.apagar([caminho]);
-      const [alterada] = await tx
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    await this.limitar(tenantId, 'imagens-confirmar', LIMITE_CONFIRMACOES_POR_MINUTO);
+    const lida = await this.banco.transacao(async (tx) => {
+      const [linha] = await tx
+        .select()
+        .from(imagensProduto)
+        .where(and(eq(imagensProduto.id, imagemId), isNull(imagensProduto.excluidoEm)));
+      if (!linha) throw new NotFoundException();
+      return linha;
+    });
+    if (lida.status === 'pronta' || lida.status === 'processando') {
+      if (lida.status === 'processando') await this.enfileirar('processar', this.dados(lida));
+      return paraImagem(lida, this.config.IMAGENS_URL_PUBLICA);
+    }
+    if (lida.status === 'falhou') {
+      throw new ConflictException({ mensagem: 'A imagem falhou: envie o arquivo de novo.' });
+    }
+
+    // HEAD fora da transação: o armazenamento lento não prende conexão do banco nem trava a linha.
+    const armazenamento = this.exigirArmazenamento();
+    const caminho = caminhoOriginal(this.ref(lida));
+    const meta = await armazenamento.metadados(caminho);
+    if (!meta) {
+      throw new UnprocessableEntityException({ mensagem: 'O arquivo ainda não foi enviado.' });
+    }
+    const confere = meta.tamanho === lida.tamanhoBytes && meta.tipo === lida.tipoOriginal;
+
+    // Só muda se ainda estiver na mesma versão, esperando o envio.
+    const alterada = await this.banco.transacao(async (tx) => {
+      const [linha] = await tx
         .update(imagensProduto)
         .set({ status: confere ? 'processando' : 'falhou' })
-        .where(and(eq(imagensProduto.id, imagemId), eq(imagensProduto.status, 'enviando')))
+        .where(
+          and(
+            eq(imagensProduto.id, imagemId),
+            eq(imagensProduto.versao, lida.versao),
+            eq(imagensProduto.status, 'enviando'),
+            isNull(imagensProduto.excluidoEm),
+          ),
+        )
         .returning();
-      return { imagem: alterada!, recusada: !confere };
+      return linha;
     });
-    if (recusada) {
+    if (!alterada) {
+      // Outra requisição mudou a imagem no meio: devolve o estado atual.
+      return this.banco.transacao(async (tx) =>
+        paraImagem(await this.travar(tx, imagemId), this.config.IMAGENS_URL_PUBLICA),
+      );
+    }
+    if (!confere) {
+      await armazenamento.apagar([caminho]);
       throw new UnprocessableEntityException({
         mensagem: 'O arquivo enviado não corresponde ao declarado.',
       });
     }
     // Depois do COMMIT: o worker só vê a imagem já em "processando".
-    if (imagem.status === 'processando') await this.enfileirar('processar', this.dados(imagem));
-    return paraImagem(imagem, this.config.IMAGENS_URL_PUBLICA);
+    await this.enfileirar('processar', this.dados(alterada));
+    return paraImagem(alterada, this.config.IMAGENS_URL_PUBLICA);
   }
 
   async atualizar(imagemId: string, entrada: AtualizarImagemEntrada): Promise<ImagemResposta> {
@@ -180,7 +210,7 @@ export class ImagensService {
       if (entrada.opcaoValorId) await this.conferirValor(tx, entrada.opcaoValorId);
       const [alterada] = await tx
         .update(imagensProduto)
-        .set(entrada)
+        .set({ ...entrada, updatedAt: new Date() })
         .where(eq(imagensProduto.id, imagemId))
         .returning();
       return paraImagem(alterada!, this.config.IMAGENS_URL_PUBLICA);
@@ -199,6 +229,7 @@ export class ImagensService {
       return linha!;
     });
     await this.enfileirar('apagar', this.dados(apagada));
+    await this.enfileirar('apagar', this.dados(apagada), ATRASO_LIMPEZA_FINAL_MS, 'final');
   }
 
   // ---------------------------------------------------------------- apoio
@@ -210,7 +241,18 @@ export class ImagensService {
       imagem.tamanhoBytes,
       VALIDADE_ENVIO_SEG,
     );
-    await this.enfileirar('expirar', this.dados(imagem), PRAZO_CONFIRMACAO_MS);
+    try {
+      await this.enfileirar('expirar', this.dados(imagem), PRAZO_CONFIRMACAO_MS);
+    } catch {
+      // Sem o job de expirar, a imagem ficaria "enviando" para sempre (e contando no limite).
+      await this.banco.transacao((tx) =>
+        tx
+          .update(imagensProduto)
+          .set({ status: 'falhou' })
+          .where(and(eq(imagensProduto.id, imagem.id), eq(imagensProduto.versao, imagem.versao))),
+      );
+      throw new ServiceUnavailableException({ mensagem: 'Envio de imagens indisponível.' });
+    }
     return {
       imagemId: imagem.id,
       metodo: 'PUT',
@@ -220,8 +262,14 @@ export class ImagensService {
     };
   }
 
-  private async enfileirar(tipo: TipoJobImagem, dados: DadosJobImagem, atraso = 0) {
-    await this.fila.add(tipo, dados, { jobId: idJobImagem(tipo, dados), delay: atraso });
+  private async enfileirar(
+    tipo: TipoJobImagem,
+    dados: DadosJobImagem,
+    atraso = 0,
+    sufixo?: string,
+  ) {
+    const jobId = sufixo ? `${idJobImagem(tipo, dados)}_${sufixo}` : idJobImagem(tipo, dados);
+    await this.fila.add(tipo, dados, { jobId, delay: atraso });
     this.logger.log(
       { imagem_id: dados.imagemId, versao: dados.versao, job: tipo },
       'imagem na fila',
@@ -246,14 +294,14 @@ export class ImagensService {
     if (!valor) throw new UnprocessableEntityException({ mensagem: 'Cor não encontrada.' });
   }
 
-  /** Limite por loja no Redis (chave com a loja), contra abuso da geração de URLs. */
-  private async limitarEnvios(tenantId: string): Promise<void> {
+  /** Limite por loja no Redis (chave com a loja), contra abuso de URLs e de HEAD no armazenamento. */
+  private async limitar(tenantId: string, acao: string, maximo: number): Promise<void> {
     const minuto = Math.floor(Date.now() / 60_000).toString();
-    const chave = chaveRedisDaLoja(tenantId, 'limite', 'imagens-envio', minuto);
+    const chave = chaveRedisDaLoja(tenantId, 'limite', acao, minuto);
     const [[, total]] = (await this.redis.multi().incr(chave).expire(chave, 120).exec()) as [
       [Error | null, number],
     ];
-    if (total > LIMITE_ENVIOS_POR_MINUTO) {
+    if (total > maximo) {
       throw new HttpException(
         { mensagem: 'Muitos envios seguidos. Aguarde um minuto.' },
         HttpStatus.TOO_MANY_REQUESTS,

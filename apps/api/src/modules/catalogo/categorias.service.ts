@@ -89,7 +89,7 @@ export class CategoriasService {
         }
         const [alterada] = await tx
           .update(categorias)
-          .set(entrada)
+          .set({ ...entrada, updatedAt: new Date() })
           .where(eq(categorias.id, id))
           .returning();
         return paraCategoria(alterada!);

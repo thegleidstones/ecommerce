@@ -1,0 +1,2 @@
+ALTER TABLE "imagens_produto" ADD CONSTRAINT "imagens_produto_tenant_id_key" UNIQUE("tenant_id","id");--> statement-breakpoint
+ALTER TABLE "slug_redirecionamentos" ADD CONSTRAINT "slug_redirecionamentos_tenant_id_key" UNIQUE("tenant_id","id");

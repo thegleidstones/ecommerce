@@ -94,6 +94,9 @@ export class ArmazenamentoS3 implements Armazenamento {
       // Só envia checksum quando a operação exige (compatível com R2 e MinIO).
       requestChecksumCalculation: 'WHEN_REQUIRED' as const,
       responseChecksumValidation: 'WHEN_REQUIRED' as const,
+      // Armazenamento lento não prende requisições nem jobs indefinidamente.
+      requestHandler: { connectionTimeout: 3_000, requestTimeout: 15_000 },
+      maxAttempts: 2,
     };
     this.interno = new S3Client({ ...comum, endpoint: opcoes.endpoint });
     this.publico = new S3Client({ ...comum, endpoint: opcoes.endpointPublico });
@@ -149,10 +152,15 @@ export class ArmazenamentoS3 implements Armazenamento {
     }
     const partes: Buffer[] = [];
     let total = 0;
-    for await (const parte of corpo) {
-      total += parte.length;
-      if (total > limite) throw new ArquivoGrandeDemaisError();
-      partes.push(Buffer.from(parte));
+    try {
+      for await (const parte of corpo) {
+        total += parte.length;
+        if (total > limite) throw new ArquivoGrandeDemaisError();
+        partes.push(Buffer.from(parte));
+      }
+    } catch (erro) {
+      if (erro instanceof ArquivoGrandeDemaisError) throw erro;
+      throw semDetalhes(erro);
     }
     return Buffer.concat(partes);
   }

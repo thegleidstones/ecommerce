@@ -7,7 +7,11 @@ import {
 import { UnrecoverableError } from 'bullmq';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import sharp, { type Metadata } from 'sharp';
-import { ARMAZENAMENTO, type Armazenamento } from '../../infra/armazenamento/armazenamento.js';
+import {
+  ARMAZENAMENTO,
+  ArquivoGrandeDemaisError,
+  type Armazenamento,
+} from '../../infra/armazenamento/armazenamento.js';
 import {
   caminhoDerivada,
   caminhoOriginal,
@@ -29,6 +33,8 @@ sharp.cache(false);
 sharp.concurrency(1);
 
 const CACHE_DERIVADAS = 'public, max-age=31536000, immutable';
+/** Tempo máximo de cada etapa do sharp (bombas de CPU, como JPEG progressivo com muitos scans). */
+const TEMPO_MAXIMO_SHARP_SEG = 20;
 
 /**
  * Trabalho do worker sobre as imagens. Sempre chamado dentro de executarJobDaLoja: tudo é relido
@@ -55,7 +61,14 @@ export class ImagensProcessamentoService {
     if (!imagem || imagem.status !== 'processando') return; // já tratada ou trocada: nada a fazer
     const ref = this.ref(imagem);
 
-    const original = await armazenamento.baixar(caminhoOriginal(ref), TAMANHO_MAXIMO_IMAGEM_BYTES);
+    let original: Buffer;
+    try {
+      original = await armazenamento.baixar(caminhoOriginal(ref), TAMANHO_MAXIMO_IMAGEM_BYTES);
+    } catch (erro) {
+      if (erro instanceof ArquivoGrandeDemaisError)
+        throw new UnrecoverableError('arquivo grande demais');
+      throw erro;
+    }
     const tipo = tipoPelosBytes(original);
     if (!tipo || tipo !== imagem.tipoOriginal) {
       throw new UnrecoverableError('arquivo não é a imagem declarada');
@@ -68,7 +81,7 @@ export class ImagensProcessamentoService {
     };
     let meta: Metadata;
     try {
-      meta = await sharp(original, opcoes).metadata();
+      meta = await sharp(original, opcoes).timeout({ seconds: TEMPO_MAXIMO_SHARP_SEG }).metadata();
     } catch {
       throw new UnrecoverableError('imagem ilegível');
     }
@@ -90,6 +103,7 @@ export class ImagensProcessamentoService {
           .rotate()
           .resize({ width: largura, withoutEnlargement: true })
           .webp({ quality: 80 })
+          .timeout({ seconds: TEMPO_MAXIMO_SHARP_SEG })
           .toBuffer();
       } catch {
         throw new UnrecoverableError('falha ao converter a imagem');
@@ -111,12 +125,16 @@ export class ImagensProcessamentoService {
             eq(imagensProduto.id, imagem.id),
             eq(imagensProduto.versao, imagem.versao),
             eq(imagensProduto.status, 'processando'),
+            isNull(imagensProduto.excluidoEm),
           ),
         )
         .returning({ id: imagensProduto.id });
       return Boolean(linha);
     });
-    if (pronta && imagem.versao > 1) {
+    if (!pronta) {
+      // Apagada, trocada ou falha no meio do processamento: os arquivos desta versão sobram.
+      await armazenamento.apagar(this.caminhosDaVersao(ref));
+    } else if (imagem.versao > 1) {
       // Versões anteriores não servem mais (nome novo a cada troca).
       await armazenamento.apagar(this.caminhosDasVersoes(ref, imagem.versao - 1));
     }
@@ -141,13 +159,22 @@ export class ImagensProcessamentoService {
 
   /**
    * Envio não confirmado no prazo. Primeira versão: a imagem é removida (exclusão lógica); numa
-   * troca, a imagem fica como "falhou". O original enviado, se houver, é apagado.
+   * troca, a imagem fica como "falhou". O original enviado, se houver, é apagado. Imagem já
+   * excluída: só apaga o original desta versão (PUT feito depois do DELETE).
    */
   async expirar(dados: DadosJobImagem): Promise<void> {
-    const imagem = await this.atual(dados);
-    if (!imagem || imagem.status !== 'enviando' || imagem.versao !== dados.versao) return;
-    await this.banco.transacao((tx) =>
-      tx
+    const [imagem] = await this.banco.transacao((tx) =>
+      tx.select().from(imagensProduto).where(eq(imagensProduto.id, dados.imagemId)),
+    );
+    if (!imagem || imagem.versao !== dados.versao) return;
+    const original = [caminhoOriginal(this.ref(imagem))];
+    if (imagem.excluidoEm) {
+      await this.exigirArmazenamento().apagar(original);
+      return;
+    }
+    if (imagem.status !== 'enviando') return;
+    const mudou = await this.banco.transacao(async (tx) => {
+      const [linha] = await tx
         .update(imagensProduto)
         .set(imagem.versao === 1 ? { excluidoEm: new Date() } : { status: 'falhou' })
         .where(
@@ -155,10 +182,14 @@ export class ImagensProcessamentoService {
             eq(imagensProduto.id, imagem.id),
             eq(imagensProduto.versao, imagem.versao),
             eq(imagensProduto.status, 'enviando'),
+            isNull(imagensProduto.excluidoEm),
           ),
-        ),
-    );
-    await this.exigirArmazenamento().apagar([caminhoOriginal(this.ref(imagem))]);
+        )
+        .returning({ id: imagensProduto.id });
+      return Boolean(linha);
+    });
+    // Se uma confirmação chegou no meio, o original é dela: não apaga.
+    if (mudou) await this.exigirArmazenamento().apagar(original);
   }
 
   /** Imagem excluída: apaga os arquivos de todas as versões. */
@@ -192,6 +223,13 @@ export class ImagensProcessamentoService {
       imagemId: imagem.id,
       versao: imagem.versao,
     };
+  }
+
+  private caminhosDaVersao(ref: RefImagem): string[] {
+    return [
+      caminhoOriginal(ref),
+      ...(LARGURAS_IMAGEM as readonly LarguraImagem[]).map((l) => caminhoDerivada(ref, l)),
+    ];
   }
 
   /** Original e derivadas das versões até `ate` (as mais recentes, no máximo VERSOES_LIMPAS). */

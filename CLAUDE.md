@@ -46,12 +46,12 @@ Trocar de "tudo numa VM" para servidores separados deve ser só mudar onde as im
 
 ## Comandos
 Node 26 LTS e pnpm 12 (versão fixada em `packageManager`). Pacotes com escopo `@ecommerce/*`. Decisões da Etapa 0 em `docs/decisoes/0001-etapa-0.md`.
-- Instalar: `pnpm install`. Dependências locais: `docker compose up -d` em `infra/` (Postgres, Redis, Typesense).
+- Instalar: `pnpm install`. Dependências locais: `docker compose up -d` em `infra/` (Postgres, Redis, Typesense e MinIO, o armazenamento local no lugar do R2, preparado pelo `minio-init`).
 - Variáveis: copie `apps/api/.env.example` para `apps/api/.env` e `apps/painel/.env.example` para `apps/painel/.env.local`.
 - Desenvolvimento: `pnpm --filter @ecommerce/api dev` (porta 3000), `pnpm --filter @ecommerce/api dev:worker`, `pnpm --filter @ecommerce/painel dev` (porta 3001).
 - Verificar: `pnpm turbo run lint typecheck test build` (só o que mudou: `--filter=...[origin/main]`). Formatação: `pnpm format:check`.
-- Testes e2e (inclui a suíte de isolamento entre lojas): `pnpm --filter @ecommerce/api test:e2e` com `REDIS_URL` definida e o Docker no ar (o Postgres sobe pelo Testcontainers).
-- Dados de exemplo (lojas Aurora e Brisa, senha `desenvolvimento-local`): `pnpm --filter @ecommerce/api db:seed`. Decisões do núcleo multi-tenant em `docs/decisoes/0002-nucleo-multitenant.md`; autenticação em `docs/decisoes/0003-autenticacao.md` (banco local criado antes dela precisa do papel `login_lojista`).
+- Testes e2e (inclui a suíte de isolamento entre lojas): `pnpm --filter @ecommerce/api test:e2e` com `REDIS_URL` definida e o Docker no ar (o Postgres sobe pelo Testcontainers). Os de imagens usam o MinIO do compose e são pulados se ele não estiver no ar.
+- Dados de exemplo (lojas Aurora e Brisa, senha `desenvolvimento-local`): `pnpm --filter @ecommerce/api db:seed`. Decisões do núcleo multi-tenant em `docs/decisoes/0002-nucleo-multitenant.md`; autenticação em `docs/decisoes/0003-autenticacao.md` (banco local criado antes dela precisa do papel `login_lojista`); catálogo, estoque e imagens em `docs/decisoes/0004-catalogo.md`.
 - Réplicas: `docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build --scale api=2 --scale worker=2` em `infra/` (exige `CHAVE_SEGREDOS` e `CHAVE_HMAC` em `infra/.env`), depois a fumaça com `API_URL_EXTERNA=http://api.localhost:8080`.
 - Migrações (Drizzle, papel `migrador`, etapa separada do deploy): `pnpm --filter @ecommerce/api db:generate` e `db:migrate`.
 

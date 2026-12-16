@@ -44,7 +44,8 @@ export function criarLogger(
         '*.MIGRATOR_DB_PASSWORD',
         '*.ARMAZENAMENTO_CHAVE_ACESSO',
         '*.ARMAZENAMENTO_CHAVE_SECRETA',
-        // URL e cabeçalhos assinados do envio de imagem: segredo de curta duração.
+        // Cabeçalhos do envio de imagem. A URL assinada (campo `url`, nome genérico demais para
+        // ocultar sem esconder `req.url`) nunca é registrada: não logar a resposta do envio.
         'cabecalhos',
         '*.cabecalhos',
       ],
