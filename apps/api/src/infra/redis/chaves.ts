@@ -10,10 +10,11 @@ export function chaveRedisDaLoja(tenantId: string, ...partes: string[]): string 
 }
 
 /**
- * Namespaces globais (sem loja): sessões de login e limites de tentativas. Não guardam dado de
- * loja. Lista fechada: um namespace novo exige revisão (decisão 0003).
+ * Namespaces globais (sem loja): sessões de login, limites de tentativas e o cache endereço → loja
+ * da vitrine (`host`, só id e status, decisão 0005). Não guardam dado de loja. Lista fechada: um
+ * namespace novo exige revisão (decisão 0003).
  */
-export const NAMESPACES_GLOBAIS = ['auth', 'limite'] as const;
+export const NAMESPACES_GLOBAIS = ['auth', 'limite', 'host'] as const;
 export type NamespaceGlobal = (typeof NAMESPACES_GLOBAIS)[number];
 
 export function chaveRedisGlobal(namespace: NamespaceGlobal, ...partes: string[]): string {

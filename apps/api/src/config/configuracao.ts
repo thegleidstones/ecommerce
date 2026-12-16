@@ -67,6 +67,27 @@ export const configuracaoSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9+/]{43}=$/, { message: 'use 32 bytes em base64' })
     .optional(),
+  /**
+   * Domínio sob o qual ficam os subdomínios das lojas (seção 7), sem esquema nem porta. Ex.:
+   * lojas.exemplo.com.br (a loja "aurora" fica em aurora.lojas.exemplo.com.br) ou lojas.localhost.
+   * Sem ele (ou sem CHAVE_VITRINE), as rotas /vitrine respondem 503. Obrigatório em produção.
+   */
+  DOMINIO_LOJAS: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^(?=.{1,200}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/, {
+      message: 'use só o nome do domínio, sem esquema, porta ou caminho',
+    })
+    .optional(),
+  /**
+   * Chave do HMAC das chamadas da loja (BFF) para /vitrine (32 bytes em base64). Só na loja e na
+   * API: com ela a API confia no Host e no IP do cliente que a loja repassa.
+   */
+  CHAVE_VITRINE: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{43}=$/, { message: 'use 32 bytes em base64' })
+    .optional(),
   /** Endereço público do painel do lojista (links de convite). */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   /**
@@ -114,6 +135,7 @@ export const CONFIGURACAO = Symbol('CONFIGURACAO');
 const CHAVES_DE_EXEMPLO = [
   'v1:ZGVzZW52b2x2aW1lbnRvLXNvbWVudGUtMzItYnl0ZXM=',
   'ZGVzZW52b2x2aW1lbnRvLWhtYWMtc29tZW50ZS0zMmI=',
+  'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=',
 ];
 
 export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Configuracao {
@@ -127,12 +149,14 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         'ARMAZENAMENTO_CHAVE_ACESSO',
         'ARMAZENAMENTO_CHAVE_SECRETA',
         'IMAGENS_URL_PUBLICA',
+        'DOMINIO_LOJAS',
+        'CHAVE_VITRINE',
       ] as const) {
         if (!config[nome]) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'obrigatória em produção' });
         }
       }
-      for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC'] as const) {
+      for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de exemplo em produção' });
         }

@@ -5,7 +5,9 @@ import type { PapelEquipe, PapelLojista } from '@ecommerce/contratos';
 export type Ator =
   | { tipo: 'equipe'; id: string; papel: PapelEquipe }
   | { tipo: 'lojista'; id: string; papel: PapelLojista }
-  | { tipo: 'sistema'; id: null };
+  | { tipo: 'sistema'; id: null }
+  /** Cliente anônimo da vitrine (rotas /vitrine). Nunca tem permissão de painel. */
+  | { tipo: 'visitante'; id: null };
 
 /**
  * Contexto de uma requisição ou de um job. Imutável: a loja é definida uma única vez,

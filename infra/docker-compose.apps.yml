@@ -21,6 +21,10 @@ x-ambiente-api: &ambiente-api
   IMAGENS_URL_PUBLICA: http://armazenamento.localhost:${PROXY_PORT:-8080}/${ARMAZENAMENTO_BUCKET:-ecommerce-dev}
   # Só o proxy do compose (rede interna do Docker) pode informar o IP do cliente.
   TRUST_PROXY: uniquelocal
+  # Lojas em <subdomínio>.lojas.localhost (pelo proxy). A chave da vitrine assina as chamadas da
+  # loja para a API (obrigatória; gere como as demais em infra/.env).
+  DOMINIO_LOJAS: lojas.localhost
+  CHAVE_VITRINE: ${CHAVE_VITRINE:?defina CHAVE_VITRINE em infra/.env}
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
 x-ambiente-so-api: &ambiente-so-api

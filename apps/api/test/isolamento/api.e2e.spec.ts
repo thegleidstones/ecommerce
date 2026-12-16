@@ -21,6 +21,7 @@ import { GuardLojista } from '../../src/infra/auth/guard-lojista.js';
 import { GuardSessaoLojista } from '../../src/infra/auth/guard-sessao-lojista.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { GuardEquipe } from '../../src/infra/plataforma/guard-equipe.js';
+import { GuardVitrine } from '../../src/modules/vitrine/guard-vitrine.js';
 import { comoEquipe, comoLojista, criarApp, ORIGEM_MASTER } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 
@@ -152,6 +153,16 @@ describe('isolamento: rotas da API', () => {
       .filter((r) => !esperado[r.acesso as TipoAcesso].some((guard) => r.guards.includes(guard)))
       .map((r) => `${r.metodo} ${r.caminho}`);
     expect(semGuard).toEqual([]);
+  });
+
+  it('toda rota /vitrine passa pelo GuardVitrine (pública só para a loja assinada)', () => {
+    const vitrine = rotasRegistradas().filter((r) => r.caminho.startsWith('/vitrine'));
+    expect(vitrine.length).toBeGreaterThan(0);
+    expect(
+      vitrine
+        .filter((r) => !r.guards.includes(GuardVitrine))
+        .map((r) => `${r.metodo} ${r.caminho}`),
+    ).toEqual([]);
   });
 
   it('sem autenticação, toda rota não pública responde 401', async () => {

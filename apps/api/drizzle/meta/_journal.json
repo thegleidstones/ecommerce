@@ -71,6 +71,13 @@
       "when": 1797418108719,
       "tag": "0009_catalogo_unicidade",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797425304547,
+      "tag": "0010_vitrine_resolucao_host",
+      "breakpoints": true
     }
   ]
 }

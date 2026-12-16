@@ -1,0 +1,35 @@
+import { CABECALHOS_VITRINE } from '@ecommerce/contratos';
+import { assinarVitrine } from '../../src/modules/vitrine/assinatura-vitrine.js';
+
+/** Domínio das lojas nos testes (DOMINIO_LOJAS do setup-ambiente). */
+export const DOMINIO_LOJAS_TESTE = 'lojas.teste';
+export const IP_CLIENTE_TESTE = '203.0.113.7';
+
+export function hostDaLoja(subdominio: string): string {
+  return `${subdominio}.${DOMINIO_LOJAS_TESTE}`;
+}
+
+/**
+ * Cabeçalhos assinados como a loja (BFF) faria. `chave` padrão = CHAVE_VITRINE do setup-ambiente.
+ */
+export function comoVitrine(
+  host: string,
+  metodo: string,
+  caminho: string,
+  opcoes: { chave?: Buffer; ip?: string; momento?: number } = {},
+): Record<string, string> {
+  const chave = opcoes.chave ?? Buffer.from(process.env.CHAVE_VITRINE!, 'base64');
+  const partes = {
+    momento: String(opcoes.momento ?? Date.now()),
+    metodo,
+    caminho,
+    host,
+    ip: opcoes.ip ?? IP_CLIENTE_TESTE,
+  };
+  return {
+    [CABECALHOS_VITRINE.host]: partes.host,
+    [CABECALHOS_VITRINE.ip]: partes.ip,
+    [CABECALHOS_VITRINE.momento]: partes.momento,
+    [CABECALHOS_VITRINE.assinatura]: assinarVitrine(chave, partes),
+  };
+}

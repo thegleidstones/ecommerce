@@ -13,6 +13,7 @@ import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
 import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
+import { VitrineModule } from './modules/vitrine/vitrine.module.js';
 
 /** Módulo raiz da API (HTTP). Módulos de domínio entram aqui. */
 @Module({})
@@ -34,6 +35,7 @@ export class AppModule {
         MasterLojasModule,
         PainelLojaModule,
         CatalogoModule,
+        VitrineModule,
       ],
     };
   }

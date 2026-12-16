@@ -259,6 +259,7 @@ describe('isolamento: estrutura do banco', () => {
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
       'f_unaccent:app',
+      'loja_por_subdominio:app',
       'lojas_do_usuario:app',
       'lojista_por_email:app',
       'lojista_por_id:login_lojista',
@@ -390,6 +391,17 @@ describe('isolamento: dados entre as lojas A e B (papel app)', () => {
       [SEMENTE.lojistas.donoAurora.id],
     );
     expect(rows).toEqual([{ tenant_id: A, papel: 'dono', status: 'ativa' }]);
+  });
+
+  it('loja_por_subdominio devolve só id e status, e nada para subdomínio desconhecido', async () => {
+    const { rows, fields } = await poolApp.query('select * from loja_por_subdominio($1)', [
+      SEMENTE.lojas.brisa.subdominio,
+    ]);
+    expect(fields.map((f) => f.name)).toEqual(['tenant_id', 'status']);
+    expect(rows).toEqual([{ tenant_id: B, status: 'ativa' }]);
+    expect(
+      (await poolApp.query('select * from loja_por_subdominio($1)', ['nao-existe'])).rows,
+    ).toEqual([]);
   });
 
   it('registrar_negacao_lojista grava só a negação, com motivo fixo, e o app continua sem ler a tabela', async () => {

@@ -10,6 +10,11 @@ export interface Principal {
 export interface Acesso {
   ator: Ator;
   tenantId: string | null;
+  /**
+   * IP do cliente quando ele não é a conexão: a vitrine chama a API pelo servidor da loja e
+   * repassa o IP em cabeçalho assinado. Sem ele, vale o IP da requisição.
+   */
+  ip?: string;
 }
 
 declare module 'fastify' {

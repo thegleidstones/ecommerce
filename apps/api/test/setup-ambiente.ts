@@ -10,6 +10,8 @@ process.env.DB_POOL_PLATAFORMA_MAX ??= '2';
 // Valores só de teste.
 process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
 process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';
+process.env.CHAVE_VITRINE = 'dGVzdGVzLWUyZS1jaGF2ZS1kYS12aXRyaW5lLTMyYnk=';
+process.env.DOMINIO_LOJAS = 'lojas.teste';
 process.env.PAINEL_URL = 'http://painel.teste';
 process.env.CORS_ORIGINS = 'http://painel.teste,http://master.teste';
 // Filas isoladas por arquivo de teste (e por execução).

@@ -27,6 +27,7 @@ import {
 } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { BancoPlataforma } from '../../infra/plataforma/banco-plataforma.service.js';
+import { ResolucaoLojaService } from '../vitrine/resolucao-loja.service.js';
 import { escaparLike, paraLojaResposta } from './master-lojas.mapeamento.js';
 
 const VALIDADE_CONVITE_MS = 72 * 3600_000;
@@ -40,6 +41,7 @@ export class MasterLojasService {
   constructor(
     private readonly banco: BancoPlataforma,
     private readonly contexto: ContextoRequisicao,
+    private readonly resolucaoVitrine: ResolucaoLojaService,
     @Inject(CONFIGURACAO) configuracao: Configuracao,
   ) {
     if (!configuracao.PAINEL_URL) throw new Error('PAINEL_URL não configurada.');
@@ -182,8 +184,15 @@ export class MasterLojasService {
   /**
    * Ativa a loja. Idempotente: a linha é travada (FOR UPDATE) e só uma ativação muda o estado e grava
    * o evento loja.ativada no outbox, na mesma transação. Chamar de novo devolve a loja sem novo evento.
+   * Depois do commit, limpa o cache endereço → loja da vitrine (a loja aparece na hora).
    */
-  ativar(id: string): Promise<LojaResposta> {
+  async ativar(id: string): Promise<LojaResposta> {
+    const loja = await this.ativarNoBanco(id);
+    await this.resolucaoVitrine.invalidar(loja.subdominio);
+    return loja;
+  }
+
+  private ativarNoBanco(id: string): Promise<LojaResposta> {
     return this.banco.transacaoNaLoja(id, async (tx) => {
       const [atual] = await tx.select().from(tenants).where(eq(tenants.id, id)).for('update');
       if (!atual) throw new NotFoundException();

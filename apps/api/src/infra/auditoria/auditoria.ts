@@ -79,7 +79,8 @@ export interface AutorRegistro {
 export function autorDoContexto(contexto: DadosContexto | undefined): AutorRegistro {
   const ator = contexto?.ator ?? null;
   return {
-    atorTipo: ator?.tipo ?? 'sistema',
+    // O visitante da vitrine não tem identidade: o que ele dispara fica como "sistema".
+    atorTipo: !ator || ator.tipo === 'visitante' ? 'sistema' : ator.tipo,
     atorId: ator?.id ?? null,
     requestId: contexto?.requestId ?? null,
     ip: contexto?.ip ?? null,

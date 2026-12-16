@@ -1,0 +1,139 @@
+# Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
+
+Data: 16/12/2026. Situação: **Plano**. As decisões que se confirmarem vão para `docs/decisoes/0005-*.md` (4a) e `0006-*.md` (4b).
+
+Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
+
+## Divisão
+
+O escopo é grande demais para uma sessão. Fica dividido assim, com cada etapa em fatias commitáveis como no catálogo:
+
+- **4a, vitrine e carrinho:** resolução Host → loja, rotas públicas de leitura, `apps/loja`, `packages/ui`, tema fase 1 e carrinho.
+- **4b, checkout, pedidos, estoque e outbox:** publicador do outbox, pedidos, reserva com validade, adaptador de pagamento falso, webhook, expiração e invalidação de cache.
+
+- **4c, telas do painel:** Aparência (rascunho, pré-visualização e publicação do tema) e Pedidos (lista e detalhe, só leitura).
+
+A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
+
+## Já existe (reaproveitar)
+
+- `EstoqueService.reservar` (UPDATE condicional) e os tipos de movimentação `reserva`, `liberacao` e `baixa` no banco, mas ainda sem `liberar` nem `baixar`.
+- `gravarEventoOutbox` e a tabela `outbox_eventos` com chave única por loja. O publicador ainda não existe (pendência da 0002). O papel `sistema` já foi criado.
+- `executarJobDaLoja`, `chaveRedisDaLoja`, `limites.service` e o padrão de fila do catálogo (id de job determinístico).
+- Schemas da loja derivados com `.pick` (decisão 0004).
+- `tenants.subdominio`. Ainda não existe a tabela `dominios` (o domínio próprio vem depois, mas a resolução já considera essa tabela).
+
+---
+
+## 4a: vitrine e carrinho
+
+### Fatia 1: resolução Host → loja (API)
+- Função `resolver_loja_por_host(host)` com SECURITY DEFINER, de dono `resolvedor_acesso`. Devolve só `id` e `status`. Por ora cobre subdomínio; depois também `dominios`.
+- Nomes reservados (`www`, `api`, `painel`, `master`, `admin`, `mail`, `status`, `docs`) recusados na criação da loja e na resolução.
+- Cache no Redis host → loja com TTL curto (5 min) e cache negativo curto (30 s, contra varredura). Exige o namespace global novo `host`, que precisa de revisão (lista fechada da 0003).
+- Loja `pendente` ou `suspensa`: página própria e 404 genérico na API, sem revelar o motivo.
+- **Confiança loja → API:** a vitrine chama a API pelo servidor (BFF). As rotas `/vitrine/*` recebem o host da loja e o IP real do cliente em cabeçalhos assinados por HMAC (`CHAVE_VITRINE`, só nas duas aplicações). Isso protege os limites de tentativa sem expor a API para cada domínio de loja.
+- **Feito (16/12/2026):** a assinatura ficou **obrigatória** (sem ela, 401), mais simples e mais estrita que aceitar chamadas sem assinatura. Ela cobre momento (validade de 60 s), método, caminho com query, Host e IP; o corpo ainda não entra e deve entrar na fatia 5, que tem escrita. `DOMINIO_LOJAS` e `CHAVE_VITRINE` são obrigatórias em produção; sem elas, `/vitrine` responde 503. Ativar uma loja pelo Master limpa o cache. Ainda não existe rota de suspensão: quando ela vier, precisa chamar `ResolucaoLojaService.invalidar`. Rota de teste: `GET /vitrine/loja`.
+- **Pendente na fatia 5:** o `GuardOrigem` recusa métodos de escrita sem a origem de um painel. As escritas do carrinho precisam de uma exceção para chamadas com assinatura válida da vitrine.
+
+### Fatia 2: rotas públicas de leitura (contrato → API)
+- `packages/contratos/vitrine`: loja (nome, tema publicado), lista e detalhe de produto, categorias. Tudo com `.pick`.
+- A disponibilidade sai como `disponivel: boolean` por variação, nunca como saldo exato (não entrega estoque à concorrência).
+- Slug antigo → 301 por `slug_redirecionamentos`.
+- Guard próprio `GuardVitrine` (contexto da loja pelo host, ator `visitante`), limite por IP e respostas com `Cache-Control` adequado.
+- Busca textual fica fora (Typesense em etapa própria). A listagem usa o Postgres, paginada.
+- Testes: isolamento (host da Aurora nunca devolve produto da Brisa), produto rascunho e arquivado invisíveis, custo ausente.
+
+### Fatia 3: tema fase 1 (contrato, banco e API)
+- Tabela `temas_loja` (skill `nova-tabela-multitenant`): `rascunho` e `publicado` em jsonb validados por Zod, `versao` e `publicado_em`. Histórico simples numa tabela `temas_loja_versoes`.
+- Schema do tema: cores em hex (com checagem de contraste mínimo do texto sobre o fundo), fonte de uma lista fechada, raio de borda em enum, logo (id de imagem já processada), modelo de cabeçalho e rodapé (3 opções), banners (imagem, texto e link interno).
+- **Nenhum CSS, HTML ou JS livre.** O tema vira variáveis CSS geradas no servidor a partir de valores já validados.
+- Rotas do painel (`/painel/tema`: ler, salvar rascunho, publicar) e a rota pública que devolve só o `publicado`.
+- A tela "Aparência" no painel fica para a 4c. Na 4a, o tema vem da semente e da API.
+
+### Fatia 4: `packages/ui` e `apps/loja` (Next.js)
+- Criar `packages/ui`: tokens (variáveis com nomes estáveis, por exemplo `--loja-cor-primaria`) e componentes básicos (botão, campo, preço, seletor de grade tamanho/cor, selo esgotado). O painel adota o pacote depois, sem pressa.
+- `apps/loja`: Next.js com SSR, mobile-first, porta 3002. `middleware` lê o Host e resolve a loja pela API. Rotas `/`, `/c/[slug]`, `/p/[slug]`, `/carrinho` e página de loja inexistente ou indisponível.
+- **Cache por loja, sem estado local:**
+  - Busca de dados com tags `loja:{tenantId}` e `produto:{tenantId}:{id}`, com revalidação por tempo (60 s) na 4a. A invalidação por evento chega na 4b.
+  - `cacheHandler` do Next no Redis (o cache em disco quebraria com 2 réplicas). As chaves levam `tenant:{id}:`.
+  - CDN (Cloudflare) com `s-maxage` curto e `stale-while-revalidate`, variando por Host. Páginas com carrinho e checkout ficam `private, no-store`.
+- Imagens com `srcset` dos tamanhos já gerados, a principal com prioridade.
+- Health checks (`/saude/vivo` e `/saude/pronto`), encerramento gracioso, Dockerfile, serviço `loja` no `docker-compose.apps.yml` e Caddy com `*.localhost` → loja.
+- `.claude/launch.json`: entrada `loja`. Um `apps/loja/CLAUDE.md` curto com as regras da vitrine.
+- CSP estrita desde já: `script-src 'self'` com nonce e sem scripts de terceiros. Pixel e GA4 entram depois, com consentimento.
+
+### Fatia 5: carrinho
+- Guardado no **Redis** (`tenant:{id}:carrinho:{token}`, TTL de 7 dias renovado a cada uso). O carrinho é efêmero, e o pedido tira a foto dos itens no checkout.
+- Token aleatório (32 bytes) em cookie `HttpOnly; Secure; SameSite=Lax` no host da loja, definido pela loja (BFF). Cada loja tem a própria origem.
+- O carrinho guarda **só** `variacaoId` e quantidade. Preço, nome e disponibilidade são relidos do banco a cada leitura, e a resposta avisa sobre item indisponível ou preço alterado.
+- Limites: até 50 linhas, até 20 unidades por linha e limite de escrita por IP.
+- Rotas `/vitrine/carrinho` (ler, adicionar, alterar, remover) com contrato Zod. Server Actions na loja.
+- **Sem reserva de estoque no carrinho**: a reserva acontece só no checkout (4b).
+- Testes: token de uma loja não abre carrinho na outra, variação de outra loja é recusada, 2 réplicas.
+
+### Fecho da 4a
+Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fumaça com 2 réplicas da API e da loja.
+
+---
+
+## 4b: checkout, pedidos, estoque e outbox
+
+### Fatia 1: publicador do outbox (worker)
+- Pool próprio com o papel `sistema` (`DATABASE_URL_SISTEMA`, só no worker). Laço com `FOR UPDATE SKIP LOCKED` em lote, publica na fila `eventos` com `jobId` = id do evento (sem duplicata no BullMQ) e marca `publicado_em`.
+- Ordem: o lote segue `criado_em`. Os consumidores são **idempotentes e guardados pelo estado** (por exemplo, `pedido.pago` sobre um pedido já pago não faz nada), o que torna a ordem estrita desnecessária. Fica registrado na decisão.
+- Falhas repetidas → fila `eventos-problema`. A tela no Master fica para depois.
+- Despachante por `tipo` para os consumidores registrados. Os eventos atuais do catálogo passam a ser entregues.
+- Testes: Redis fora do ar → os eventos ficam pendentes e saem quando ele volta; 2 workers não publicam o mesmo evento duas vezes.
+
+### Fatia 2: pedidos e reservas (banco, contrato e serviço)
+- Tabelas (skill `nova-tabela-multitenant`):
+  - `pedidos`: número sequencial por loja, status, totais, cliente em colunas mínimas, `chave_idempotencia` única por loja e `expira_em`.
+  - `pedido_itens`: foto de nome, SKU, variação e preço.
+  - `reservas_estoque`: pedido, variação, quantidade, `expira_em` e status `ativa`, `baixada` ou `liberada`.
+  - `pagamentos`: provedor, id externo, valor, status e método.
+  - `webhooks_recebidos`: provedor, id do evento externo único e corpo para auditoria, particionável por data.
+- Máquina de estados do pedido: `aguardando_pagamento` → `pago` | `expirado` | `cancelado`. As transições ficam num só lugar.
+- `EstoqueService.liberar(reserva)` e `baixar(reserva)`, com movimentação e evento, no mesmo padrão de `reservar`.
+- Contratos `checkout` e `pedidos` em `packages/contratos`.
+
+### Fatia 3: checkout rápido (API e loja)
+- Compra sem conta: e-mail, nome, CPF, telefone e endereço. **Frete fixo de teste** (adaptador falso de frete com a mesma ideia de interface); o Melhor Envio fica para depois.
+- **Idempotência:** a página de checkout gera uma `Idempotency-Key` (UUID) por tentativa. A API grava a chave com o hash do corpo. Mesma chave e mesmo corpo devolvem o mesmo pedido; mesma chave com outro corpo dá 422.
+- **Criação numa única transação:** relê o carrinho e os preços, reserva cada item em ordem de `variacaoId` (evita deadlock) e, se algum faltar, desfaz tudo e devolve 409 com a lista. Grava o pedido, os itens, as reservas (`expira_em`: Pix 30 min, cartão 15 min) e o evento `pedido.criado` no outbox. Só depois apaga o carrinho.
+- A cobrança **não** é criada na requisição (chamada a terceiro roda em fila). O consumidor de `pedido.criado` chama o adaptador, grava o `pagamento` e o evento `pagamento.criado`. A página do pedido consulta o status até o Pix aparecer.
+- Limites por IP e CPF (`limites.service`) e lugar reservado para o Turnstile (desligado em desenvolvimento).
+- **Sem código do lojista no checkout:** layout próprio só com logo e cores validadas, CSP estrita sem exceções, nenhuma seção, banner ou script do tema. Teste automatizado confere o cabeçalho CSP das rotas `/checkout`.
+
+### Fatia 4: pagamento (adaptador falso) e confirmação
+- Interface `ProvedorPagamento` (skill `novo-adaptador-integracao`): `criarCobranca(chaveIdempotencia)`, `consultarCobranca(idExterno)` (estado real), `validarWebhook(cabecalhos, corpo)` e `estornar` (pode ficar sem uso por ora).
+- `ProvedorPagamentoFalso`: estado em tabela própria (não em memória, por causa das réplicas). Pix devolve um código "copia e cola" fictício. Cartão aceita só tokens de teste (`tok_falso_aprovado`, `tok_falso_recusado`): **nenhum número de cartão passa por nós**, e os campos reais serão do gateway.
+- Rota de simulação "pagar" só com `NODE_ENV != production` (recusa em produção, com teste). Ela dispara um webhook assinado.
+- Webhook: valida a assinatura, grava em `webhooks_recebidos` (repetido é ignorado), responde 200 e enfileira a confirmação. O job chama `consultarCobranca` e só marca `pago` se valor, loja e transação conferem. Na mesma transação: reserva → baixa, pedido → `pago` e evento `pedido.pago`.
+
+### Fatia 5: expiração e invalidação de cache
+- Tarefa agendada no worker (repetível no BullMQ, com lock) a cada minuto: pega as reservas vencidas, **consulta o provedor antes de liberar** e então libera (pedido → `expirado`, evento `pedido.expirado`).
+- Pagamento que chega depois da expiração: tenta reservar de novo. Sem saldo, marca divergência para estorno manual (registrar em `docs/` como pendência de conciliação).
+- Consumidor de `produto.*` e `estoque.alterado` → chama a revalidação da loja (rota interna assinada com HMAC) pelas tags `produto:{tenant}:{id}`. O tema publicado revalida `loja:{tenant}`.
+
+### Testes-chave da 4b
+- Concorrência: saldo 1 e 10 checkouts simultâneos → exatamente 1 pedido. Repetir com 2 réplicas da API.
+- Idempotência: a mesma chave enviada 5 vezes em paralelo gera 1 pedido. Webhook repetido gera 1 confirmação.
+- Valor divergente no provedor → pedido não fica pago.
+- Expiração libera o estoque. Pagamento tardio segue o caminho descrito acima.
+- Isolamento entre lojas para cada tabela nova, inclusive webhook com pedido de outra loja.
+- 2 réplicas da API e 2 do worker com a suíte inteira.
+
+### Fecho da 4b
+Decisão 0006, `seguranca-revisor` (LGPD dos dados do cliente, segredos, CSP) e atualização das pendências das decisões 0002 e 0004.
+
+---
+
+## Fora da Etapa 4
+Busca (Typesense), domínio próprio (tabela `dominios` e Cloudflare for SaaS), gateways reais (Mercado Pago e Asaas), Melhor Envio, e-mail transacional, pixel e GA4, tela de problemas do outbox no Master e conciliação.
+
+## Decidido em 16/12/2026
+1. Carrinho no **Redis** (TTL de 7 dias). Carrinho abandonado e migração para o Postgres ficam para depois, se forem necessários.
+2. A loja chama a API **pelo servidor (BFF)**, com Host e IP em cabeçalhos assinados por HMAC. Sem CORS para os domínios das lojas.
+3. Validade da reserva: **Pix 30 min, cartão 15 min**, fixa na plataforma (não configurável por loja por ora).
+4. Telas do painel (Aparência e Pedidos) numa **etapa 4c**, depois da 4b.

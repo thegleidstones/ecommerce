@@ -47,6 +47,23 @@ export class ResolvedorAcesso {
   }
 
   /**
+   * Loja de um subdomínio (vitrine), pela função SECURITY DEFINER loja_por_subdominio: o papel
+   * "app" não lê tenants sem loja definida. Só id e status; null se não houver loja.
+   */
+  async lojaPorSubdominio(
+    subdominio: string,
+  ): Promise<{ tenantId: string; status: StatusLoja } | null> {
+    const { rows } = await this.pool.query<{ tenant_id: string; status: string }>(
+      'select tenant_id, status from loja_por_subdominio($1)',
+      [subdominio],
+    );
+    const linha = rows[0];
+    return linha
+      ? { tenantId: linha.tenant_id, status: statusLojaSchema.parse(linha.status) }
+      : null;
+  }
+
+  /**
    * Grava a negação na auditoria da plataforma pela função SECURITY DEFINER
    * registrar_negacao_lojista: o papel "app" não acessa a tabela, e a função só aceita
    * motivos fixos e acao "acesso.negado".

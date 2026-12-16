@@ -26,7 +26,7 @@ export class ContextoInterceptor implements NestInterceptor {
           requestId: requisicao.id ?? null,
           tenantId: acesso?.tenantId ?? null,
           ator: acesso?.ator ?? null,
-          ip: requisicao.ip ?? null,
+          ip: acesso?.ip ?? requisicao.ip ?? null,
         },
         () => proximo.handle().subscribe(assinante),
       ),
