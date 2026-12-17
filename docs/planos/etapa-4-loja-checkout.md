@@ -1,6 +1,6 @@
 # Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
 
-Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c em andamento** (fatias 1, pedidos, 2, imagens da loja, 3, histórico do tema, e 4a, tela Aparência, feitas em 17/12/2026). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
+Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c feita** (fatias 1, pedidos, 2, imagens da loja, 3, histórico do tema, 4a, tela Aparência, e 4b, histórico na tela, feitas em 17/12/2026). Etapa 4 concluída; próxima: **etapa 5** (pagamentos, frete e fiscal, ARQUITETURA). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
 
 Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
 
@@ -269,4 +269,6 @@ Decidido com o usuário em 17/12/2026: pedidos primeiro; `pedidos.ler` para os 4
 3. Histórico do tema e "voltar à anterior", só API. Plano: `docs/planos/etapa-4c-fatia-3-historico-tema.md`. **Feito (17/12/2026).**
 4. Tela Aparência, dividida em 17/12/2026:
    - **4a:** edição, imagens, banners, prévia por maquete e publicação. Plano: `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md`. **Feito (17/12/2026).**
-   - **4b:** histórico na mesma tela (lista, ver e restaurar). Esboço: `docs/planos/etapa-4c-fatia-4b-historico-tela.md`.
+   - **4b:** histórico na mesma tela (lista, ver e restaurar). Plano: `docs/planos/etapa-4c-fatia-4b-historico-tela.md`. **Feito (17/12/2026).**
+
+A 4c fecha a etapa 4. Próxima: **etapa 5** (pagamentos, frete e fiscal; ARQUITETURA, "Etapas"), planejada numa sessão própria.

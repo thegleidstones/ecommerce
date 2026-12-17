@@ -5,15 +5,22 @@ import {
   type EstiloTema,
   type ImagemAparenciaResposta,
   imagemAparenciaRespostaSchema,
+  type ImagensRemovidasTema,
   listaImagensAparenciaRespostaSchema,
+  type ListaVersoesTemaResposta,
+  listaVersoesTemaRespostaSchema,
   PARES_CONTRASTE,
   razaoContraste,
+  type RestaurarVersaoTemaResposta,
+  restaurarVersaoTemaRespostaSchema,
   type SolicitarEnvioImagemAparenciaEntrada,
   solicitarEnvioImagemAparenciaEntradaSchema,
   type StatusImagem,
   type Tema,
   type TemaPainelResposta,
   temaPainelRespostaSchema,
+  type VersaoTemaResposta,
+  versaoTemaRespostaSchema,
 } from '@ecommerce/contratos';
 import type { ClienteApi } from './api';
 import {
@@ -24,8 +31,9 @@ import {
 } from './imagens';
 
 /*
- * Tela Aparência (4c, fatia 4a): chamadas tipadas às rotas do tema e das imagens da aparência e as
- * regras puras que a tela mostra enquanto a pessoa edita (a API confere tudo de novo).
+ * Tela Aparência (4c, fatias 4a e 4b): chamadas tipadas às rotas do tema, do histórico e das
+ * imagens da aparência e as regras puras que a tela mostra enquanto a pessoa edita (a API confere
+ * tudo de novo).
  */
 
 // ------------------------------------------------------------------- chamadas
@@ -50,6 +58,36 @@ export function publicarTema(api: ClienteApi, revisao: number): Promise<TemaPain
     metodo: 'POST',
     corpo: { revisao },
   });
+}
+
+/** Publicações por página no histórico da tela. */
+export const VERSOES_POR_PAGINA = 10;
+
+/** Histórico de publicações, da mais nova para a mais antiga. */
+export function listarVersoesTema(
+  api: ClienteApi,
+  pagina: number,
+): Promise<ListaVersoesTemaResposta> {
+  return api.requisitar('/painel/tema/versoes', listaVersoesTemaRespostaSchema, {
+    consulta: { pagina, porPagina: VERSOES_POR_PAGINA },
+  });
+}
+
+export function buscarVersaoTema(api: ClienteApi, versao: number): Promise<VersaoTemaResposta> {
+  return api.requisitar(`/painel/tema/versoes/${versao}`, versaoTemaRespostaSchema);
+}
+
+/** Copia a versão para o rascunho (a loja só muda ao publicar). */
+export function restaurarVersaoTema(
+  api: ClienteApi,
+  versao: number,
+  revisao: number,
+): Promise<RestaurarVersaoTemaResposta> {
+  return api.requisitar(
+    `/painel/tema/versoes/${versao}/restaurar`,
+    restaurarVersaoTemaRespostaSchema,
+    { metodo: 'POST', corpo: { revisao } },
+  );
 }
 
 export async function listarImagensAparencia(api: ClienteApi): Promise<ImagemAparenciaResposta[]> {
@@ -215,4 +253,33 @@ function canonico(valor: unknown): string {
 
 export function mesmoTema(a: unknown, b: unknown): boolean {
   return canonico(a) === canonico(b);
+}
+
+/** O que saiu do tema restaurado porque as imagens foram excluídas (null se nada saiu). */
+export function textoImagensRemovidas({ logo, banners }: ImagensRemovidasTema): string | null {
+  const partes: string[] = [];
+  if (logo) partes.push('O logo');
+  if (banners > 0) partes.push(banners === 1 ? '1 banner' : `${banners} banners`);
+  if (partes.length === 0) return null;
+  const umSo = (logo ? 1 : 0) + banners === 1;
+  const motivo = umSo
+    ? 'saiu porque a imagem foi excluída'
+    : 'saíram porque as imagens foram excluídas';
+  return `${partes.join(' e ')} ${motivo}.`;
+}
+
+/** Pergunta antes de restaurar: o que está em edição ou no rascunho não publicado é substituído. */
+export function textoConfirmarRestaurar(
+  versao: number,
+  alterado: boolean,
+  alteracoesPendentes: boolean,
+): string {
+  return [
+    `Copiar a versão ${versao} para o rascunho?`,
+    alterado ? 'As mudanças não salvas nesta tela serão perdidas.' : null,
+    alteracoesPendentes ? 'O rascunho salvo e ainda não publicado será substituído.' : null,
+    'A loja só muda quando você publicar.',
+  ]
+    .filter((linha): linha is string => linha !== null)
+    .join('\n\n');
 }

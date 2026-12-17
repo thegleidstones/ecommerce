@@ -724,6 +724,48 @@ progress {
   margin: var(--espaco-5) 0 var(--espaco-2);
 }
 
+/* Histórico do tema: cartões em todas as larguras (dados à esquerda, ações à direita). */
+.historico {
+  margin-top: var(--espaco-3);
+}
+
+.historico-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--espaco-2) var(--espaco-4);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.historico-dados {
+  min-width: 0;
+}
+
+.historico-titulo {
+  display: flex;
+  gap: var(--espaco-2);
+  align-items: center;
+  margin: 0;
+}
+
+.historico-alerta {
+  color: var(--cor-alerta);
+}
+
+.historico-acoes {
+  align-items: center;
+}
+
+.previa-versao {
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--espaco-2);
+}
+
+.previa-versao p {
+  margin: 0;
+}
+
 /* No celular, uma coluna por vez (abas "Editar / Ver prévia"). */
 @media (max-width: 1099px) {
   .aparencia [data-oculto-celular='true'] {

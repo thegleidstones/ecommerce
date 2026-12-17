@@ -17,20 +17,25 @@ import { Botao } from '../../../componentes/botao';
 import { clienteDaLoja, ErroApi, mensagemDeErro } from '../../../lib/api';
 import {
   buscarTema,
+  buscarVersaoTema,
   listarImagensAparencia,
   mesmoTema,
   type PendenciaImagem,
   pendenciasDoTema,
   publicarTema,
+  restaurarVersaoTema,
   salvarRascunho,
+  textoConfirmarRestaurar,
+  textoImagensRemovidas,
 } from '../../../lib/aparencia';
 import { useSessao } from '../../../lib/sessao';
 import '../../../lib/validacao';
 import { classesFontes } from '../../fontes-tema';
-import { PreviaTema } from './previa-tema';
+import { type ModoPrevia, PreviaTema } from './previa-tema';
 import { SecaoBanners } from './secao-banners';
 import { SecaoCores } from './secao-cores';
 import { SecaoEstilo } from './secao-estilo';
+import { SecaoHistorico } from './secao-historico';
 import { SecaoImagens } from './secao-imagens';
 import type { ValoresTema } from './tipos';
 
@@ -61,8 +66,14 @@ export function Aparencia() {
   const [categorias, setCategorias] = useState<CategoriaResposta[]>([]);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [resultado, setResultado] = useState<Resultado | null>(null);
-  const [ocupado, setOcupado] = useState<'salvar' | 'publicar' | 'recarregar' | null>(null);
+  const [ocupado, setOcupado] = useState<'salvar' | 'publicar' | 'recarregar' | 'restaurar' | null>(
+    null,
+  );
   const [aba, setAba] = useState<Aba>('editar');
+  const [modoPrevia, setModoPrevia] = useState<ModoPrevia>('rascunho');
+  const [restaurando, setRestaurando] = useState<number | null>(null);
+  // Sobe quando a lista do histórico precisa ser relida sem nova publicação.
+  const [releituraHistorico, setReleituraHistorico] = useState(0);
   const refResultado = useRef<HTMLDivElement>(null);
 
   const formulario = useForm<ValoresTema, unknown, Tema>({
@@ -185,6 +196,71 @@ export function Aparencia() {
     }
   });
 
+  // Conta os pedidos de "Ver": uma resposta atrasada não passa por cima de uma escolha mais nova.
+  const pedidoPrevia = useRef(0);
+  const mudarModoPrevia = useCallback((modo: ModoPrevia) => {
+    pedidoPrevia.current += 1;
+    setModoPrevia(modo);
+  }, []);
+
+  const verVersao = useCallback(
+    async (versao: number): Promise<string | null> => {
+      const pedido = ++pedidoPrevia.current;
+      try {
+        const resposta = await buscarVersaoTema(api, versao);
+        if (pedido !== pedidoPrevia.current) return null;
+        setModoPrevia({ versao: resposta });
+        setAba('previa');
+        // No celular a prévia toma o lugar do formulário: volta ao topo da página (no desktop a
+        // prévia fica ao lado, já à vista).
+        if (window.matchMedia('(max-width: 1099px)').matches) window.scrollTo({ top: 0 });
+        return null;
+      } catch (falha) {
+        // A versão sumiu ou não pode mais ser lida: a lista mostra o estado de agora.
+        if (falha instanceof ErroApi && (falha.status === 404 || falha.status === 422)) {
+          setReleituraHistorico((n) => n + 1);
+        }
+        return mensagemDeErro(falha);
+      }
+    },
+    [api],
+  );
+
+  async function restaurar(versao: number) {
+    if (!podeEditar || !dados || ocupado) return;
+    if (!window.confirm(textoConfirmarRestaurar(versao, alterado, dados.alteracoesPendentes))) {
+      return;
+    }
+    setResultado(null);
+    setOcupado('restaurar');
+    setRestaurando(versao);
+    try {
+      const { imagensRemovidas, ...novo } = await restaurarVersaoTema(api, versao, dados.revisao);
+      aplicarTema(novo);
+      mudarModoPrevia('rascunho');
+      setResultado({
+        tipo: 'sucesso',
+        mensagem: [
+          `Versão ${versao} copiada para o rascunho. Publique para a loja mudar.`,
+          textoImagensRemovidas(imagensRemovidas),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
+    } catch (falha) {
+      if (falha instanceof ErroApi && (falha.status === 404 || falha.status === 422)) {
+        // A versão sumiu ou não pode mais ser lida: a lista mostra o estado de agora.
+        setResultado({ tipo: 'erro', mensagem: falha.message });
+        setReleituraHistorico((n) => n + 1);
+      } else {
+        tratarFalha(falha);
+      }
+    } finally {
+      setOcupado(null);
+      setRestaurando(null);
+    }
+  }
+
   async function recarregarTudo() {
     setOcupado('recarregar');
     try {
@@ -302,6 +378,16 @@ export function Aparencia() {
               categorias={categorias}
             />
           </fieldset>
+          <SecaoHistorico
+            api={api}
+            chave={`${dados.versao}-${releituraHistorico}`}
+            podeEditar={podeEditar}
+            versaoVista={typeof modoPrevia === 'object' ? modoPrevia.versao.versao : null}
+            restaurando={restaurando}
+            ocupado={ocupado !== null}
+            aoVer={verVersao}
+            aoRestaurar={(versao) => void restaurar(versao)}
+          />
           {podeEditar ? (
             <BarraSalvar situacao={situacao}>
               <Botao type="submit" ocupado={ocupado === 'salvar'} disabled={!alterado || !!ocupado}>
@@ -325,6 +411,8 @@ export function Aparencia() {
           data-oculto-celular={aba !== 'previa' || undefined}
         >
           <PreviaTema
+            modo={modoPrevia}
+            aoMudarModo={mudarModoPrevia}
             emEdicao={valores}
             publicado={dados.publicado}
             imagens={mapaImagens}

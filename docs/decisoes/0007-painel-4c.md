@@ -1,6 +1,6 @@
 # 0007: Telas do painel da Etapa 4c (pedidos, imagens da loja, tema)
 
-Data: 17/12/2026. Situação: **Em andamento** (fatias 1, 2, 3 e 4a feitas; falta a 4b). Plano das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4c), `docs/planos/etapa-4c-fatia-1-pedidos.md`, `docs/planos/etapa-4c-fatia-2-imagens-loja.md` `docs/planos/etapa-4c-fatia-3-historico-tema.md`, `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md` e `docs/planos/etapa-4c-fatia-4b-historico-tela.md`.
+Data: 17/12/2026. Situação: **Decidido** (fatias 1, 2, 3, 4a e 4b feitas; 4c fechada em 17/12/2026). Plano das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4c), `docs/planos/etapa-4c-fatia-1-pedidos.md`, `docs/planos/etapa-4c-fatia-2-imagens-loja.md` `docs/planos/etapa-4c-fatia-3-historico-tema.md`, `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md` e `docs/planos/etapa-4c-fatia-4b-historico-tela.md`.
 
 A 4c fica em 4 fatias: (1) pedidos, lista e detalhe; (2) envio e processamento de `imagens_loja` (logo e banners); (3) histórico do tema e "voltar à anterior"; (4) tela Aparência com pré-visualização no cliente (`cssDoTema`).
 
@@ -91,6 +91,21 @@ Plano: `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md`. A fatia 4 foi dividida
 - **Médio:** chamadas encadeadas (salvar e publicar, envio de vários arquivos) liam o `x-loja` a cada requisição; depois de "Trocar loja" no meio delas, iriam para a outra loja. A tela usa `clienteDaLoja(loja.id)` (`lib/api.ts`), preso à loja em que abriu. A mesma situação existe nas imagens do produto (`produtos/editar/secao-imagens.tsx`): fica nas pendências.
 - **Baixo:** erro de envio mostra só mensagens nossas (`ErroEnvioArquivo`, `ErroApi`); erros do navegador viram texto genérico (podiam citar a URL assinada). `enviarPorCaminhos` recebe a entrada tipada pelo contrato. A galeria saiu do `fieldset` desabilitado, para o somente leitura usar "Verificar de novo".
 
+## Fatia 4b: histórico na tela Aparência (17/12/2026)
+
+Plano: `docs/planos/etapa-4c-fatia-4b-historico-tela.md`. Só painel e docs: sem migração, sem rota nova e sem mudança no contrato (usa as rotas da fatia 3). Fecha a 4c.
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Lista | Seção "Histórico" (`secao-historico.tsx`) abaixo dos banners, fora do `fieldset` desabilitado: o somente leitura também lista e vê. Cartões em todas as larguras, 10 por página (`VERSOES_POR_PAGINA`), "Versão N", data, selo "Atual", aviso "N imagem(ns) excluída(s): sairá(ão) ao restaurar" e, para `valida: false`, "Formato antigo, não pode ser aberta" com os botões desabilitados. Relê a lista a cada publicação (chave com `dados.versao`) e depois de restauração recusada. Vazio: "Nenhuma publicação ainda." | Tudo o que a API da fatia 3 já devolve, sem chamada a mais. |
+| Ver | Busca a versão (`GET :versao`) e abre a prévia num terceiro modo, "versão N do histórico", com "Fechar" (volta a "Em edição") e a nota "Imagens excluídas não aparecem". O modo da prévia passou a ser controlado pela tela (`ModoPrevia`). No celular, troca para a aba "Ver prévia" e volta ao topo da página. | Imagem excluída cai no espaço vazio que `ImagemTema` já mostrava. |
+| Restaurar | Só com `aparencia.editar`. `window.confirm` (`textoConfirmarRestaurar`) avisa que as mudanças não salvas se perdem e que o rascunho não publicado é substituído; a loja só muda ao publicar. Chama a API com a `revisao` lida; o formulário recebe o novo rascunho e a prévia volta a "Em edição". Sucesso: "Versão N copiada para o rascunho. Publique para a loja mudar." mais `textoImagensRemovidas`. 409: o mesmo aviso "alterado por outra pessoa" com "Recarregar". 404 e 422: mensagem da API e lista relida. | Mesmo fluxo único de publicar (fatia 3). |
+| Testes | Unidade em `apps/painel/src/lib/aparencia.spec.ts`: as 3 chamadas com `fetch` falso (caminho, método, corpo, `porPagina`), `textoImagensRemovidas` e `textoConfirmarRestaurar`. Sem e2e novo (rotas inalteradas; a fatia 3 cobre API e isolamento). Verificado no navegador com a Aurora: publicar (lista relida, selo "Atual"), "Ver" em 1280 e 375 px, restaurar com e sem mudanças pendentes (texto do confirm), 409 com duas abas, imagem excluída (marcada só no banco e desfeita depois: aviso na lista, prévia sem o logo e "O logo saiu porque a imagem foi excluída.") e operador sem "Restaurar". | — |
+
+### Revisão de segurança da fatia 4b (17/12/2026)
+
+`seguranca-revisor`: nada crítico, alto nem médio. Os quatro baixos entraram nesta fatia: resposta atrasada do "Ver" não passa por cima de uma escolha mais nova na prévia (contador de pedidos); erro do "Ver" separado do erro da lista; "Ver" com 404 ou 422 relê a lista; `restaurar` confere `aparencia.editar` também na função (a API confere de novo).
+
 ## Pendências
 
 - **Listas paginadas (baixo, revisão da fatia 3):** página além do fim responde `total: 0` (o total vem de `count(*) over ()` das linhas da página); `pagina` sem máximo em `paginacaoConsultaSchema`. Vale para todas as listas: contar à parte quando a página vier vazia e limitar `pagina` (ex.: 10.000).
@@ -101,7 +116,6 @@ Plano: `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md`. A fatia 4 foi dividida
 - **Acesso assistido da equipe (Master):** quando existir, `GET /painel/pedidos` e `GET /painel/pedidos/:id` feitos por sessão de suporte geram registro em auditoria, com o motivo, independentemente da decisão sobre a auditoria de leitura do lojista (ARQUITETURA, seções 5 e 6: "todo acesso gera auditoria").
 - **`redact` do logger** (já na 0006): `email` e `documento` em qualquer nível; vale também para os campos do cliente (`clienteEmail`, `clienteNome`, `clienteCpf`, `clienteTelefone`) se algum dia forem logados.
 - **Loja fixa nas chamadas encadeadas das outras telas (médio, revisão da fatia 4a):** usar `clienteDaLoja` também nas imagens do produto e nos formulários do catálogo, ou levar a loja da sessão ao cliente num lugar só.
-- Fatia 4b da 4c (histórico na tela Aparência: lista, ver uma versão, restaurar).
 
 ## Revisão de segurança da fatia 1 (17/12/2026)
 

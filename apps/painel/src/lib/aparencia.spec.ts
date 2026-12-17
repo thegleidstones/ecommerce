@@ -1,14 +1,19 @@
 import { TEMA_PADRAO, type Tema } from '@ecommerce/contratos';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buscarVersaoTema,
   caminhosEnvioAparencia,
   enviarImagemAparencia,
   estiloValido,
   imagemEmUso,
+  listarVersoesTema,
   mesmoTema,
   pedidoDeEnvioAparencia,
   pendenciasDoTema,
   problemasContraste,
+  restaurarVersaoTema,
+  textoConfirmarRestaurar,
+  textoImagensRemovidas,
 } from './aparencia';
 import { criarClienteApi } from './api';
 
@@ -180,5 +185,92 @@ describe('envio de imagens da aparência', () => {
       arquivo,
       progresso,
     );
+  });
+});
+
+describe('histórico do tema', () => {
+  const resumo = {
+    versao: 2,
+    publicadoEm: '2026-12-17T11:00:00.000Z',
+    atual: false,
+    imagensIndisponiveis: 0,
+    valida: true,
+  };
+  const painel = {
+    rascunho: TEMA_PADRAO,
+    revisao: 4,
+    publicado: TEMA_PADRAO,
+    versao: 3,
+    publicadoEm: '2026-12-17T11:00:00.000Z',
+    alteracoesPendentes: true,
+  };
+
+  function apiFalsa(corpo: unknown) {
+    const chamadas: { metodo: string | undefined; url: URL; corpo: unknown }[] = [];
+    const buscar = vi.fn<typeof fetch>((url, init) => {
+      chamadas.push({
+        metodo: init?.method,
+        url: new URL(url instanceof Request ? url.url : url.toString()),
+        corpo: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      return Promise.resolve(new Response(JSON.stringify(corpo), { status: 200 }));
+    });
+    return { api: criarClienteApi({ baseUrl: 'https://api.exemplo.test', buscar }), chamadas };
+  }
+
+  it('lista as versões da página pedida, 10 por página', async () => {
+    const { api, chamadas } = apiFalsa({ itens: [resumo], total: 1, pagina: 2, porPagina: 10 });
+    const lista = await listarVersoesTema(api, 2);
+    expect(lista.itens).toEqual([resumo]);
+    expect(chamadas).toHaveLength(1);
+    expect(chamadas[0]!.metodo ?? 'GET').toBe('GET');
+    expect(chamadas[0]!.url.pathname).toBe('/painel/tema/versoes');
+    expect(Object.fromEntries(chamadas[0]!.url.searchParams)).toEqual({
+      pagina: '2',
+      porPagina: '10',
+    });
+  });
+
+  it('busca uma versão com o tema', async () => {
+    const { api, chamadas } = apiFalsa({ ...resumo, tema: TEMA });
+    const versao = await buscarVersaoTema(api, 2);
+    expect(versao.tema).toEqual(TEMA);
+    expect(chamadas[0]!.url.pathname).toBe('/painel/tema/versoes/2');
+  });
+
+  it('restaura mandando a revisão vista', async () => {
+    const { api, chamadas } = apiFalsa({ ...painel, imagensRemovidas: { logo: true, banners: 0 } });
+    const resposta = await restaurarVersaoTema(api, 2, 4);
+    expect(resposta.imagensRemovidas).toEqual({ logo: true, banners: 0 });
+    expect(chamadas[0]).toMatchObject({ metodo: 'POST', corpo: { revisao: 4 } });
+    expect(chamadas[0]!.url.pathname).toBe('/painel/tema/versoes/2/restaurar');
+  });
+
+  it('explica as imagens que saíram ao restaurar', () => {
+    expect(textoImagensRemovidas({ logo: false, banners: 0 })).toBeNull();
+    expect(textoImagensRemovidas({ logo: true, banners: 0 })).toBe(
+      'O logo saiu porque a imagem foi excluída.',
+    );
+    expect(textoImagensRemovidas({ logo: false, banners: 1 })).toBe(
+      '1 banner saiu porque a imagem foi excluída.',
+    );
+    expect(textoImagensRemovidas({ logo: false, banners: 3 })).toBe(
+      '3 banners saíram porque as imagens foram excluídas.',
+    );
+    expect(textoImagensRemovidas({ logo: true, banners: 2 })).toBe(
+      'O logo e 2 banners saíram porque as imagens foram excluídas.',
+    );
+  });
+
+  it('avisa no confirm o que se perde ao restaurar', () => {
+    const simples = textoConfirmarRestaurar(5, false, false);
+    expect(simples).toContain('versão 5');
+    expect(simples).toContain('A loja só muda quando você publicar.');
+    expect(simples).not.toContain('perdidas');
+    expect(simples).not.toContain('substituído');
+
+    const comTudo = textoConfirmarRestaurar(5, true, true);
+    expect(comTudo).toContain('As mudanças não salvas nesta tela serão perdidas.');
+    expect(comTudo).toContain('O rascunho salvo e ainda não publicado será substituído.');
   });
 });

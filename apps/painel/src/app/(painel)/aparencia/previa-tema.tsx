@@ -1,13 +1,20 @@
 'use client';
 
-import { type EstiloTema, type Tema, TEMA_PADRAO, variaveisCssDoTema } from '@ecommerce/contratos';
+import {
+  type EstiloTema,
+  type Tema,
+  TEMA_PADRAO,
+  variaveisCssDoTema,
+  type VersaoTemaResposta,
+} from '@ecommerce/contratos';
 import { useState } from 'react';
 import { Aviso } from '../../../componentes/aviso';
 import { estiloValido, mesmoTema } from '../../../lib/aparencia';
 import { ImagemTema } from './imagem-tema';
 import type { MapaImagens, ValoresTema } from './tipos';
 
-type Modo = 'rascunho' | 'publicado';
+/** O que a prévia mostra: o formulário, o publicado ou uma versão aberta no histórico. */
+export type ModoPrevia = 'rascunho' | 'publicado' | { versao: VersaoTemaResposta };
 
 const PRODUTOS_FICTICIOS = [
   { nome: 'Camiseta básica', preco: 'R$ 59,90' },
@@ -43,18 +50,23 @@ function Marca({
  * livre. Não é a loja de verdade: mostra cabeçalho, primeiro banner, cartões e rodapé.
  */
 export function PreviaTema({
+  modo,
+  aoMudarModo,
   emEdicao,
   publicado,
   imagens,
   nomeLoja,
 }: {
+  modo: ModoPrevia;
+  aoMudarModo: (modo: ModoPrevia) => void;
   emEdicao: ValoresTema;
   publicado: Tema | null;
   imagens: MapaImagens;
   nomeLoja: string;
 }) {
-  const [modo, setModo] = useState<Modo>('rascunho');
-  const tema: ValoresTema = modo === 'rascunho' ? emEdicao : (publicado ?? TEMA_PADRAO);
+  const versao = typeof modo === 'object' ? modo.versao : null;
+  const tema: ValoresTema =
+    versao?.tema ?? (modo === 'rascunho' ? emEdicao : (publicado ?? TEMA_PADRAO));
   const valido = estiloValido(tema);
   // Guarda o último estilo válido: enquanto uma cor está incompleta, a prévia não pisca.
   const [ultimoValido, setUltimoValido] = useState<EstiloTema>(() => valido ?? TEMA_PADRAO);
@@ -76,13 +88,27 @@ export function PreviaTema({
               type="button"
               className={modo === m ? 'botao botao-primario' : 'botao'}
               aria-pressed={modo === m}
-              onClick={() => setModo(m)}
+              onClick={() => aoMudarModo(m)}
             >
               {m === 'rascunho' ? 'Em edição' : 'Publicado'}
             </button>
           ))}
         </div>
       </div>
+      {versao ? (
+        <div className="previa-versao linha" aria-live="polite">
+          <p>
+            Mostrando a <strong>versão {versao.versao}</strong> do histórico
+            {versao.atual ? ' (a publicada agora)' : ''}.
+          </p>
+          <button type="button" className="botao" onClick={() => aoMudarModo('rascunho')}>
+            Fechar
+          </button>
+        </div>
+      ) : null}
+      {versao && versao.imagensIndisponiveis > 0 ? (
+        <p className="dica">Imagens excluídas não aparecem.</p>
+      ) : null}
       {modo === 'publicado' && !publicado ? (
         <p className="dica">Ainda não publicado: a loja usa o tema padrão.</p>
       ) : null}
