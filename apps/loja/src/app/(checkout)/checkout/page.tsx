@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { METODOS_PAGAMENTO, UFS, type MetodoPagamento } from '@ecommerce/contratos';
+import { UFS, type MetodoPagamento } from '@ecommerce/contratos';
 import { Botao, Campo, formatarCentavos } from '@ecommerce/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -21,7 +21,9 @@ const ROTULOS_PAGAMENTO: Record<MetodoPagamento, string> = {
   pix: 'Pix',
   cartao: 'Cartão de crédito',
 };
-const METODOS = METODOS_PAGAMENTO.map((valor) => ({ valor, rotulo: ROTULOS_PAGAMENTO[valor] }));
+/** Só Pix por enquanto (fatia 4a): o cartão espera o gateway real (a API responde 409). */
+const METODOS_DISPONIVEIS: readonly MetodoPagamento[] = ['pix'];
+const METODOS = METODOS_DISPONIVEIS.map((valor) => ({ valor, rotulo: ROTULOS_PAGAMENTO[valor] }));
 
 const formatarCep = (cep: string) => `${cep.slice(0, 5)}-${cep.slice(5)}`;
 

@@ -43,6 +43,28 @@ export const itemPedidoSchema = z.object({
 });
 export type ItemPedido = z.infer<typeof itemPedidoSchema>;
 
+/**
+ * Código Pix copia e cola: texto ASCII imprimível de até 512 caracteres (o BR Code real tem bem
+ * menos). Conferido também ao gravar o que o provedor devolve.
+ */
+export const pixCopiaColaSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[\x20-\x7E]+$/);
+
+/**
+ * Cobrança mais recente do pedido (fatia 4a): a viva, se houver. Sem id externo nem dado pessoal:
+ * o código Pix não é dado do comprador. `pixCopiaCola` e `expiraEm` ficam nulos até o provedor
+ * responder. `cancelado` = não foi possível gerar a cobrança.
+ */
+export const pagamentoPedidoSchema = z.object({
+  status: statusPagamentoSchema,
+  pixCopiaCola: pixCopiaColaSchema.nullable(),
+  expiraEm: z.iso.datetime().nullable(),
+});
+export type PagamentoPedido = z.infer<typeof pagamentoPedidoSchema>;
+
 /** Pedido visto por quem comprou (sem dados pessoais: eles não voltam na resposta). */
 export const pedidoRespostaSchema = z.object({
   id: z.uuid(),
@@ -57,5 +79,7 @@ export const pedidoRespostaSchema = z.object({
   /** Até quando a reserva vale enquanto aguarda pagamento. */
   expiraEm: z.iso.datetime(),
   criadoEm: z.iso.datetime(),
+  /** Cobrança viva mais recente, ou null enquanto o worker não a criou. */
+  pagamento: pagamentoPedidoSchema.nullable(),
 });
 export type PedidoResposta = z.infer<typeof pedidoRespostaSchema>;

@@ -313,10 +313,23 @@ describe.skipIf(!base)('loja em execução (réplicas atrás do proxy)', () => {
       expect(pedido.corpo).toContain('Calça Jeans Reta');
       expect(pedido.corpo).not.toContain('fumaca@exemplo.com');
     }
+    // O worker cria a cobrança (pedido.criado → provedor falso): o Pix aparece na página.
+    const limitePix = Date.now() + 30_000;
+    for (;;) {
+      const pedido = await obter('aurora', destino, { cabecalhos: { cookie: carrinho } });
+      if (pedido.corpo.includes('PIX-DE-TESTE-NAO-PAGAR')) {
+        expect(pedido.corpo).toContain('id="pix-copia-cola"');
+        expect(pedido.corpo).toMatch(/http-equiv="refresh" content="15"/);
+        conferirCspEstrita(pedido.cabecalhos);
+        break;
+      }
+      if (Date.now() > limitePix) throw new Error('o Pix não apareceu na página do pedido');
+      await new Promise((r) => setTimeout(r, 500));
+    }
     // Sem o cookie do carrinho, ou na outra loja: a mesma 404.
     expect((await obter('aurora', destino)).status).toBe(404);
     expect((await obter('brisa', destino, { cabecalhos: { cookie: carrinho } })).status).toBe(404);
-  }, 60_000);
+  }, 90_000);
 
   it('Server Action com Origin de outro endereço é recusada', async () => {
     const pagina = await obter('aurora', '/p/calca-jeans-reta');

@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { EnderecoEntrega } from '@ecommerce/contratos';
@@ -187,6 +188,10 @@ export const pagamentos = pgTable(
     metodo: text('metodo').notNull(),
     valorCentavos: integer('valor_centavos').notNull(),
     status: text('status').notNull().default('pendente'),
+    /** Código Pix copia e cola (fatia 4a). Não é dado do comprador. Nulo até o provedor responder. */
+    pixCopiaCola: text('pix_copia_cola'),
+    /** Prazo da cobrança (o mesmo da reserva do pedido). */
+    expiraEm: instante('expira_em'),
     ...marcasDeTempo,
   },
   (t) => [
@@ -194,6 +199,10 @@ export const pagamentos = pgTable(
     unique('pagamentos_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     unique('pagamentos_tenant_externo_key').on(t.tenantId, t.provedor, t.idExterno),
     index('pagamentos_pedido_idx').on(t.tenantId, t.pedidoId),
+    // No máximo uma cobrança viva por pedido, mesmo com o consumidor em duas réplicas.
+    uniqueIndex('pagamentos_pedido_vivo_key')
+      .on(t.tenantId, t.pedidoId)
+      .where(sql`${t.status} in ('pendente', 'aprovado')`),
     foreignKey({
       name: 'pagamentos_pedido_fk',
       columns: [t.tenantId, t.pedidoId],

@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { exigirLoja, lerPedido } from '../../../../lib/api-vitrine';
 import { tokenDoCarrinho } from '../../../../lib/carrinho';
+import { estadoPix, segundosAteAtualizar } from '../../../../lib/pedido';
 
 export const metadata: Metadata = { title: 'Pedido recebido', robots: { index: false } };
 
@@ -19,6 +20,15 @@ const ROTULOS_STATUS = {
   cancelado: 'Cancelado',
 } as const;
 
+/** Prazo do Pix no horário de Brasília (a loja e o comprador são do Brasil). */
+const formatoPrazo = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 /**
  * Pedido do comprador (privado, sem cache). Só abre com o cookie do carrinho que o criou: outro
  * navegador, outra loja ou um id inventado dão a mesma 404. Nada de dado pessoal na página.
@@ -30,6 +40,9 @@ export default async function Pedido({ params }: Props) {
   const token = await tokenDoCarrinho();
   const pedido = token ? await lerPedido(contexto, token, id.data) : null;
   if (!pedido) notFound();
+  const agora = Date.now();
+  const atualizarEm = segundosAteAtualizar(pedido, agora);
+  const pix = estadoPix(pedido, agora);
 
   return (
     <section className="pedido">
@@ -37,9 +50,27 @@ export default async function Pedido({ params }: Props) {
       <p className="pedido__status">
         <strong>{ROTULOS_STATUS[pedido.status]}</strong>
       </p>
-      {pedido.status === 'aguardando_pagamento' ? (
-        <p className="aviso">
-          Recebemos seu pedido. As instruções de pagamento aparecem aqui em breve.
+      {/* O React leva o <meta> para o <head>. */}
+      {atualizarEm !== null ? <meta httpEquiv="refresh" content={String(atualizarEm)} /> : null}
+      {pix?.tipo === 'codigo' ? (
+        <div className="pedido__pix">
+          <label htmlFor="pix-copia-cola">
+            <strong>Pague com Pix copia e cola</strong>
+          </label>
+          <textarea id="pix-copia-cola" readOnly value={pix.codigo} rows={4} />
+          <p className="aviso">
+            Copie o código e cole no app do seu banco. Pague até{' '}
+            {formatoPrazo.format(new Date(pix.prazo))}. Esta página se atualiza sozinha quando o
+            pagamento for confirmado.
+          </p>
+        </div>
+      ) : pix?.tipo === 'gerando' ? (
+        <p className="aviso">Recebemos seu pedido. O código Pix aparece aqui em instantes.</p>
+      ) : pix?.tipo === 'vencido' ? (
+        <p className="checkout__alerta">O prazo para pagar este pedido terminou.</p>
+      ) : pix?.tipo === 'falhou' ? (
+        <p className="checkout__alerta">
+          Não foi possível gerar o código Pix deste pedido. Fale com a loja.
         </p>
       ) : null}
       <ul className="checkout__itens">

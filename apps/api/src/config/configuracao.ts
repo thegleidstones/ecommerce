@@ -107,6 +107,11 @@ export const configuracaoSchema = z.object({
   /** Desafio anti-robô do checkout. Por enquanto só o falso (aprova tudo), que a produção recusa. */
   VERIFICADOR_HUMANO: z.enum(['falso']).default('falso'),
   /**
+   * Provedor de pagamento (fatia 4a). Por enquanto só o falso (cobranças numa tabela do banco, Pix
+   * fictício), que a produção recusa. O gateway real entra com o cartão.
+   */
+  PROVEDOR_PAGAMENTO: z.enum(['falso']).default('falso'),
+  /**
    * "sim" libera os adaptadores falsos com NODE_ENV=production. Só para o compose local de
    * réplicas; nunca num ambiente com lojas de verdade.
    */
@@ -183,6 +188,13 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         ctx.addIssue({
           code: 'custom',
           path: ['PROVEDOR_FRETE'],
+          message: 'adaptador de teste em produção',
+        });
+      }
+      if (config.PROVEDOR_PAGAMENTO === 'falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['PROVEDOR_PAGAMENTO'],
           message: 'adaptador de teste em produção',
         });
       }

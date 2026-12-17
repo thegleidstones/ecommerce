@@ -235,7 +235,7 @@ describe('vitrine: frete e checkout', () => {
     const corpo = corpoCheckout(PRECO + FRETE);
     const chave = randomUUID();
     pedidoDe(await finalizar(corpo, { token, chave }));
-    const outroCorpo = { ...corpo, metodoPagamento: 'cartao' };
+    const outroCorpo = { ...corpo, cliente: { ...corpo.cliente, nome: 'Ana Souza Lima' } };
     expect((await finalizar(outroCorpo, { token, chave })).statusCode).toBe(422);
     const outro = await carrinhoCom(variacaoId);
     expect((await finalizar(corpo, { token: outro, chave })).statusCode).toBe(422);

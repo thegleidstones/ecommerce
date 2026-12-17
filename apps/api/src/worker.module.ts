@@ -10,6 +10,8 @@ import { EventosWorkerModule } from './infra/eventos/eventos-worker.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
+import { CobrancaPedidoConsumidor } from './modules/pagamentos/cobranca-pedido.consumidor.js';
+import { PagamentosModule } from './modules/pagamentos/pagamentos.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 import { InvalidacaoVitrineConsumidor } from './modules/vitrine/invalidacao-vitrine.consumidor.js';
 
@@ -33,7 +35,10 @@ export class WorkerModule {
         FilasModule,
         SaudeModule.registrar('worker'),
         CatalogoWorkerModule,
-        EventosWorkerModule.registrar([InvalidacaoVitrineConsumidor]),
+        EventosWorkerModule.registrar(
+          [InvalidacaoVitrineConsumidor, CobrancaPedidoConsumidor],
+          [PagamentosModule],
+        ),
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],
     };

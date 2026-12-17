@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkoutConflitoSchema, checkoutEntradaSchema } from './checkout.js';
+import { pagamentoPedidoSchema, pedidoRespostaSchema } from './pedidos.js';
 
 const valido = {
   cliente: {
@@ -74,6 +75,7 @@ describe('contrato do checkout', () => {
         pedidoId: '0b9d6c7e-5f4a-4c3b-9a2d-1e0f9a8b7c6d',
       }).success,
     ).toBe(true);
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'metodo_indisponivel' }).success).toBe(true);
   });
 
   it('não aceita preço, itens ou campos extras no corpo', () => {
@@ -82,5 +84,69 @@ describe('contrato do checkout', () => {
     expect(checkoutEntradaSchema.safeParse({ ...valido, metodoPagamento: 'boleto' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('contrato do pedido: pagamento', () => {
+  const pedido = {
+    id: '0b9d6c7e-5f4a-4c3b-9a2d-1e0f9a8b7c6d',
+    numero: 1,
+    status: 'aguardando_pagamento',
+    metodoPagamento: 'pix',
+    itens: [
+      {
+        variacaoId: '0b9d6c7e-5f4a-4c3b-9a2d-1e0f9a8b7c6e',
+        produtoNome: 'Camiseta',
+        variacaoDescricao: '',
+        sku: null,
+        precoUnitarioCentavos: 5000,
+        quantidade: 1,
+        totalCentavos: 5000,
+      },
+    ],
+    subtotalCentavos: 5000,
+    freteCentavos: 2000,
+    totalCentavos: 7000,
+    expiraEm: '2026-12-17T12:30:00.000Z',
+    criadoEm: '2026-12-17T12:00:00.000Z',
+  };
+
+  it('pagamento é obrigatório na resposta, nulo enquanto não há cobrança', () => {
+    expect(pedidoRespostaSchema.safeParse(pedido).success).toBe(false);
+    expect(pedidoRespostaSchema.safeParse({ ...pedido, pagamento: null }).success).toBe(true);
+  });
+
+  it('cobrança com Pix e prazo, ou ainda sem código', () => {
+    const comPix = {
+      status: 'pendente',
+      pixCopiaCola: '00020126TESTE',
+      expiraEm: '2026-12-17T12:30:00.000Z',
+    };
+    expect(pedidoRespostaSchema.safeParse({ ...pedido, pagamento: comPix }).success).toBe(true);
+    expect(
+      pagamentoPedidoSchema.safeParse({ status: 'pendente', pixCopiaCola: null, expiraEm: null })
+        .success,
+    ).toBe(true);
+    expect(pagamentoPedidoSchema.safeParse({ ...comPix, status: 'pago' }).success).toBe(false);
+  });
+
+  it('código Pix: ASCII imprimível de até 512 caracteres', () => {
+    const com = (pixCopiaCola: unknown) =>
+      pagamentoPedidoSchema.safeParse({ status: 'pendente', pixCopiaCola, expiraEm: null }).success;
+    expect(com('x'.repeat(512))).toBe(true);
+    expect(com('x'.repeat(513))).toBe(false);
+    expect(com('')).toBe(false);
+    expect(com('linha\nquebrada')).toBe(false);
+    expect(com('acentuação')).toBe(false);
+  });
+
+  it('não leva id externo nem outros campos', () => {
+    const r = pagamentoPedidoSchema.parse({
+      status: 'pendente',
+      pixCopiaCola: null,
+      expiraEm: null,
+      idExterno: 'falso_123',
+    });
+    expect(r).not.toHaveProperty('idExterno');
   });
 });

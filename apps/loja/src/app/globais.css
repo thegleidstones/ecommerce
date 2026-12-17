@@ -433,6 +433,17 @@ main.conteudo {
 .pedido__status {
   margin: 0;
 }
+.pedido__pix {
+  display: grid;
+  gap: var(--ui-espaco-2);
+}
+.pedido__pix textarea {
+  width: 100%;
+  min-height: 6rem;
+  font-family: monospace;
+  word-break: break-all;
+  resize: none;
+}
 
 @media (min-width: 48rem) {
   .checkout__colunas {

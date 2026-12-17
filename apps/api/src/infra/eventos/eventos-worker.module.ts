@@ -34,9 +34,14 @@ export class EventosWorkerModule implements OnApplicationShutdown {
     @Inject(FILA_EVENTOS_PROBLEMA) private readonly problemas: Queue,
   ) {}
 
-  static registrar(consumidores: Type<ConsumidorEvento>[]): DynamicModule {
+  /** `imports`: módulos de que os consumidores dependem (ex.: o provedor de pagamento). */
+  static registrar(
+    consumidores: Type<ConsumidorEvento>[],
+    imports: NonNullable<DynamicModule['imports']> = [],
+  ): DynamicModule {
     return {
       module: EventosWorkerModule,
+      imports,
       providers: [
         {
           provide: FILA_EVENTOS,

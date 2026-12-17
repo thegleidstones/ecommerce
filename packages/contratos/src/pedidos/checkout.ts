@@ -97,5 +97,7 @@ export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
    * depois do pedido falhou): a página leva ao pedido em vez de criar outro.
    */
   z.object({ motivo: z.literal('ja_finalizado'), pedidoId: z.uuid() }),
+  /** Forma de pagamento que a plataforma ainda não oferece (cartão, até o gateway real). */
+  z.object({ motivo: z.literal('metodo_indisponivel') }),
 ]);
 export type CheckoutConflito = z.infer<typeof checkoutConflitoSchema>;

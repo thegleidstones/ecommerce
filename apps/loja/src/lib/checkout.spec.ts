@@ -25,6 +25,7 @@ const pedido = {
   totalCentavos: 7000,
   expiraEm: '2026-12-16T12:30:00.000Z',
   criadoEm: '2026-12-16T12:00:00.000Z',
+  pagamento: null,
 };
 
 describe('interpretarCheckout: resposta da API → o que a página faz', () => {
@@ -68,6 +69,14 @@ describe('interpretarCheckout: resposta da API → o que a página faz', () => {
     expect(interpretarCheckout(409, { motivo: 'em_andamento' })).toEqual({
       tipo: 'aviso',
       aviso: 'em_andamento',
+      novaChave: false,
+    });
+  });
+
+  it('409 metodo_indisponivel (cartão) pede para escolher o Pix, com a mesma chave', () => {
+    expect(interpretarCheckout(409, { motivo: 'metodo_indisponivel' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'metodo_indisponivel',
       novaChave: false,
     });
   });

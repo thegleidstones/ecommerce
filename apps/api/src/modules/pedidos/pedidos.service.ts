@@ -5,16 +5,23 @@ import {
   type EnderecoEntrega,
   enderecoEntregaSchema,
   type MetodoPagamento,
+  type PagamentoPedido,
   type PedidoResposta,
   type StatusPedido,
   statusPedidoSchema,
   metodoPagamentoSchema,
+  statusPagamentoSchema,
   VALIDADE_RESERVA_MIN,
 } from '@ecommerce/contratos';
-import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
-import { pedidoItens, pedidos, pedidosNumeracao } from '../../infra/banco/schema/index.js';
+import {
+  pagamentos,
+  pedidoItens,
+  pedidos,
+  pedidosNumeracao,
+} from '../../infra/banco/schema/index.js';
 import { EstoqueService } from '../catalogo/estoque.service.js';
 import { efeitoNasReservas, transicaoPermitida } from './transicoes-pedido.js';
 
@@ -141,7 +148,8 @@ export class PedidosService {
     if (faltando.length > 0) throw new SemSaldoError(faltando);
 
     await this.evento(tx, pedido!, 'criado');
-    return paraResposta(pedido!, linhasItens);
+    // A cobrança nasce depois, no worker (pedido.criado).
+    return paraResposta(pedido!, linhasItens, null);
   }
 
   /** Pedido com itens, ou null se não existir na loja da transação. */
@@ -224,7 +232,32 @@ export class PedidosService {
       .from(pedidoItens)
       .where(and(eq(pedidoItens.tenantId, pedido.tenantId), eq(pedidoItens.pedidoId, pedido.id)))
       .orderBy(asc(pedidoItens.variacaoId));
-    return paraResposta(pedido, itens);
+    // Cobrança viva (no máximo uma, pelo índice pagamentos_pedido_vivo_key) ou, sem ela, a mais
+    // recente: `cancelado` diz à página que o Pix não pôde ser gerado.
+    const [pagamento] = await tx
+      .select({
+        status: pagamentos.status,
+        pixCopiaCola: pagamentos.pixCopiaCola,
+        expiraEm: pagamentos.expiraEm,
+      })
+      .from(pagamentos)
+      .where(and(eq(pagamentos.tenantId, pedido.tenantId), eq(pagamentos.pedidoId, pedido.id)))
+      .orderBy(
+        desc(inArray(pagamentos.status, ['pendente', 'aprovado'])),
+        desc(pagamentos.createdAt),
+      )
+      .limit(1);
+    return paraResposta(
+      pedido,
+      itens,
+      pagamento
+        ? {
+            status: statusPagamentoSchema.parse(pagamento.status),
+            pixCopiaCola: pagamento.pixCopiaCola,
+            expiraEm: pagamento.expiraEm?.toISOString() ?? null,
+          }
+        : null,
+    );
   }
 
   /**
@@ -301,7 +334,11 @@ export class PedidosService {
   }
 }
 
-function paraResposta(pedido: LinhaPedido, itens: LinhaItem[]): PedidoResposta {
+function paraResposta(
+  pedido: LinhaPedido,
+  itens: LinhaItem[],
+  pagamento: PagamentoPedido | null,
+): PedidoResposta {
   return {
     id: pedido.id,
     numero: pedido.numero,
@@ -321,5 +358,6 @@ function paraResposta(pedido: LinhaPedido, itens: LinhaItem[]): PedidoResposta {
     totalCentavos: pedido.totalCentavos,
     expiraEm: pedido.expiraEm.toISOString(),
     criadoEm: pedido.createdAt.toISOString(),
+    pagamento,
   };
 }

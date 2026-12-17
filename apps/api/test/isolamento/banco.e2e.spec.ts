@@ -68,6 +68,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   reservas_estoque: { app: ['SELECT', 'INSERT'] },
   pagamentos: { app: ['SELECT', 'INSERT'] },
   webhooks_recebidos: { app: ['SELECT', 'INSERT'] },
+  // Provedor de pagamento falso (fatia 4a): só o app, UPDATE só de status e pago_em.
+  cobrancas_falsas: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -92,6 +94,7 @@ const TABELAS_CATALOGO = [
   'reservas_estoque',
   'pagamentos',
   'webhooks_recebidos',
+  'cobrancas_falsas',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -219,9 +222,10 @@ describe('isolamento: estrutura do banco', () => {
       pedidos_numeracao: ['ultimo_numero'],
       pedidos: ['encerrado_em', 'pago_em', 'status'],
       reservas_estoque: ['encerrada_em', 'status'],
-      pagamentos: ['id_externo', 'status'],
+      pagamentos: ['expira_em', 'id_externo', 'pix_copia_cola', 'status'],
       pedido_itens: [],
       webhooks_recebidos: [],
+      cobrancas_falsas: ['pago_em', 'status'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
       const { rows } = await poolApp.query<{ coluna: string }>(
@@ -666,6 +670,46 @@ describe('isolamento: aparência entre as lojas A e B (papel app)', () => {
       'delete from temas_loja_versoes',
       'delete from temas_loja',
       'delete from imagens_loja',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+});
+
+describe('isolamento: provedor de pagamento falso entre as lojas A e B (papel app)', () => {
+  async function cobrancaDaLoja(tenantId: string): Promise<string> {
+    return naLoja(poolApp, tenantId, async (c) => {
+      const { rows } = await c.query<{ id: string }>(
+        `insert into cobrancas_falsas (tenant_id, id_externo, chave_idempotencia, valor_centavos, pix_copia_cola)
+         values ($1, $2, $3, 100, 'TESTE') returning id`,
+        [tenantId, `falso_${randomUUID()}`, randomUUID()],
+      );
+      return rows[0]!.id;
+    });
+  }
+
+  it('com a loja A, ler e alterar a cobrança da B afeta zero linhas', async () => {
+    const cobrancaB = await cobrancaDaLoja(B);
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lida: (await c.query('select 1 from cobrancas_falsas where id = $1', [cobrancaB])).rowCount,
+      alterada: (
+        await c.query(
+          "update cobrancas_falsas set status = 'pago', pago_em = now() where id = $1",
+          [cobrancaB],
+        )
+      ).rowCount,
+    }));
+    expect(resultado).toEqual({ lida: 0, alterada: 0 });
+  });
+
+  it('com a loja A, gravar com tenant_id da B, mudar o valor ou apagar é rejeitado', async () => {
+    await cobrancaDaLoja(A);
+    for (const sql of [
+      `insert into cobrancas_falsas (tenant_id, id_externo, chave_idempotencia, valor_centavos, pix_copia_cola)
+       values ('${B}', 'falso_x', '${randomUUID()}', 100, 'TESTE')`,
+      `update cobrancas_falsas set tenant_id = '${B}'`,
+      'update cobrancas_falsas set valor_centavos = 1',
+      'delete from cobrancas_falsas',
     ]) {
       expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
     }

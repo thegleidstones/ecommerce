@@ -60,6 +60,7 @@ const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
   carrinho_vazio: 'O carrinho está vazio.',
   em_andamento: 'Este pedido ainda está sendo processado. Aguarde um instante.',
   ja_finalizado: 'Este carrinho já virou um pedido que aguarda pagamento.',
+  metodo_indisponivel: 'Esta forma de pagamento ainda não está disponível.',
 };
 
 const conflito = (dados: CheckoutConflito) =>
@@ -107,6 +108,9 @@ export class CheckoutService {
     const valido = this.exigirToken(token);
     const tetos = this.tetos();
     await this.limitarPorIp('vitrine-checkout', MAX_POR_IP);
+    // Só Pix por enquanto (fatia 4a): o cartão espera o gateway real. Recusa antes dos outros
+    // tetos, da trava e de qualquer transação.
+    if (entrada.metodoPagamento !== 'pix') throw conflito({ motivo: 'metodo_indisponivel' });
 
     const carrinhoResumo = this.resumos.carrinho(valido);
     // O token anti-robô muda a cada tentativa: fora do resumo, a repetição com a mesma chave
