@@ -1,6 +1,6 @@
 # 0007: Telas do painel da Etapa 4c (pedidos, imagens da loja, tema)
 
-Data: 17/12/2026. Situação: **Em andamento** (fatias 1, 2 e 3 feitas). Plano das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4c), `docs/planos/etapa-4c-fatia-1-pedidos.md`, `docs/planos/etapa-4c-fatia-2-imagens-loja.md` e `docs/planos/etapa-4c-fatia-3-historico-tema.md`.
+Data: 17/12/2026. Situação: **Em andamento** (fatias 1, 2, 3 e 4a feitas; falta a 4b). Plano das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4c), `docs/planos/etapa-4c-fatia-1-pedidos.md`, `docs/planos/etapa-4c-fatia-2-imagens-loja.md` `docs/planos/etapa-4c-fatia-3-historico-tema.md`, `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md` e `docs/planos/etapa-4c-fatia-4b-historico-tela.md`.
 
 A 4c fica em 4 fatias: (1) pedidos, lista e detalhe; (2) envio e processamento de `imagens_loja` (logo e banners); (3) histórico do tema e "voltar à anterior"; (4) tela Aparência com pré-visualização no cliente (`cssDoTema`).
 
@@ -68,6 +68,29 @@ Plano: `docs/planos/etapa-4c-fatia-3-historico-tema.md`. Só API e testes; a tel
 
 `seguranca-revisor`: nada crítico, alto ou médio. Entrou o baixo sobre a ordem dos erros: restaurar versão inexistente responde 404 mesmo com a revisão desatualizada (a leitura da versão não trava nada). Ficaram nas pendências abaixo os baixos de padrões anteriores a esta fatia.
 
+## Fatia 4a: tela Aparência (17/12/2026)
+
+Plano: `docs/planos/etapa-4c-fatia-4a-tela-aparencia.md`. A fatia 4 foi dividida com o usuário em 17/12/2026: **4a** é a tela de edição, imagens, prévia e publicação; **4b** é o histórico na mesma tela (esboço em `docs/planos/etapa-4c-fatia-4b-historico-tela.md`). Só painel: sem migração, sem rota nova na API e sem mudança no contrato.
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Tela | `/aparencia` (export estático, `'use client'`), item "Aparência" no menu com `loja.ler`. Formulário `react-hook-form` + `zodResolver(temaSchema)` sobre o **rascunho**, com a `revisao` lida. Seções: cores (com a razão de contraste de cada par de `PARES_CONTRASTE` enquanto digita), fontes e estilo, logo e imagens, banners. No desktop (≥ 1100 px), formulário e prévia fixa lado a lado; no celular, abas "Editar / Ver prévia". | Mesmo schema da API (contrato primeiro). |
+| Prévia | **Maquete no painel**, sem rota nova na API nem na loja: só `style={variaveisCssDoTema(estilo)}` no contêiner (variáveis CSS inline do contrato, nada de `<style>` nem CSS livre). Cabeçalho e rodapé nos 3 modelos, logo ou nome, primeiro banner, cartões fictícios. Estilo inválido (contraste): mostra o último válido com aviso. Seletor "Em edição / Publicado". | Decidido com o usuário em 17/12/2026. |
+| Fontes | `app/fontes-tema.ts` com as mesmas fontes da loja via `next/font/google` (baixadas no build, servidas pelo próprio painel, `preload: false`); as classes só valem no contêiner da tela. O export estático inclui os `.woff2`. | Sem terceiros em tempo de execução. |
+| Imagens | Galeria com status, envio com progresso (limite de 20), troca de arquivo, exclusão, "Usar como logo" e "Usar em banner"; sondagem a cada 2 s (até 2 min) enquanto houver `enviando`/`processando`. O fluxo de envio de `lib/imagens.ts` foi generalizado (`enviarPorCaminhos`) e serve às imagens do produto e da aparência. Exclusão desabilitada (com explicação) se a imagem está no formulário, no rascunho salvo ou no publicado; troca desabilitada se está no publicado (a API responde 409 de todo modo). | Mesmas regras da fatia 2, explicadas antes do clique. |
+| Banners | Até `MAXIMO_BANNERS`, reordenar com subir/descer (sem arrastar), título, subtítulo, texto alternativo e link: início, categoria (árvore) ou produto por **busca por nome** (`GET /painel/produtos?q=&porPagina=10`, atraso de 300 ms), guardando só o slug. | Decidido com o usuário em 17/12/2026. Link nunca é URL livre. |
+| Salvar e publicar | "Salvar rascunho" (PUT com a revisão). "Publicar" salva antes se houver mudança (ou se a loja nunca salvou) e publica com a revisão nova. 409: aviso "alterado por outra pessoa" com "Recarregar" (descarta, nunca sobrescreve). 422: mensagem da API e a lista das imagens pendentes (`pendenciasDoTema`, com a galeria relida). 400: problemas levados aos campos (`tema.` tirado do caminho). Aviso do navegador ao sair com mudanças não salvas (`beforeunload`). | — |
+| Permissões | Sem `aparencia.editar` (operador e somente leitura): tudo num `fieldset` desabilitado, sem barra de salvar nem envio; a API confere de novo. | — |
+| Dados no navegador | Nada guardado (só o id da loja, já existente). URLs assinadas não vão para log nem mensagem. | — |
+| Testes | Unidade em `apps/painel/src/lib/aparencia.spec.ts`: `problemasContraste`, `estiloValido`, `imagemEmUso`, `pendenciasDoTema`, `mesmoTema`, caminhos e fluxo de envio da aparência com `api` e `enviar` falsos. Sem e2e novo (rotas inalteradas). Verificado no navegador com a Aurora: contraste e prévia, envio de logo e banner (MinIO e worker), link por busca de produto, publicar (vitrine mostrou logo e banner), 409 com "Recarregar", operador só leitura e layout em 375 px. | — |
+
+### Revisão de segurança da fatia 4a (17/12/2026)
+
+`seguranca-revisor`: nada crítico nem alto. Entraram nesta fatia:
+
+- **Médio:** chamadas encadeadas (salvar e publicar, envio de vários arquivos) liam o `x-loja` a cada requisição; depois de "Trocar loja" no meio delas, iriam para a outra loja. A tela usa `clienteDaLoja(loja.id)` (`lib/api.ts`), preso à loja em que abriu. A mesma situação existe nas imagens do produto (`produtos/editar/secao-imagens.tsx`): fica nas pendências.
+- **Baixo:** erro de envio mostra só mensagens nossas (`ErroEnvioArquivo`, `ErroApi`); erros do navegador viram texto genérico (podiam citar a URL assinada). `enviarPorCaminhos` recebe a entrada tipada pelo contrato. A galeria saiu do `fieldset` desabilitado, para o somente leitura usar "Verificar de novo".
+
 ## Pendências
 
 - **Listas paginadas (baixo, revisão da fatia 3):** página além do fim responde `total: 0` (o total vem de `count(*) over ()` das linhas da página); `pagina` sem máximo em `paginacaoConsultaSchema`. Vale para todas as listas: contar à parte quando a página vier vazia e limitar `pagina` (ex.: 10.000).
@@ -77,7 +100,8 @@ Plano: `docs/planos/etapa-4c-fatia-3-historico-tema.md`. Só API e testes; a tel
 - **Auditoria de leitura de dado pessoal** (ver o detalhe do pedido): decidir com o jurídico.
 - **Acesso assistido da equipe (Master):** quando existir, `GET /painel/pedidos` e `GET /painel/pedidos/:id` feitos por sessão de suporte geram registro em auditoria, com o motivo, independentemente da decisão sobre a auditoria de leitura do lojista (ARQUITETURA, seções 5 e 6: "todo acesso gera auditoria").
 - **`redact` do logger** (já na 0006): `email` e `documento` em qualquer nível; vale também para os campos do cliente (`clienteEmail`, `clienteNome`, `clienteCpf`, `clienteTelefone`) se algum dia forem logados.
-- Fatia 4 da 4c (tela Aparência, com o histórico e a restauração).
+- **Loja fixa nas chamadas encadeadas das outras telas (médio, revisão da fatia 4a):** usar `clienteDaLoja` também nas imagens do produto e nos formulários do catálogo, ou levar a loja da sessão ao cliente num lugar só.
+- Fatia 4b da 4c (histórico na tela Aparência: lista, ver uma versão, restaurar).
 
 ## Revisão de segurança da fatia 1 (17/12/2026)
 

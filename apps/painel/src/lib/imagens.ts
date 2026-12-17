@@ -6,6 +6,7 @@ import {
   type SolicitarEnvioImagemEntrada,
   solicitarEnvioImagemEntradaSchema,
 } from '@ecommerce/contratos';
+import type { z } from 'zod';
 import type { ClienteApi } from './api';
 
 /**
@@ -70,12 +71,15 @@ export function pedidoDeEnvio(
     ...extra,
   });
   if (validado.success) return { ok: true, entrada: validado.data };
-  const problema = validado.error.issues[0];
-  const mensagem =
-    problema?.path[0] === 'tipo'
-      ? 'Use imagens JPEG, PNG ou WebP.'
-      : (problema?.message ?? 'Arquivo inválido.');
-  return { ok: false, mensagem };
+  return { ok: false, mensagem: mensagemDoProblemaDeEnvio(validado.error) };
+}
+
+/** Mensagem do primeiro problema de um pedido de envio recusado pelo contrato. */
+export function mensagemDoProblemaDeEnvio(erro: z.ZodError): string {
+  const problema = erro.issues[0];
+  return problema?.path[0] === 'tipo'
+    ? 'Use imagens JPEG, PNG ou WebP.'
+    : (problema?.message ?? 'Arquivo inválido.');
 }
 
 export interface DependenciasEnvio {
@@ -83,27 +87,52 @@ export interface DependenciasEnvio {
   enviar?: typeof enviarArquivo;
 }
 
+/** Rotas de um fluxo de envio: onde pedir a URL assinada e como confirmar a imagem enviada. */
+export interface CaminhosEnvio {
+  solicitar: string;
+  confirmar: (imagemId: string) => string;
+}
+
 /**
- * Fluxo completo: pede a URL assinada (nova imagem ou substituição), envia o arquivo e confirma.
- * Depois disso a imagem fica "processando" até o worker gerar as versões.
+ * Fluxo completo, comum às imagens do produto e da aparência: pede a URL assinada (nova imagem ou
+ * substituição), envia o arquivo e confirma. Depois disso a imagem fica "processando" até o worker
+ * gerar as versões.
  */
-export async function enviarImagem(
+export async function enviarPorCaminhos<S extends z.ZodType>(
+  deps: DependenciasEnvio,
+  caminhos: CaminhosEnvio,
+  respostaSchema: S,
+  arquivo: File,
+  entrada: SolicitarEnvioImagemEntrada,
+  aoProgresso?: (fracao: number) => void,
+): Promise<z.output<S>> {
+  const envio = await deps.api.requisitar(caminhos.solicitar, envioImagemRespostaSchema, {
+    metodo: 'POST',
+    corpo: entrada,
+  });
+  await (deps.enviar ?? enviarArquivo)(envio, arquivo, aoProgresso);
+  return deps.api.requisitar(caminhos.confirmar(envio.imagemId), respostaSchema, {
+    metodo: 'POST',
+  });
+}
+
+export function enviarImagem(
   deps: DependenciasEnvio,
   destino: { produtoId: string } | { substituirImagemId: string },
   arquivo: File,
   entrada: SolicitarEnvioImagemEntrada,
   aoProgresso?: (fracao: number) => void,
 ): Promise<ImagemResposta> {
-  const caminho =
+  const solicitar =
     'produtoId' in destino
       ? `/painel/produtos/${destino.produtoId}/imagens/envio`
       : `/painel/imagens/${destino.substituirImagemId}/substituir`;
-  const envio = await deps.api.requisitar(caminho, envioImagemRespostaSchema, {
-    metodo: 'POST',
-    corpo: entrada,
-  });
-  await (deps.enviar ?? enviarArquivo)(envio, arquivo, aoProgresso);
-  return deps.api.requisitar(`/painel/imagens/${envio.imagemId}/confirmar`, imagemRespostaSchema, {
-    metodo: 'POST',
-  });
+  return enviarPorCaminhos(
+    deps,
+    { solicitar, confirmar: (id) => `/painel/imagens/${id}/confirmar` },
+    imagemRespostaSchema,
+    arquivo,
+    entrada,
+    aoProgresso,
+  );
 }

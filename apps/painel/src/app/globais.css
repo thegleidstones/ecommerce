@@ -699,3 +699,336 @@ progress {
   border: 1px solid var(--cor-borda);
   vertical-align: middle;
 }
+
+/* ---------------------------------------------------------------- aparência */
+
+.aparencia {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--espaco-5);
+}
+
+.aparencia-abas {
+  margin-bottom: var(--espaco-4);
+}
+
+.aparencia-campos {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.aparencia-subtitulo {
+  font-size: var(--tamanho-texto);
+  margin: var(--espaco-5) 0 var(--espaco-2);
+}
+
+/* No celular, uma coluna por vez (abas "Editar / Ver prévia"). */
+@media (max-width: 1099px) {
+  .aparencia [data-oculto-celular='true'] {
+    display: none;
+  }
+}
+
+@media (min-width: 1100px) {
+  .aparencia {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 28rem);
+    align-items: start;
+  }
+
+  .aparencia-abas {
+    display: none;
+  }
+
+  .aparencia-previa-coluna {
+    position: sticky;
+    top: var(--espaco-4);
+    max-height: calc(100vh - 2 * var(--espaco-4));
+    overflow: auto;
+  }
+}
+
+.cor-entrada {
+  display: flex;
+  gap: var(--espaco-2);
+  align-items: stretch;
+}
+
+.cor-entrada input[type='color'] {
+  width: var(--alvo-toque);
+  min-height: var(--alvo-toque);
+  padding: 2px;
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  background: var(--cor-fundo);
+  flex-shrink: 0;
+}
+
+.cor-entrada input[type='text'] {
+  flex: 1;
+  font-family: var(--fonte-mono);
+}
+
+.contrastes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espaco-2);
+}
+
+.contraste-valor {
+  font-family: var(--fonte-mono);
+  font-size: var(--tamanho-pequeno);
+}
+
+.amostra-fonte {
+  margin: var(--espaco-2) 0 0;
+  font-size: var(--tamanho-texto);
+}
+
+.amostra-fonte-titulo {
+  font-size: var(--tamanho-subtitulo);
+  font-weight: 700;
+}
+
+.amostra-raio {
+  display: inline-block;
+  width: 2rem;
+  height: 1.25rem;
+  border: 2px solid var(--cor-texto-suave);
+  flex-shrink: 0;
+}
+
+.imagens-aparencia .imagem-quadro {
+  aspect-ratio: 16 / 9;
+}
+
+.imagem-indisponivel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--cor-texto-suave);
+  font-size: var(--tamanho-pequeno);
+  text-align: center;
+}
+
+.banners {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espaco-4);
+}
+
+.banner-conteudo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--espaco-3);
+}
+
+@media (min-width: 768px) {
+  .banner-conteudo {
+    grid-template-columns: 12rem minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.banner-miniatura {
+  aspect-ratio: 16 / 9;
+  background: var(--cor-superficie);
+  border-radius: var(--raio);
+  overflow: hidden;
+}
+
+.banner-miniatura img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.resultados-busca {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--cor-borda-suave);
+  border-radius: var(--raio);
+}
+
+.resultados-busca .botao {
+  width: 100%;
+  justify-content: space-between;
+  font-weight: 400;
+}
+
+.resultados-busca .botao[aria-pressed='true'] {
+  font-weight: 700;
+}
+
+/* Maquete da vitrine: só as variáveis --loja-* do tema (definidas inline) */
+.previa {
+  background: var(--loja-cor-fundo);
+  color: var(--loja-cor-texto);
+  font-family: var(--loja-fonte-texto);
+  font-size: 0.875rem;
+  border: 1px solid var(--cor-borda-suave);
+  border-radius: var(--raio);
+  overflow: hidden;
+}
+
+.previa-titulo {
+  font-family: var(--loja-fonte-titulos);
+  font-weight: 700;
+}
+
+.previa-cabecalho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--espaco-3);
+  padding: var(--espaco-3);
+  border-bottom: 1px solid color-mix(in srgb, var(--loja-cor-texto) 15%, transparent);
+}
+
+.previa-cabecalho-classico .previa-menu {
+  margin-left: auto;
+}
+
+.previa-cabecalho-centralizado {
+  flex-direction: column;
+}
+
+.previa-cabecalho-centralizado .previa-carrinho {
+  align-self: flex-end;
+  order: -1;
+}
+
+.previa-cabecalho-minimo {
+  justify-content: space-between;
+}
+
+.previa-menu {
+  display: flex;
+  gap: var(--espaco-3);
+}
+
+.previa-nome-loja {
+  font-family: var(--loja-fonte-titulos);
+  font-weight: 700;
+  font-size: 1.125rem;
+}
+
+.previa-logo {
+  display: inline-flex;
+  height: 2rem;
+}
+
+.previa-logo img {
+  height: 100%;
+  width: auto;
+  max-width: 8rem;
+  object-fit: contain;
+}
+
+.previa-carrinho {
+  font-size: 0.8125rem;
+}
+
+.previa-banner {
+  position: relative;
+  aspect-ratio: 16 / 7;
+  background: color-mix(in srgb, var(--loja-cor-texto) 8%, var(--loja-cor-fundo));
+}
+
+.previa-banner-imagem {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.previa-banner-texto {
+  position: absolute;
+  left: var(--espaco-3);
+  bottom: var(--espaco-3);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--espaco-1);
+  max-width: 80%;
+  padding: var(--espaco-2) var(--espaco-3);
+  background: var(--loja-cor-fundo);
+  border-radius: var(--loja-raio-borda);
+}
+
+.previa-nota {
+  margin: var(--espaco-1) var(--espaco-3) 0;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.previa-corpo {
+  padding: var(--espaco-3);
+}
+
+.previa-titulo-secao {
+  font-size: 1rem;
+  margin: 0 0 var(--espaco-2);
+}
+
+.previa-produtos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--espaco-3);
+}
+
+.previa-produto {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espaco-1);
+}
+
+.previa-produto-foto {
+  aspect-ratio: 1;
+  border-radius: var(--loja-raio-borda);
+  background: color-mix(in srgb, var(--loja-cor-texto) 10%, var(--loja-cor-fundo));
+}
+
+.previa-botao {
+  display: inline-block;
+  align-self: flex-start;
+  padding: var(--espaco-1) var(--espaco-3);
+  border-radius: var(--loja-raio-borda);
+  background: var(--loja-cor-primaria);
+  color: var(--loja-cor-texto-sobre-primaria);
+  font-weight: 600;
+}
+
+.previa-link {
+  color: var(--loja-cor-primaria);
+  text-decoration: underline;
+}
+
+.previa-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--espaco-3);
+  padding: var(--espaco-3);
+  border-top: 1px solid color-mix(in srgb, var(--loja-cor-texto) 15%, transparent);
+  font-size: 0.8125rem;
+}
+
+.previa-rodape-colunas > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espaco-1);
+}
+
+.previa-rodape-minimo {
+  justify-content: center;
+}

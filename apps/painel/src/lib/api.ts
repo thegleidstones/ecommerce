@@ -203,15 +203,29 @@ export function guardarLojaEscolhida(lojaId: string | null): void {
 }
 
 /** Cliente do painel: URL da API fixada no build; 401 leva à tela de entrada. */
+function aoNaoAutenticado(): void {
+  if (typeof window !== 'undefined' && window.location.pathname !== '/entrar') {
+    irParaEntrar();
+  }
+}
+
 export const api: ClienteApi = criarClienteApi({
   baseUrl: process.env.NEXT_PUBLIC_API_URL,
   lerLoja: lerLojaEscolhida,
-  aoNaoAutenticado: () => {
-    if (typeof window !== 'undefined' && window.location.pathname !== '/entrar') {
-      irParaEntrar();
-    }
-  },
+  aoNaoAutenticado,
 });
+
+/**
+ * Cliente preso a uma loja: chamadas encadeadas (salvar e publicar, envio de vários arquivos) que
+ * continuam depois de "Trocar loja" vão para a loja em que começaram, nunca para a escolhida depois.
+ */
+export function clienteDaLoja(lojaId: string): ClienteApi {
+  return criarClienteApi({
+    baseUrl: process.env.NEXT_PUBLIC_API_URL,
+    lerLoja: () => lojaId,
+    aoNaoAutenticado,
+  });
+}
 
 /** Mensagem para exibir a partir de qualquer erro. */
 export function mensagemDeErro(erro: unknown): string {

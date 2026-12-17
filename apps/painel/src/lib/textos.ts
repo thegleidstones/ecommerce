@@ -1,4 +1,9 @@
 import type {
+  CoresTema,
+  FonteTema,
+  MODELOS_CABECALHO,
+  MODELOS_RODAPE,
+  RaioBordaTema,
   MetodoPagamento,
   OrigemMercadoria,
   OrigemMovimentacao,
@@ -118,4 +123,38 @@ export const ROTULO_STATUS_PAGAMENTO: Record<StatusPagamento, string> = {
   recusado: 'Recusado',
   cancelado: 'Cancelado',
   estornado: 'Estornado',
+};
+
+export const ROTULO_FONTE_TEMA: Record<FonteTema, string> = {
+  sistema: 'Padrão do aparelho',
+  inter: 'Inter',
+  montserrat: 'Montserrat',
+  poppins: 'Poppins',
+  lora: 'Lora (serifada)',
+  playfair: 'Playfair Display (serifada)',
+};
+
+export const ROTULO_RAIO_BORDA: Record<RaioBordaTema, string> = {
+  reto: 'Reta',
+  suave: 'Suave',
+  arredondado: 'Arredondada',
+};
+
+export const ROTULO_CABECALHO: Record<(typeof MODELOS_CABECALHO)[number], string> = {
+  classico: 'Clássico: logo à esquerda, menu à direita',
+  centralizado: 'Centralizado: logo no meio, menu embaixo',
+  minimo: 'Mínimo: só o logo e o carrinho',
+};
+
+export const ROTULO_RODAPE: Record<(typeof MODELOS_RODAPE)[number], string> = {
+  simples: 'Simples: uma linha com os links',
+  colunas: 'Colunas: links agrupados',
+  minimo: 'Mínimo: só o nome da loja',
+};
+
+export const ROTULO_COR_TEMA: Record<keyof CoresTema, string> = {
+  fundo: 'Fundo das páginas',
+  texto: 'Texto',
+  primaria: 'Cor principal (botões e links)',
+  textoSobrePrimaria: 'Texto dos botões',
 };
