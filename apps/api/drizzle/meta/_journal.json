@@ -127,6 +127,13 @@
       "when": 1797505289391,
       "tag": "0017_expiracao_pedidos",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797514291489,
+      "tag": "0018_pedidos_painel_indice",
+      "breakpoints": true
     }
   ]
 }

@@ -42,4 +42,10 @@ describe('papéis e permissões', () => {
     expect(lojistaPode('somente_leitura', 'estoque.ajustar')).toBe(false);
     expect(lojistaPode('operador', 'estoque.ajustar')).toBe(true);
   });
+
+  it('todos os papéis da loja leem os pedidos (o operador precisa do endereço)', () => {
+    for (const papel of papelLojistaSchema.options) {
+      expect(lojistaPode(papel, 'pedidos.ler')).toBe(true);
+    }
+  });
 });

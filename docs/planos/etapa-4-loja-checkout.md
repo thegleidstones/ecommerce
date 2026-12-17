@@ -1,6 +1,6 @@
 # Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
 
-Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); próxima: **4c** (Aparência e Pedidos no painel). As decisões que se confirmarem vão para `docs/decisoes/0005-*.md` (4a) e `0006-*.md` (4b).
+Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c em andamento** (fatia 1, pedidos, feita em 17/12/2026). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
 
 Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
 
@@ -257,3 +257,14 @@ Busca (Typesense), domínio próprio (tabela `dominios` e Cloudflare for SaaS), 
 2. A loja chama a API **pelo servidor (BFF)**, com Host e IP em cabeçalhos assinados por HMAC. Sem CORS para os domínios das lojas.
 3. Validade da reserva: **Pix 30 min, cartão 15 min**, fixa na plataforma (não configurável por loja por ora).
 4. Telas do painel (Aparência e Pedidos) numa **etapa 4c**, depois da 4b.
+
+---
+
+## 4c: telas do painel
+
+Decidido com o usuário em 17/12/2026: pedidos primeiro; `pedidos.ler` para os 4 papéis; CPF sempre mascarado e sem filtro por CPF. Decisões em `docs/decisoes/0007-painel-4c.md`.
+
+1. **Pedidos** (lista e detalhe, só leitura). Plano: `docs/planos/etapa-4c-fatia-1-pedidos.md`. **Feito (17/12/2026).**
+2. Envio e processamento de `imagens_loja` (logo e banners).
+3. Histórico do tema e "voltar à anterior".
+4. Tela Aparência com pré-visualização no cliente (`cssDoTema`).

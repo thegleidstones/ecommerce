@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import {
   estoqueMovimentacoes,
   estoqueSaldos,
+  pedidos,
   produtos,
   variacoes,
 } from '../../src/infra/banco/schema/index.js';
@@ -261,7 +262,7 @@ describe('pedidos: transições e reservas', () => {
       'pedido.criado',
       'pedido.pago',
     ]);
-    const lido = await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id));
+    const lido = await pedidoSobRls(A, pedido.id);
     expect(lido?.status).toBe('pago');
   });
 
@@ -301,7 +302,7 @@ describe('pedidos: transições e reservas', () => {
       'pedido.expirado',
       'pedido.pago',
     ]);
-    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe('pago');
+    expect((await pedidoSobRls(A, pedido.id))?.status).toBe('pago');
   });
 
   it('pago a partir de expirado sem saldo lança SemSaldoError e a transação desfaz tudo', async () => {
@@ -316,7 +317,7 @@ describe('pedidos: transições e reservas', () => {
     expect(erro).toBeInstanceOf(SemSaldoError);
     expect((erro as SemSaldoError).variacaoIds).toEqual([v]);
     expect(await saldo(A, v)).toEqual({ disponivel: 1, reservado: 4 });
-    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe('expirado');
+    expect((await pedidoSobRls(A, pedido.id))?.status).toBe('expirado');
   });
 
   it('liberar ou baixar reserva já encerrada não faz nada', async () => {
@@ -335,9 +336,7 @@ describe('pedidos: transições e reservas', () => {
     await expect(
       naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago')),
     ).rejects.toBeInstanceOf(ReservasInconsistentesError);
-    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe(
-      'aguardando_pagamento',
-    );
+    expect((await pedidoSobRls(A, pedido.id))?.status).toBe('aguardando_pagamento');
     expect(await saldo(A, v)).toEqual({ disponivel: 5, reservado: 0 });
   });
 });
@@ -349,7 +348,7 @@ describe('pedidos: isolamento entre lojas', () => {
       servico.criar(tx, novoPedido(A, [{ variacaoId: v, quantidade: 1 }])),
     );
 
-    expect(await naLojaTx(B, (tx) => servico.buscar(tx, pedido.id))).toBeNull();
+    expect(await pedidoSobRls(B, pedido.id)).toBeNull();
     expect(
       await naLojaTx(B, (tx) => servico.transicionar(tx, B, pedido.id, 'cancelado')),
     ).toBeNull();
@@ -374,9 +373,7 @@ describe('pedidos: isolamento entre lojas', () => {
         .rowCount,
     }));
     expect(afetadas).toEqual({ pedidos: 0, reservas: 0, itens: 0, numeracao: 0 });
-    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe(
-      'aguardando_pagamento',
-    );
+    expect((await pedidoSobRls(A, pedido.id))?.status).toBe('aguardando_pagamento');
   });
 
   it('a loja B não grava em tabela de pedidos com tenant_id da A, nem aponta para pedido da A', async () => {
@@ -500,3 +497,14 @@ describe('pedidos: isolamento entre lojas', () => {
     }
   });
 });
+
+/** Status do pedido lido só pelo id, sob a RLS da loja da transação (null se ela não o vê). */
+async function pedidoSobRls(tenantId: string, pedidoId: string) {
+  return naLojaTx(tenantId, async (tx) => {
+    const [linha] = await tx
+      .select({ status: pedidos.status })
+      .from(pedidos)
+      .where(eq(pedidos.id, pedidoId));
+    return linha ?? null;
+  });
+}

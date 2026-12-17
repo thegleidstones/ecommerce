@@ -10,3 +10,4 @@ export * from './vitrine/carrinho.js';
 export * from './tema/tema.js';
 export * from './pedidos/pedidos.js';
 export * from './pedidos/checkout.js';
+export * from './pedidos/painel.js';

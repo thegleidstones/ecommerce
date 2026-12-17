@@ -14,6 +14,7 @@ import { AparenciaModule } from './modules/aparencia/aparencia.module.js';
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
 import { PagamentosApiModule } from './modules/pagamentos/pagamentos-api.module.js';
 import { PedidosModule } from './modules/pedidos/pedidos.module.js';
+import { PedidosPainelModule } from './modules/pedidos-painel/pedidos-painel.module.js';
 import { PainelLojaModule } from './modules/painel-loja/painel-loja.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 import { VitrineModule } from './modules/vitrine/vitrine.module.js';
@@ -41,6 +42,7 @@ export class AppModule {
         AparenciaModule,
         VitrineModule,
         PedidosModule,
+        PedidosPainelModule,
         PagamentosApiModule,
       ],
     };

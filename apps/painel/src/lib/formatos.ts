@@ -76,3 +76,14 @@ export function textoOuNulo(valor: unknown): string | null {
 export function textoOuIndefinido(valor: unknown): string | undefined {
   return textoOuNulo(valor) ?? undefined;
 }
+
+/** Telefone em dígitos (contrato) para leitura: "(11) 98765-4321" ou "(11) 3456-7890". */
+export function formatarTelefone(digitos: string): string {
+  const partes = /^(\d{2})(\d{4,5})(\d{4})$/.exec(digitos);
+  return partes ? `(${partes[1]}) ${partes[2]}-${partes[3]}` : digitos;
+}
+
+/** CEP em dígitos (contrato) para leitura: "01310-100". */
+export function formatarCep(digitos: string): string {
+  return /^\d{8}$/.test(digitos) ? `${digitos.slice(0, 5)}-${digitos.slice(5)}` : digitos;
+}

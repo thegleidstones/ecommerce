@@ -278,6 +278,85 @@ describe('isolamento: rotas da API', () => {
   });
 });
 
+// Etapa 4c, fatia 1: pedido real da B, pedido pelo dono da A na própria loja.
+describe('isolamento: pedidos no painel', () => {
+  let poolApp: pg.Pool;
+  let pedidoDeB: string;
+  let numeroDeB: number;
+
+  beforeAll(async () => {
+    poolApp = new pg.Pool({ connectionString: inject('bancoE2E').urlApp, max: 2 });
+    const sufixo = randomUUID().slice(0, 8);
+    ({ pedidoDeB, numeroDeB } = await naLoja(poolApp, B, async (c) => {
+      const { rows: produto } = await c.query<{ id: string }>(
+        `insert into produtos (tenant_id, nome, slug) values ($1, 'Bolsa', $2) returning id`,
+        [B, `bolsa-${sufixo}`],
+      );
+      const { rows: variacao } = await c.query<{ id: string }>(
+        `insert into variacoes (tenant_id, produto_id, sku, assinatura, preco_centavos)
+         values ($1, $2, $3, '', 9000) returning id`,
+        [B, produto[0]!.id, `BOL-${sufixo}`],
+      );
+      // Número alto e único: não colide com a numeração dos outros arquivos.
+      const numero = 900_000 + Math.floor(Math.random() * 99_999);
+      const { rows: pedido } = await c.query<{ id: string }>(
+        `insert into pedidos (tenant_id, numero, metodo_pagamento, subtotal_centavos, frete_centavos,
+           total_centavos, cliente_email, cliente_nome, cliente_cpf, cliente_telefone,
+           endereco_entrega, chave_idempotencia, hash_corpo, carrinho_resumo, expira_em)
+         values ($1, $2, 'pix', 9000, 0, 9000, 'cliente@brisa.teste', 'Cliente da Brisa',
+           '52998224725', '11987654321', $3, $4, $5, $5, now() + interval '30 minutes')
+         returning id`,
+        [
+          B,
+          numero,
+          JSON.stringify({
+            cep: '01310100',
+            logradouro: 'Rua B',
+            numero: '1',
+            bairro: 'Centro',
+            cidade: 'São Paulo',
+            uf: 'SP',
+          }),
+          randomUUID(),
+          'c'.repeat(64),
+        ],
+      );
+      await c.query(
+        `insert into pedido_itens (tenant_id, pedido_id, variacao_id, produto_nome,
+           variacao_descricao, preco_unitario_centavos, quantidade, total_centavos)
+         values ($1, $2, $3, 'Bolsa', '', 9000, 1, 9000)`,
+        [B, pedido[0]!.id, variacao[0]!.id],
+      );
+      return { pedidoDeB: pedido[0]!.id, numeroDeB: numero };
+    }));
+  });
+
+  afterAll(() => poolApp?.end());
+
+  it('o dono da A não vê o pedido da B na lista, nem filtrando pelo número dele', async () => {
+    for (const consulta of ['', `?numero=${numeroDeB}`, '?porPagina=100']) {
+      const resposta = await app.inject({
+        method: 'GET',
+        url: `/painel/pedidos${consulta}`,
+        headers: comoLojista(donoA, A),
+      });
+      expect(resposta.statusCode, consulta).toBe(200);
+      expect(resposta.body, consulta).not.toContain(pedidoDeB);
+      expect(resposta.body, consulta).not.toContain('Cliente da Brisa');
+    }
+  });
+
+  it('o detalhe do pedido da B responde 404 para o dono da A', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/painel/pedidos/${pedidoDeB}`,
+      headers: comoLojista(donoA, A),
+    });
+    expect(resposta.statusCode).toBe(404);
+    expect(resposta.body).not.toContain('Brisa');
+  });
+});
+
 describe('Master: lojas', () => {
   const documento = '52998224725';
 

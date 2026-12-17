@@ -32,6 +32,8 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * `catalogo.editar`: criar e alterar o catálogo (inclui preços e imagens).
  * `estoque.ajustar`: alterar saldo (gera movimentação imutável).
  * `aparencia.editar`: salvar o rascunho do tema e publicá-lo (ler o tema vem com `loja.ler`).
+ * `pedidos.ler`: lista e detalhe dos pedidos, com nome, contato e endereço do cliente (CPF sempre
+ * mascarado). Todos os papéis: o operador precisa do endereço para enviar (decisão 0007).
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -40,6 +42,7 @@ export const permissoesLojista = [
   'catalogo.editar',
   'estoque.ajustar',
   'aparencia.editar',
+  'pedidos.ler',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -69,6 +72,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'catalogo.editar',
     'estoque.ajustar',
     'aparencia.editar',
+    'pedidos.ler',
   ],
   gerente: [
     'loja.ler',
@@ -77,9 +81,10 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'catalogo.editar',
     'estoque.ajustar',
     'aparencia.editar',
+    'pedidos.ler',
   ],
-  operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar'],
-  somente_leitura: ['loja.ler', 'catalogo.ler'],
+  operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar', 'pedidos.ler'],
+  somente_leitura: ['loja.ler', 'catalogo.ler', 'pedidos.ler'],
 };
 
 export function equipePode(papel: PapelEquipe, permissao: PermissaoEquipe): boolean {

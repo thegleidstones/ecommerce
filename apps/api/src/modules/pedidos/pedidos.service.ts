@@ -75,7 +75,8 @@ export class ReservasInconsistentesError extends Error {
 
 /**
  * Pedidos (decisão 0006). Os métodos recebem a transação de quem chama (checkout, consumidores),
- * para o pedido, as reservas e o evento irem juntos. As rotas são as do checkout (vitrine).
+ * para o pedido, as reservas e o evento irem juntos. As rotas são as do checkout (vitrine); a
+ * leitura do painel fica no PedidosPainelService (etapa 4c).
  */
 @Injectable()
 export class PedidosService {
@@ -150,12 +151,6 @@ export class PedidosService {
     await this.evento(tx, pedido!, 'criado');
     // A cobrança nasce depois, no worker (pedido.criado).
     return paraResposta(pedido!, linhasItens, null);
-  }
-
-  /** Pedido com itens, ou null se não existir na loja da transação. */
-  async buscar(tx: Transacao, pedidoId: string): Promise<PedidoResposta | null> {
-    const [pedido] = await tx.select().from(pedidos).where(eq(pedidos.id, pedidoId));
-    return pedido ? this.resposta(tx, pedido) : null;
   }
 
   /** Só devolve o pedido ao carrinho que o criou; para qualquer outro, é como não existir. */

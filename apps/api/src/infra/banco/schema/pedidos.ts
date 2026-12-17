@@ -77,6 +77,8 @@ export const pedidos = pgTable(
     unique('pedidos_tenant_numero_key').on(t.tenantId, t.numero),
     unique('pedidos_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     index('pedidos_tenant_criado_idx').on(t.tenantId, t.createdAt.desc()),
+    // Lista do painel filtrada por status (etapa 4c, fatia 1).
+    index('pedidos_tenant_status_criado_idx').on(t.tenantId, t.status, t.createdAt.desc()),
     index('pedidos_tenant_carrinho_idx').on(t.tenantId, t.carrinhoResumo),
     // Varredura da expiração (fatia 5), entre lojas: só pela função pedidos_a_expirar.
     index('pedidos_aguardando_expira_idx')

@@ -2,18 +2,21 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import type { PermissaoLojista } from '@ecommerce/contratos';
 import type { ReactNode } from 'react';
 import { ProvedorSessao, useSessao } from '../lib/sessao';
 import { ROTULO_PAPEL } from '../lib/textos';
 import { Carregando } from './aviso';
 import { Botao } from './botao';
 
-const ITENS_MENU = [
+/** Itens do menu. Com `permissao`, só aparece para o papel que a tem (a API confere de novo). */
+const ITENS_MENU: readonly { href: string; rotulo: string; permissao?: PermissaoLojista }[] = [
+  { href: '/pedidos', rotulo: 'Pedidos', permissao: 'pedidos.ler' },
   { href: '/produtos', rotulo: 'Produtos' },
   { href: '/categorias', rotulo: 'Categorias' },
   { href: '/opcoes', rotulo: 'Opções' },
   { href: '/estoque', rotulo: 'Estoque' },
-] as const;
+];
 
 function Topo() {
   const sessao = useSessao();
@@ -37,16 +40,18 @@ function Topo() {
       </div>
       <nav className="navegacao" aria-label="Principal">
         <ul>
-          {ITENS_MENU.map((item) => {
-            const atual = caminho === item.href || caminho.startsWith(`${item.href}/`);
-            return (
-              <li key={item.href}>
-                <Link href={item.href} aria-current={atual ? 'page' : undefined}>
-                  {item.rotulo}
-                </Link>
-              </li>
-            );
-          })}
+          {ITENS_MENU.filter((item) => !item.permissao || sessao.pode(item.permissao)).map(
+            (item) => {
+              const atual = caminho === item.href || caminho.startsWith(`${item.href}/`);
+              return (
+                <li key={item.href}>
+                  <Link href={item.href} aria-current={atual ? 'page' : undefined}>
+                    {item.rotulo}
+                  </Link>
+                </li>
+              );
+            },
+          )}
         </ul>
       </nav>
     </header>

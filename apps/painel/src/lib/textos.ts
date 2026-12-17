@@ -1,4 +1,5 @@
 import type {
+  MetodoPagamento,
   OrigemMercadoria,
   OrigemMovimentacao,
   PapelLojista,
@@ -6,6 +7,8 @@ import type {
   PendenciaPublicacao,
   StatusImagem,
   StatusLoja,
+  StatusPagamento,
+  StatusPedido,
   StatusProduto,
   TipoMovimentacao,
   ValorDaVariacao,
@@ -88,3 +91,31 @@ export function listarComE(itens: readonly string[]): string {
   if (itens.length <= 1) return itens.join('');
   return `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`;
 }
+
+export const ROTULO_STATUS_PEDIDO: Record<StatusPedido, string> = {
+  aguardando_pagamento: 'Aguardando pagamento',
+  pago: 'Pago',
+  expirado: 'Expirado',
+  cancelado: 'Cancelado',
+};
+
+/** Classe do selo de status na lista e no detalhe. */
+export const CLASSE_STATUS_PEDIDO: Record<StatusPedido, string> = {
+  aguardando_pagamento: 'etiqueta etiqueta-alerta',
+  pago: 'etiqueta etiqueta-sucesso',
+  expirado: 'etiqueta',
+  cancelado: 'etiqueta',
+};
+
+export const ROTULO_METODO_PAGAMENTO: Record<MetodoPagamento, string> = {
+  pix: 'Pix',
+  cartao: 'Cartão',
+};
+
+export const ROTULO_STATUS_PAGAMENTO: Record<StatusPagamento, string> = {
+  pendente: 'Pendente',
+  aprovado: 'Aprovado',
+  recusado: 'Recusado',
+  cancelado: 'Cancelado',
+  estornado: 'Estornado',
+};

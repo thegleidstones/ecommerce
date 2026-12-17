@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   centavosParaTexto,
+  formatarCep,
   formatarReais,
+  formatarTelefone,
   inteiroOuNulo,
   textoOuNulo,
   textoParaCentavos,
@@ -61,5 +63,18 @@ describe('campos de formulário', () => {
   it('textoOuNulo', () => {
     expect(textoOuNulo('  ')).toBeNull();
     expect(textoOuNulo('Malwee')).toBe('Malwee');
+  });
+});
+
+describe('formatarTelefone e formatarCep', () => {
+  it('formata celular, fixo e CEP', () => {
+    expect(formatarTelefone('11987654321')).toBe('(11) 98765-4321');
+    expect(formatarTelefone('1134567890')).toBe('(11) 3456-7890');
+    expect(formatarCep('01310100')).toBe('01310-100');
+  });
+
+  it('devolve como veio o que não reconhece', () => {
+    expect(formatarTelefone('123')).toBe('123');
+    expect(formatarCep('0131')).toBe('0131');
   });
 });
