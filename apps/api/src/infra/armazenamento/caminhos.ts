@@ -74,6 +74,12 @@ function validarLoja(ref: RefImagemLoja): RefImagemLoja {
   return ref;
 }
 
+/** Original da imagem da loja (privado). A versão entra no nome: reenviar não sobrescreve. */
+export function caminhoOriginalLoja(ref: RefImagemLoja): string {
+  const { tenantId, imagemId, versao } = validarLoja(ref);
+  return `originais/lojas/${tenantId}/aparencia/${imagemId}-v${versao}`;
+}
+
 /** Derivada em WebP da imagem da loja (pública, cache longo). */
 export function caminhoDerivadaLoja(ref: RefImagemLoja, largura: LarguraImagem): string {
   const { tenantId, imagemId, versao } = validarLoja(ref);

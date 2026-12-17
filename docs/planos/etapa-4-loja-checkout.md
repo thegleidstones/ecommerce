@@ -1,6 +1,6 @@
 # Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
 
-Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c em andamento** (fatia 1, pedidos, feita em 17/12/2026). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
+Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c em andamento** (fatias 1, pedidos, e 2, imagens da loja, feitas em 17/12/2026). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
 
 Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
 
@@ -74,7 +74,7 @@ A 4a não depende da 4b. A 4b usa o carrinho e as rotas públicas da 4a.
     - Para publicar, a imagem precisa estar pronta e já ter as versões geradas.
     - As consultas filtram pela loja além do RLS.
     - A suíte de isolamento do banco ganhou os testes de escrita cruzada e de imutabilidade das 3 tabelas.
-- **Pendente na 4c:** envio e processamento de `imagens_loja` (caminhos `…/aparencia/` já em `caminhos.ts`), rotas de histórico e "voltar à anterior" e a tela Aparência. **Na 4b:** consumidor de `tema.publicado` → revalidar `loja:{tenant}`.
+- **Pendente na 4c:** ~~envio e processamento de `imagens_loja`~~ (fatia 2 da 4c), rotas de histórico e "voltar à anterior" e a tela Aparência. **Na 4b:** consumidor de `tema.publicado` → revalidar `loja:{tenant}`.
 
 ### Fatia 4: `packages/ui` e `apps/loja` (Next.js)
 - Criar `packages/ui`: tokens (variáveis com nomes estáveis, por exemplo `--loja-cor-primaria`) e componentes básicos (botão, campo, preço, seletor de grade tamanho/cor, selo esgotado). O painel adota o pacote depois, sem pressa.
@@ -265,6 +265,6 @@ Busca (Typesense), domínio próprio (tabela `dominios` e Cloudflare for SaaS), 
 Decidido com o usuário em 17/12/2026: pedidos primeiro; `pedidos.ler` para os 4 papéis; CPF sempre mascarado e sem filtro por CPF. Decisões em `docs/decisoes/0007-painel-4c.md`.
 
 1. **Pedidos** (lista e detalhe, só leitura). Plano: `docs/planos/etapa-4c-fatia-1-pedidos.md`. **Feito (17/12/2026).**
-2. Envio e processamento de `imagens_loja` (logo e banners).
+2. Envio e processamento de `imagens_loja` (logo e banners), só API. Plano: `docs/planos/etapa-4c-fatia-2-imagens-loja.md`. **Feito (17/12/2026).**
 3. Histórico do tema e "voltar à anterior".
 4. Tela Aparência com pré-visualização no cliente (`cssDoTema`).

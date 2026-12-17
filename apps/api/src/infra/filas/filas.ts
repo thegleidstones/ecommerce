@@ -38,7 +38,12 @@ export const dadosJobImagemSchema = z.object({
 });
 export type DadosJobImagem = z.infer<typeof dadosJobImagemSchema>;
 
-export type TipoJobImagem = 'processar' | 'expirar' | 'apagar';
+/**
+ * Mesma fila para as imagens do produto e da aparência da loja (imagens_loja, sufixo `-loja`):
+ * um único consumidor com concorrência 1 (memória do sharp).
+ */
+export type TipoJobImagem =
+  'processar' | 'expirar' | 'apagar' | 'processar-loja' | 'expirar-loja' | 'apagar-loja';
 
 /**
  * Id determinístico (o BullMQ não aceita ":" em ids próprios). A versão entra no id: trocar a

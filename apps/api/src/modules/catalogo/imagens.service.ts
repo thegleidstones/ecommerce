@@ -1,7 +1,5 @@
 import {
   ConflictException,
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -31,7 +29,7 @@ import {
   type TipoJobImagem,
 } from '../../infra/filas/filas.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
+import { limitarPorMinuto } from '../../infra/redis/limite-por-minuto.js';
 import { paraImagem } from './catalogo.leitura.js';
 
 /** Validade da URL de envio. */
@@ -294,19 +292,8 @@ export class ImagensService {
     if (!valor) throw new UnprocessableEntityException({ mensagem: 'Cor não encontrada.' });
   }
 
-  /** Limite por loja no Redis (chave com a loja), contra abuso de URLs e de HEAD no armazenamento. */
-  private async limitar(tenantId: string, acao: string, maximo: number): Promise<void> {
-    const minuto = Math.floor(Date.now() / 60_000).toString();
-    const chave = chaveRedisDaLoja(tenantId, 'limite', acao, minuto);
-    const [[, total]] = (await this.redis.multi().incr(chave).expire(chave, 120).exec()) as [
-      [Error | null, number],
-    ];
-    if (total > maximo) {
-      throw new HttpException(
-        { mensagem: 'Muitos envios seguidos. Aguarde um minuto.' },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+  private limitar(tenantId: string, acao: string, maximo: number): Promise<void> {
+    return limitarPorMinuto(this.redis, tenantId, acao, maximo);
   }
 
   private ref(imagem: LinhaImagem) {

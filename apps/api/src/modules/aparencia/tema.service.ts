@@ -142,12 +142,22 @@ export class TemaService {
    * também precisam estar prontas e com as versões geradas (senão a vitrine as descartaria).
    */
   private async conferirImagens(tx: Transacao, tema: Tema, exigirProntas: boolean): Promise<void> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
     const ids = imagensDoTema(tema);
     if (ids.length === 0) return;
     const linhas = await tx
       .select({ id: imagensLoja.id, status: imagensLoja.status, larguras: imagensLoja.larguras })
       .from(imagensLoja)
-      .where(and(inArray(imagensLoja.id, ids), isNull(imagensLoja.excluidoEm)));
+      .where(
+        and(
+          inArray(imagensLoja.id, ids),
+          eq(imagensLoja.tenantId, tenantId),
+          isNull(imagensLoja.excluidoEm),
+        ),
+      )
+      // FOR SHARE: uma exclusão ou troca simultânea (ImagensLojaService) espera esta transação, ou
+      // esta espera aquela e já vê a imagem excluída.
+      .for('share');
     if (linhas.length !== ids.length) {
       throw new UnprocessableEntityException({ mensagem: 'Imagem do tema não encontrada.' });
     }

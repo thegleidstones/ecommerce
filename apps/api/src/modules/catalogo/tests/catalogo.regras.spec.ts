@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   CaminhoInvalidoError,
   caminhoDerivada,
+  caminhoDerivadaLoja,
   caminhoOriginal,
+  caminhoOriginalLoja,
   versoesPublicas,
 } from '../../../infra/armazenamento/caminhos.js';
 import { assinatura, combinacoes, escaparLike, skuLivre, slugLivre } from '../catalogo.regras.js';
-import { tipoPelosBytes } from '../imagens.regras.js';
+import { tipoPelosBytes } from '../../../infra/armazenamento/imagens.regras.js';
 
 const LOJA = '11111111-1111-4111-8111-111111111111';
 const PRODUTO = '22222222-2222-4222-8222-222222222222';
@@ -66,6 +68,21 @@ describe('caminhos do armazenamento', () => {
     expect(
       versoesPublicas('https://img.exemplo/', ref, [1600, 320, 999]).map((v) => v.largura),
     ).toEqual([320, 1600]);
+  });
+
+  it('imagem da aparência: original privado e derivada pública, sob a pasta da loja', () => {
+    const loja = { tenantId: LOJA, imagemId: IMAGEM, versao: 3 };
+    expect(caminhoOriginalLoja(loja)).toBe(`originais/lojas/${LOJA}/aparencia/${IMAGEM}-v3`);
+    expect(caminhoDerivadaLoja(loja, 320)).toBe(
+      `publico/lojas/${LOJA}/aparencia/${IMAGEM}-v3-320.webp`,
+    );
+    expect(() => caminhoOriginalLoja({ ...loja, tenantId: '../outra' })).toThrow(
+      CaminhoInvalidoError,
+    );
+    expect(() => caminhoOriginalLoja({ ...loja, imagemId: `${IMAGEM}/x` })).toThrow(
+      CaminhoInvalidoError,
+    );
+    expect(() => caminhoOriginalLoja({ ...loja, versao: 1.5 })).toThrow(CaminhoInvalidoError);
   });
 });
 

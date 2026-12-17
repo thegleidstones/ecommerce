@@ -16,9 +16,14 @@ import {
   type TipoJobImagem,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
+import { AparenciaWorkerModule } from '../aparencia/aparencia-worker.module.js';
+import { ImagensLojaProcessamentoService } from '../aparencia/imagens-loja-processamento.service.js';
 import { ImagensProcessamentoService } from './imagens-processamento.service.js';
 
-/** Consumidor da fila de imagens (só no worker). Um job por vez: o sharp usa muita memória. */
+/**
+ * Consumidor da fila de imagens (só no worker): as do produto e as da aparência da loja (jobs com
+ * sufixo `-loja`). Um job por vez: o sharp usa muita memória.
+ */
 @Injectable()
 export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(ConsumidorImagens.name);
@@ -28,6 +33,7 @@ export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationS
     @Inject(CONFIGURACAO) private readonly config: Configuracao,
     private readonly contexto: ContextoRequisicao,
     private readonly imagens: ImagensProcessamentoService,
+    private readonly imagensLoja: ImagensLojaProcessamentoService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -42,11 +48,12 @@ export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationS
         erro.name === 'UnrecoverableError' || job.attemptsMade >= (job.opts.attempts ?? 1);
       // Só nome e mensagem curta: nunca o objeto do erro (pode levar requisições assinadas).
       this.logger.warn({ job: job.name, erro: erro.name, esgotou }, 'job de imagem falhou');
-      if (esgotou && job.name === 'processar') {
+      if (esgotou && (job.name === 'processar' || job.name === 'processar-loja')) {
         const dados = dadosJobImagemSchema.safeParse(job.data);
         if (dados.success) {
+          const servico = job.name === 'processar' ? this.imagens : this.imagensLoja;
           void executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
-            this.imagens.marcarFalha(dados.data),
+            servico.marcarFalha(dados.data),
           ).catch(() => this.logger.warn({ job: job.name }, 'não marcou a falha da imagem'));
         }
       }
@@ -64,6 +71,12 @@ export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationS
           return this.imagens.expirar(dados);
         case 'apagar':
           return this.imagens.apagar(dados);
+        case 'processar-loja':
+          return this.imagensLoja.processar(dados);
+        case 'expirar-loja':
+          return this.imagensLoja.expirar(dados);
+        case 'apagar-loja':
+          return this.imagensLoja.apagar(dados);
         default:
           return Promise.resolve();
       }
@@ -78,6 +91,7 @@ export class ConsumidorImagens implements OnApplicationBootstrap, OnApplicationS
 
 /** Parte do catálogo que roda no worker (sem controllers HTTP). */
 @Module({
+  imports: [AparenciaWorkerModule],
   providers: [ImagensProcessamentoService, ConsumidorImagens],
 })
 export class CatalogoWorkerModule {}

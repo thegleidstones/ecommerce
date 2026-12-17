@@ -1,40 +1,17 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import {
-  LARGURAS_IMAGEM,
-  TAMANHO_MAXIMO_IMAGEM_BYTES,
-  type LarguraImagem,
-} from '@ecommerce/contratos';
-import { UnrecoverableError } from 'bullmq';
+import { LARGURAS_IMAGEM, type LarguraImagem } from '@ecommerce/contratos';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
-import sharp, { type Metadata } from 'sharp';
-import {
-  ARMAZENAMENTO,
-  ArquivoGrandeDemaisError,
-  type Armazenamento,
-} from '../../infra/armazenamento/armazenamento.js';
+import { ARMAZENAMENTO, type Armazenamento } from '../../infra/armazenamento/armazenamento.js';
 import {
   caminhoDerivada,
   caminhoOriginal,
   type RefImagem,
 } from '../../infra/armazenamento/caminhos.js';
+import { gerarDerivadas } from '../../infra/armazenamento/derivadas.js';
+import { VERSOES_LIMPAS } from '../../infra/armazenamento/imagens.regras.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { imagensProduto } from '../../infra/banco/schema/index.js';
 import type { DadosJobImagem } from '../../infra/filas/filas.js';
-import {
-  FORMATO_DO_TIPO,
-  LIMITE_LADO,
-  LIMITE_PIXELS,
-  tipoPelosBytes,
-  VERSOES_LIMPAS,
-} from './imagens.regras.js';
-
-// Um processo do worker não acumula memória de imagens nem usa todos os núcleos.
-sharp.cache(false);
-sharp.concurrency(1);
-
-const CACHE_DERIVADAS = 'public, max-age=31536000, immutable';
-/** Tempo máximo de cada etapa do sharp (bombas de CPU, como JPEG progressivo com muitos scans). */
-const TEMPO_MAXIMO_SHARP_SEG = 20;
 
 /**
  * Trabalho do worker sobre as imagens. Sempre chamado dentro de executarJobDaLoja: tudo é relido
@@ -61,60 +38,9 @@ export class ImagensProcessamentoService {
     if (!imagem || imagem.status !== 'processando') return; // já tratada ou trocada: nada a fazer
     const ref = this.ref(imagem);
 
-    let original: Buffer;
-    try {
-      original = await armazenamento.baixar(caminhoOriginal(ref), TAMANHO_MAXIMO_IMAGEM_BYTES);
-    } catch (erro) {
-      if (erro instanceof ArquivoGrandeDemaisError)
-        throw new UnrecoverableError('arquivo grande demais');
-      throw erro;
-    }
-    const tipo = tipoPelosBytes(original);
-    if (!tipo || tipo !== imagem.tipoOriginal) {
-      throw new UnrecoverableError('arquivo não é a imagem declarada');
-    }
-    const opcoes = {
-      limitInputPixels: LIMITE_PIXELS,
-      failOn: 'error' as const,
-      pages: 1,
-      sequentialRead: true,
-    };
-    let meta: Metadata;
-    try {
-      meta = await sharp(original, opcoes).timeout({ seconds: TEMPO_MAXIMO_SHARP_SEG }).metadata();
-    } catch {
-      throw new UnrecoverableError('imagem ilegível');
-    }
-    if (
-      meta.format !== FORMATO_DO_TIPO[tipo] ||
-      !meta.width ||
-      !meta.height ||
-      meta.width > LIMITE_LADO ||
-      meta.height > LIMITE_LADO
-    ) {
-      throw new UnrecoverableError('formato ou dimensões fora do permitido');
-    }
-
-    for (const largura of LARGURAS_IMAGEM) {
-      // Sem withMetadata/keepMetadata: EXIF (e GPS) não passam para as derivadas.
-      let webp: Buffer;
-      try {
-        webp = await sharp(original, opcoes)
-          .rotate()
-          .resize({ width: largura, withoutEnlargement: true })
-          .webp({ quality: 80 })
-          .timeout({ seconds: TEMPO_MAXIMO_SHARP_SEG })
-          .toBuffer();
-      } catch {
-        throw new UnrecoverableError('falha ao converter a imagem');
-      }
-      await armazenamento.gravar(
-        caminhoDerivada(ref, largura),
-        webp,
-        'image/webp',
-        CACHE_DERIVADAS,
-      );
-    }
+    await gerarDerivadas(armazenamento, caminhoOriginal(ref), imagem.tipoOriginal, (largura) =>
+      caminhoDerivada(ref, largura),
+    );
 
     const pronta = await this.banco.transacao(async (tx) => {
       const [linha] = await tx
