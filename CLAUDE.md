@@ -41,6 +41,7 @@ Trocar de "tudo numa VM" para servidores separados deve ser só mudar onde as im
 - Uma tarefa por sessão, com escopo pequeno. Planeje antes de mudanças grandes.
 - Use as skills em `.claude/skills/` (nova tabela, novo módulo, novo adaptador, novo evento, fiscal, novo campo) e os agentes em `.claude/agents/`.
 - Todo módulo novo traz testes, inclusive o de isolamento entre lojas.
+- Máquina com poucos recursos: no início de cada implementação, suba só os containers necessários (skill `docker-subir-etapa`); depois da revisão aprovada, dos testes passando e do commit, pare tudo (skill `docker-parar-tudo`).
 - Rode apenas os testes do que mudou (ex.: `pnpm --filter api test`, `turbo run test --filter=...[origin/main]`), com saída reduzida.
 - Regras tributárias e jurídicas não são decididas pelo código: registrar a dúvida em `docs/`.
 
