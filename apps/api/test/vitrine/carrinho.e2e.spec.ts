@@ -322,6 +322,19 @@ describe('vitrine: carrinho', () => {
       corpoCarrinho(await adicionar(variacaoId, 1, { token: novoToken(), ip: '0.0.0.0' }));
     }
   });
+
+  it('IPv6: endereços da mesma rede /64 dividem o teto de carrinhos novos', async () => {
+    const grupo = () => Math.floor(Math.random() * 0xffff).toString(16);
+    const rede = `2001:db8:${grupo()}:${grupo()}`;
+    const produto = await naAurora({ precoCentavos: 1000, estoqueInicial: 100 });
+    const variacaoId = produto.variacoes[0]!.id;
+    let ultimo = 200;
+    for (let i = 0; i < 25 && ultimo === 200; i++) {
+      const ip = `${rede}:${grupo()}:${grupo()}:${grupo()}:${i + 1}`;
+      ultimo = (await adicionar(variacaoId, 1, { token: novoToken(), ip })).statusCode;
+    }
+    expect(ultimo).toBe(429);
+  });
 });
 
 describe('vitrine: isolamento do carrinho entre lojas', () => {

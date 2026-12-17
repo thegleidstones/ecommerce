@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkoutEntradaSchema } from './checkout.js';
+import { checkoutConflitoSchema, checkoutEntradaSchema } from './checkout.js';
 
 const valido = {
   cliente: {
@@ -17,6 +17,7 @@ const valido = {
     uf: 'SP',
   },
   metodoPagamento: 'pix',
+  totalEsperadoCentavos: 7990,
 };
 
 describe('contrato do checkout', () => {
@@ -42,6 +43,27 @@ describe('contrato do checkout', () => {
     expect(com({}, { uf: 'XX' })).toBe(false);
     expect(com({ telefone: '98765-4321' })).toBe(false);
     expect(com({}, { cep: '0131010' })).toBe(false);
+  });
+
+  it('exige o total esperado, inteiro e não negativo', () => {
+    for (const totalEsperadoCentavos of [undefined, -1, 10.5, '7990']) {
+      expect(checkoutEntradaSchema.safeParse({ ...valido, totalEsperadoCentavos }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('conflito: cada motivo com os seus dados', () => {
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'carrinho_vazio' }).success).toBe(true);
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'sem_saldo' }).success).toBe(false);
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'total_alterado' }).success).toBe(false);
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'ja_finalizado' }).success).toBe(false);
+    expect(
+      checkoutConflitoSchema.safeParse({
+        motivo: 'ja_finalizado',
+        pedidoId: '0b9d6c7e-5f4a-4c3b-9a2d-1e0f9a8b7c6d',
+      }).success,
+    ).toBe(true);
   });
 
   it('não aceita preço, itens ou campos extras no corpo', () => {

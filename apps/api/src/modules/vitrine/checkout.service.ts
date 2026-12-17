@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as esperar } from 'node:timers/promises';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import type {
+  CheckoutConflito,
+  CheckoutEntrada,
+  CotacaoFreteResposta,
+  PedidoResposta,
+} from '@ecommerce/contratos';
+import type { Redis } from 'ioredis';
+import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { LimitesService } from '../../infra/auth/limites.service.js';
+import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
+import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
+import { REDIS } from '../../infra/redis/redis.module.js';
+import { PROVEDOR_FRETE, type ProvedorFrete } from '../frete/provedor-frete.js';
+import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
+import { CarrinhoService, type ItemCheckout, type LinhaCarrinho } from './carrinho.service.js';
+import { criarResumosCheckout } from './checkout-resumos.js';
+import { ipDesconhecido, redeDoIp } from './rede-ip.js';
+
+/** Tetos na janela dos limites (15 min). */
+const MAX_POR_IP = 10;
+const MAX_POR_CARRINHO = 10;
+/** Todo envio do carrinho, repetições incluídas. */
+const MAX_ENVIOS_POR_CARRINHO = 100;
+const MAX_POR_CPF = 5;
+const MAX_COTACOES_POR_IP = 60;
+/** Trava por carrinho: some sozinha se o processo cair. Quem espera tenta por cerca de 5 s. */
+const VALIDADE_TRAVA_MS = 30_000;
+const ESPERA_TRAVA_MS = 100;
+const MAX_ESPERAS_TRAVA = 50;
+const TENTATIVAS_LIMPEZA = 2;
+const SCRIPT_SOLTAR =
+  "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+
+export interface ResultadoCheckout {
+  pedido: PedidoResposta;
+  /** Resposta repetida pela mesma chave de idempotência (200 em vez de 201). */
+  repetido: boolean;
+}
+
+const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
+  sem_saldo: 'Parte dos itens não está mais disponível.',
+  total_alterado: 'O valor do pedido mudou. Confira antes de finalizar.',
+  carrinho_vazio: 'O carrinho está vazio.',
+  em_andamento: 'Este pedido ainda está sendo processado. Aguarde um instante.',
+  ja_finalizado: 'Este carrinho já virou um pedido que aguarda pagamento.',
+};
+
+const conflito = (dados: CheckoutConflito) =>
+  new ConflictException({ statusCode: 409, message: MENSAGENS[dados.motivo], ...dados });
+
+/** Checkout rápido, sem conta (etapa 4b, fatia 3a; decisão 0006). */
+@Injectable()
+export class CheckoutService {
+  private readonly logger = new Logger(CheckoutService.name);
+  private readonly resumos: ReturnType<typeof criarResumosCheckout>;
+
+  constructor(
+    @Inject(CONFIGURACAO) config: Configuracao,
+    @Inject(PROVEDOR_FRETE) private readonly frete: ProvedorFrete,
+    @Inject(REDIS) private readonly redis: Redis,
+    private readonly banco: BancoLoja,
+    private readonly contexto: ContextoRequisicao,
+    private readonly limites: LimitesService,
+    private readonly carrinho: CarrinhoService,
+    private readonly pedidos: PedidosService,
+  ) {
+    if (!config.CHAVE_HMAC) throw new Error('CHAVE_HMAC não configurada.');
+    this.resumos = criarResumosCheckout(Buffer.from(config.CHAVE_HMAC, 'base64'));
+  }
+
+  async cotarFrete(token: string | null, cep: string): Promise<CotacaoFreteResposta> {
+    const valido = this.exigirToken(token);
+    await this.limitarPorIp('vitrine-frete', MAX_COTACOES_POR_IP);
+    await this.tetos().porValor('vitrine-frete-carrinho', valido, MAX_COTACOES_POR_IP);
+    const linhas = await this.carrinho.linhas(valido);
+    if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
+    return { opcoes: await this.frete.cotar(cep, linhas) };
+  }
+
+  /**
+   * Cria o pedido a partir do carrinho. A mesma chave com o mesmo conteúdo devolve o mesmo pedido,
+   * mesmo que o carrinho já tenha sido apagado; com outro conteúdo, 422.
+   */
+  async finalizar(
+    token: string | null,
+    chaveIdempotencia: string,
+    entrada: CheckoutEntrada,
+  ): Promise<ResultadoCheckout> {
+    const valido = this.exigirToken(token);
+    const tetos = this.tetos();
+    await this.limitarPorIp('vitrine-checkout', MAX_POR_IP);
+
+    const carrinhoResumo = this.resumos.carrinho(valido);
+    const hashCorpo = this.resumos.corpo(entrada, carrinhoResumo);
+    const repetir = () => this.repetido(chaveIdempotencia, hashCorpo);
+    // Reenviar um pedido já criado (rede caiu) não gasta o teto do carrinho nem o do CPF; só um
+    // teto alto, que vale também sem o IP do cliente.
+    await tetos.porValor('vitrine-checkout-envio', valido, MAX_ENVIOS_POR_CARRINHO);
+    const anterior = await repetir();
+    if (anterior) return anterior;
+    await tetos.porValor('vitrine-checkout-carrinho', valido, MAX_POR_CARRINHO);
+    // O teto do CPF só conta pedidos criados: tentativas com o CPF de outra pessoa não a
+    // bloqueiam.
+    const acaoCpf = 'vitrine-checkout-cpf';
+    await tetos.conferirValor(acaoCpf, entrada.cliente.cpf, MAX_POR_CPF);
+
+    // Uma finalização por carrinho de cada vez: duas chaves em paralelo não viram dois pedidos.
+    const trava = chaveRedisDaLoja(
+      this.contexto.tenantIdObrigatorio(),
+      'checkout-trava',
+      carrinhoResumo,
+    );
+    const dono = randomUUID();
+    for (let espera = 0; ; espera++) {
+      if ((await this.redis.set(trava, dono, 'PX', VALIDADE_TRAVA_MS, 'NX')) === 'OK') break;
+      await esperar(ESPERA_TRAVA_MS);
+      const vencedor = await repetir();
+      if (vencedor) return vencedor;
+      if (espera >= MAX_ESPERAS_TRAVA) throw conflito({ motivo: 'em_andamento' });
+    }
+
+    try {
+      let criado: Awaited<ReturnType<CheckoutService['criar']>>;
+      try {
+        criado = await this.criar(valido, {
+          chaveIdempotencia,
+          hashCorpo,
+          carrinhoResumo,
+          entrada,
+        });
+      } catch (erro) {
+        // Outra requisição com a mesma chave pode ter criado o pedido (trava vencida, chave única
+        // no banco): a resposta é o pedido dela.
+        const vencedor = await repetir();
+        if (vencedor) return vencedor;
+        if (erro instanceof SemSaldoError) {
+          throw conflito({ motivo: 'sem_saldo', variacaoIds: erro.variacaoIds });
+        }
+        throw erro;
+      }
+
+      // O pedido já existe: uma falha daqui em diante faria o comprador achar que não comprou.
+      try {
+        await tetos.registrarValor(acaoCpf, entrada.cliente.cpf);
+      } catch (erro) {
+        this.logger.warn(resumoDoErro(erro), 'registro do teto por CPF falhou');
+      }
+      await this.limparCarrinho(valido, criado.linhas);
+      return { pedido: criado.pedido, repetido: false };
+    } finally {
+      await this.redis
+        .eval(SCRIPT_SOLTAR, 1, trava, dono)
+        .catch((erro: unknown) => this.logger.warn(resumoDoErro(erro), 'trava não solta'));
+    }
+  }
+
+  async pedido(token: string | null, pedidoId: string): Promise<PedidoResposta> {
+    const pedido = token
+      ? await this.banco.transacao((tx) =>
+          this.pedidos.buscarDoCarrinho(
+            tx,
+            this.contexto.tenantIdObrigatorio(),
+            pedidoId,
+            this.resumos.carrinho(token),
+          ),
+        )
+      : null;
+    if (!pedido) throw new NotFoundException('Pedido não encontrado.');
+    return pedido;
+  }
+
+  private async criar(
+    token: string,
+    dados: {
+      chaveIdempotencia: string;
+      hashCorpo: string;
+      carrinhoResumo: string;
+      entrada: CheckoutEntrada;
+    },
+  ): Promise<{ pedido: PedidoResposta; linhas: LinhaCarrinho[] }> {
+    const { entrada, ...marcas } = dados;
+    const linhas: LinhaCarrinho[] = await this.carrinho.linhas(token);
+    if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
+
+    // O carrinho ainda tem exatamente as linhas de um pedido dele, todas anteriores ao pedido (a
+    // limpeza falhou): outra chave (página recarregada) não vira um segundo pedido. Comprar de novo
+    // o mesmo item depois de uma limpeza bem-sucedida cria linha nova e segue normalmente.
+    const ultimo = await this.banco.transacao((tx) =>
+      this.pedidos.itensDoUltimoAguardando(
+        tx,
+        this.contexto.tenantIdObrigatorio(),
+        dados.carrinhoResumo,
+      ),
+    );
+    if (ultimo && naoLimpo(linhas, ultimo)) {
+      await this.limparCarrinho(token, linhas);
+      throw conflito({ motivo: 'ja_finalizado', pedidoId: ultimo.pedidoId });
+    }
+
+    const [opcao] = await this.frete.cotar(entrada.endereco.cep, linhas);
+
+    const pedido = await this.banco.transacao(async (tx) => {
+      const itens = await this.carrinho.itensParaCheckout(tx, linhas);
+      const emFalta = itens.filter((i) => !i.disponivel).map((i) => i.variacaoId);
+      // Nunca cria um pedido sem parte dos itens.
+      if (emFalta.length > 0) throw conflito({ motivo: 'sem_saldo', variacaoIds: emFalta });
+      const disponiveis = itens.filter(
+        (i): i is Extract<ItemCheckout, { disponivel: true }> => i.disponivel,
+      );
+      const total =
+        opcao.valorCentavos +
+        disponiveis.reduce((s, i) => s + i.precoUnitarioCentavos * i.quantidade, 0);
+      if (total !== entrada.totalEsperadoCentavos) {
+        throw conflito({ motivo: 'total_alterado', totalCentavos: total });
+      }
+      return this.pedidos.criar(tx, {
+        ...marcas,
+        tenantId: this.contexto.tenantIdObrigatorio(),
+        metodoPagamento: entrada.metodoPagamento,
+        cliente: entrada.cliente,
+        endereco: entrada.endereco,
+        freteCentavos: opcao.valorCentavos,
+        itens: disponiveis.map(({ disponivel: _, ...item }) => item),
+      });
+    });
+    return { pedido, linhas };
+  }
+
+  private async repetido(chave: string, hashCorpo: string): Promise<ResultadoCheckout | null> {
+    const existente = await this.banco.transacao((tx) =>
+      this.pedidos.buscarPorChave(tx, this.contexto.tenantIdObrigatorio(), chave),
+    );
+    if (!existente) return null;
+    if (existente.hashCorpo !== hashCorpo) {
+      throw new UnprocessableEntityException('Chave de idempotência já usada com outros dados.');
+    }
+    return { pedido: existente.pedido, repetido: true };
+  }
+
+  private exigirToken(token: string | null): string {
+    if (!token) throw new BadRequestException('Carrinho não informado.');
+    return token;
+  }
+
+  /** Tetos com as chaves da loja do contexto (`tenant:{id}:limite:...`). */
+  private tetos() {
+    return this.limites.daLoja(this.contexto.tenantIdObrigatorio());
+  }
+
+  /** Tira do carrinho o que virou pedido, com uma nova tentativa; falha só vai para o log. */
+  private async limparCarrinho(token: string, linhas: LinhaCarrinho[]): Promise<void> {
+    for (let tentativa = 1; ; tentativa++) {
+      try {
+        await this.carrinho.removerCompradas(token, linhas);
+        return;
+      } catch (erro) {
+        if (tentativa >= TENTATIVAS_LIMPEZA) {
+          this.logger.warn(resumoDoErro(erro), 'limpeza do carrinho depois do pedido falhou');
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * IP junto com a loja (IPv6 pela rede /64). Sem o IP do cliente, valem só os tetos por carrinho
+   * e CPF, e o aviso vai para o log uma vez por janela.
+   */
+  private async limitarPorIp(acao: string, maximo: number): Promise<void> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const tetos = this.limites.daLoja(tenantId);
+    const ip = this.contexto.atual()?.ip ?? null;
+    if (ipDesconhecido(ip)) {
+      if ((await tetos.contarPorIp('vitrine-checkout-sem-ip', null)) <= 1) {
+        // A loja vai no log pelo contexto (tenant_id).
+        this.logger.warn('checkout sem o IP do cliente (confira SALTOS_PROXY na loja)');
+      }
+      return;
+    }
+    await tetos.porIp(acao, redeDoIp(ip), maximo);
+  }
+}
+
+/**
+ * As linhas são as do pedido (mesmas variações e quantidades; uma linha por variação) e todas já
+ * estavam no carrinho quando ele foi criado.
+ */
+function naoLimpo(
+  linhas: LinhaCarrinho[],
+  pedido: { criadoEm: Date; itens: { variacaoId: string; quantidade: number }[] },
+): boolean {
+  if (linhas.length !== pedido.itens.length) return false;
+  const quantidades = new Map(pedido.itens.map((i) => [i.variacaoId, i.quantidade]));
+  return linhas.every(
+    (l) =>
+      quantidades.get(l.variacaoId) === l.quantidade && l.adicionadoEm < pedido.criadoEm.getTime(),
+  );
+}

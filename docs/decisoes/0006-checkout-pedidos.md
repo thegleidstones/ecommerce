@@ -1,6 +1,6 @@
 # 0006: Checkout, pedidos, estoque e outbox (Etapa 4b)
 
-Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbox) e 2 (pedidos e reservas) estão decididas. As fatias seguintes completam esta decisão, e o fecho da 4b traz a revisão transversal. Plano e histórico das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4b).
+Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbox), 2 (pedidos e reservas) e 3a (checkout na API) estão decididas. As fatias seguintes completam esta decisão, e o fecho da 4b traz a revisão transversal. Plano e histórico das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4b).
 
 ## Decisões
 
@@ -29,7 +29,25 @@ Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbo
 | Webhooks            | `webhooks_recebidos` com `tenant_id` e unicidade (`tenant_id`, provedor, id do evento externo). **Sem partição por ora.**                                                                                                                    | A unicidade precisa valer em todo o histórico; em tabela particionada ela teria de incluir a data. O `corpo` bruto pode ter dados do pagador: entra na pendência de retenção.            |
 | Acesso              | Só o papel `app`, sem DELETE e com UPDATE **só de coluna** (status e marcas de encerramento, `id_externo` do pagamento, `ultimo_numero`); itens e webhooks só SELECT e INSERT. Nem `plataforma` nem `sistema`: os consumidores do worker usam o `app` com a loja do job.                                                                                 | Menor privilégio. O Master ganha acesso com a tela de pedidos, com auditoria.                                |
 
+### Fatia 3a: checkout na API
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Rotas | `POST /vitrine/frete/cotacao`, `POST /vitrine/checkout` e `GET /vitrine/pedidos/:id`, só pelo servidor da loja, sem cache. | Nenhuma rota pública nova fora da assinatura da vitrine. |
+| Resumos | `hash_corpo` = HMAC do corpo normalizado com o resumo do carrinho; `carrinho_resumo` = HMAC do token (subchaves HKDF de `CHAVE_HMAC`). | SHA-256 puro de um corpo com CPF e e-mail permitiria testar palpites; a mesma chave em outro carrinho dá 422. |
+| Repetição | 201 na criação e 200 na repetição. Depois de qualquer falha, o pedido da chave é procurado de novo. | Em paralelo, quem perde a corrida pode ver o carrinho já apagado ou o saldo já reservado. |
+| Total esperado | A página manda `totalEsperadoCentavos`; diferente do total relido, 409 `total_alterado`. Item sem saldo ou fora da venda, 409 `sem_saldo`. | O comprador não paga mais do que viu e o pedido nunca perde itens em silêncio. |
+| Leitura do pedido | Só com o token do carrinho que o criou; o resto é o mesmo 404. | O id sozinho não abre o pedido. |
+| Frete | Interface `ProvedorFrete`, escolhida por `PROVEDOR_FRETE`; por ora só `fixo-falso` (`FRETE_FIXO_CENTAVOS`, padrão 2000). Cotado fora da transação. Com `NODE_ENV=production` a API não sobe com adaptador falso, a não ser com `PERMITIR_ADAPTADORES_FALSOS=sim` (só o compose local de réplicas). | O adaptador real é chamada a terceiro; um falso esquecido em produção cobraria frete errado. |
+| Limites (15 min) | 10 por IP na loja (IPv6 por /64, também no carrinho; IPv4 mapeado em qualquer forma vira o IPv4) e 10 por carrinho; 5 **pedidos criados** por CPF na loja. Cotação: 60 por IP e por carrinho. Sem o IP do cliente, valem carrinho e CPF, com aviso no log. Chaves em `tenant:<id>:limite:...` (`LimitesService.daLoja`). | Tentativas com o CPF de outra pessoa não a bloqueiam; repetir um pedido (mesma chave) é atendido antes dos tetos de carrinho e CPF e não gasta nenhum dos dois. |
+| Um por carrinho | Trava no Redis (`tenant:<id>:checkout-trava:<resumo>`, 30 s) durante a criação; quem espera recebe o pedido da própria chave ou, depois de 5 s, 409 `em_andamento`. Depois saem do carrinho só as linhas compradas (duas tentativas). | Duas chaves em paralelo não viram dois pedidos, e um item posto em outra aba não some. |
+| Carrinho não limpo | Se o carrinho tem exatamente as linhas (variações e quantidades) do pedido mais recente dele que aguarda pagamento, **todas postas antes do pedido**, outra chave recebe 409 `ja_finalizado` com o `pedidoId`, e a limpeza é tentada de novo. Com outros itens, ou o mesmo item posto de novo depois da limpeza (linha nova), segue como compra nova. Todo envio, repetições incluídas, conta num teto alto por carrinho (100). | Uma falha do Redis depois do COMMIT não vira um segundo pedido com reservas em dobro. |
+
 ## Riscos aceitos
+
+- **Reserva sem expiração até a fatia 5:** quem troca de IP, carrinho e CPF consegue prender o estoque de uma loja. O checkout **não abre ao público** (3b em produção) antes da expiração das reservas e do Turnstile. Um teto de pedidos por loja fica para decidir com o teste de carga.
+- O teto por CPF confere antes e conta depois do pedido: compras em paralelo com o mesmo CPF em carrinhos diferentes podem passar um pouco de 5.
+- A migração 0015 cria `carrinho_resumo` `NOT NULL` sem valor padrão: num banco local com pedidos criados à mão (não havia rota antes dela), recrie o banco.
 
 - A trava do contador serializa os checkouts de uma mesma loja durante a transação inteira. Medir no teste de carga; se pesar, numerar depois das reservas.
 - O número do pedido é sequencial a partir de 1 e aparece para o comprador: quem compara dois pedidos estima o volume da loja. Aceito como no varejo em geral; começar num valor aleatório por loja é a saída se o lojista pedir.
@@ -39,13 +57,22 @@ Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbo
 
 ## Pendências
 
-- **Fatia 3:** `hash_corpo` como HMAC com chave do servidor (SHA-256 puro de um corpo com CPF e e-mail permite testar palpites); a resposta repetida pela `Idempotency-Key` e a leitura do pedido ligadas ao carrinho que o criou; preço, frete e variação ativa relidos do banco antes de `PedidosService.criar`.
+- **Fatia 3b:** incluir a `Idempotency-Key` no texto assinado pela loja (assinatura v3; hoje a chave viaja fora da assinatura, achado baixo). Também: página `/checkout` com CSP estrita e Turnstile. A loja mantém o cookie do carrinho depois da compra (é o que abre o pedido) e gera uma `Idempotency-Key` por tentativa.
+- **Antes do pagamento real — abuso de reserva:** com várias redes /64 e CPFs gerados, um robô prende o estoque pelo prazo do pagamento. Decidir entre desafio anti-robô (Turnstile, previsto na 3b), teto de reservas ativas por loja e rede, ou reserva curta até o Pix ser gerado.
 - **Fatia de pagamento:** pagamento que chega com o pedido expirado ou cancelado (`TransicaoInvalidaError`) é desfecho, não falha para repetir: reabrir com nova reserva se houver saldo, ou estornar.
 - Retenção de `webhooks_recebidos` (partição ou limpeza por data, mantendo a deduplicação por outro meio; guardar só os campos necessários ou o hash do corpo) antes do volume real dos gateways.
 - Prazo de guarda e exclusão dos dados do cliente no pedido (LGPD, convivendo com a guarda fiscal): registrar com o jurídico. O atendimento a um pedido de eliminação exige rotina própria (grant específico e auditoria): o papel `app` não altera os dados do cliente.
 - Tela de problemas do outbox no Master, com prazo de limpeza de `eventos-problema` e conciliação com os `failed` de `eventos`.
 - Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (fatia 5, com a rota de suspensão).
 - `LoggerPino` descarta o texto da mensagem quando o primeiro argumento é um objeto (padrão antigo, achado baixo da revisão da fatia 1).
+
+## Revisão de segurança da fatia 3a (16/12/2026)
+
+`seguranca-revisor`: nada crítico nem alto. Corrigidos os médios (duas chaves em paralelo no mesmo carrinho, teto de CPF usável contra terceiros, IPv6 e falta de aviso sem IP) e, dos baixos, a loja na chave do teto por carrinho, a remoção só das linhas compradas e o filtro por loja nas leituras de pedido. Registrados acima: expiração das reservas antes de abrir ao público e a chave fora da assinatura.
+
+Segunda rodada, depois das correções: nada crítico nem alto. Corrigidos o médio do carrinho sem /64 no IPv6 e os baixos (chaves de limite no espaço da loja, repetição antes dos tetos, `ja_finalizado` quando a limpeza do carrinho falha, frete falso recusado em produção, IPv4 mapeado em hexadecimal). Registrados acima: abuso de reserva antes do pagamento real, corrida no teto por CPF e a 0015 em banco com pedidos manuais. Conferido que a extração de `subchave()` manteve os parâmetros do HKDF dos códigos de recuperação.
+
+Revisão final das correções: nada crítico nem alto. Corrigidos: a segunda compra idêntica legítima caía em `ja_finalizado` (agora exige linhas anteriores ao pedido), repetições sem teto nenhum sem IP (teto de 100 envios por carrinho), `::`, `::1` e IPv4 compatível tratados como IP desconhecido, e aviso no log ao subir com o frete falso em produção. Fica para quando houver o pagamento falso: trocar `PERMITIR_ADAPTADORES_FALSOS` por uma liberação por adaptador.
 
 ## Revisão de segurança da fatia 2 (16/12/2026)
 

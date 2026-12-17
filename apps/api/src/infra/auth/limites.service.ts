@@ -1,9 +1,10 @@
-import { createHmac, hkdfSync } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
-import { chaveRedisGlobal } from '../redis/chaves.js';
+import { chaveRedisDaLoja, chaveRedisGlobal } from '../redis/chaves.js';
 import { REDIS } from '../redis/redis.module.js';
+import { subchave } from './subchave.js';
 
 const JANELA_MS = 15 * 60_000;
 /** Por IP: teto alto (vários usuários atrás do mesmo NAT), contra varredura em massa. */
@@ -23,11 +24,6 @@ export class MuitasTentativasException extends HttpException {
       HttpStatus.TOO_MANY_REQUESTS,
     );
   }
-}
-
-/** Subchave por finalidade (HKDF), para uma mesma chave configurada não servir a dois usos. */
-function subchave(chave: Buffer, finalidade: string): Buffer {
-  return Buffer.from(hkdfSync('sha256', chave, Buffer.alloc(0), finalidade, 32));
 }
 
 /**
@@ -127,21 +123,62 @@ export class LimitesService {
     }
   }
 
-  /** Rotas públicas sensíveis (definir senha por convite): teto por IP. */
-  async porIp(acao: string, ip: string | null, maximo = 20): Promise<void> {
-    if ((await this.contarPorIp(acao, ip)) > maximo) throw new MuitasTentativasException();
-  }
+  private readonly global = this.tetos((...partes) => chaveRedisGlobal('limite', ...partes));
 
-  /**
-   * Teto por um valor qualquer (ex.: o token do carrinho). O valor entra na chave só como HMAC.
-   */
-  async porValor(acao: string, valor: string, maximo: number): Promise<void> {
-    const total = await this.contar(chaveRedisGlobal('limite', acao, this.resumo('valor', valor)));
-    if (total > maximo) throw new MuitasTentativasException();
+  /** Rotas públicas sensíveis (definir senha por convite): teto por IP. */
+  porIp(acao: string, ip: string | null, maximo = 20): Promise<void> {
+    return this.global.porIp(acao, ip, maximo);
   }
 
   /** Conta mais uma ocorrência da ação para o IP na janela e devolve o total (sem lançar). */
   contarPorIp(acao: string, ip: string | null): Promise<number> {
-    return this.contar(chaveRedisGlobal('limite', acao, this.resumo('ip', ip ?? 'sem-ip')));
+    return this.global.contarPorIp(acao, ip);
   }
+
+  /**
+   * Tetos de uma loja (vitrine): as chaves ficam em `tenant:{id}:limite:...`, como todo dado de
+   * loja no Redis, e somem junto com ela.
+   */
+  daLoja(tenantId: string): TetosDaLoja {
+    return this.tetos((...partes) => chaveRedisDaLoja(tenantId, 'limite', ...partes));
+  }
+
+  private tetos(chave: (...partes: string[]) => string): TetosDaLoja {
+    const chaveIp = (acao: string, ip: string | null) =>
+      chave(acao, this.resumo('ip', ip ?? 'sem-ip'));
+    const chaveValor = (acao: string, valor: string) => chave(acao, this.resumo('valor', valor));
+    return {
+      contarPorIp: (acao, ip) => this.contar(chaveIp(acao, ip)),
+      porIp: async (acao, ip, maximo) => {
+        if ((await this.contar(chaveIp(acao, ip))) > maximo) throw new MuitasTentativasException();
+      },
+      porValor: async (acao, valor, maximo) => {
+        if ((await this.contar(chaveValor(acao, valor))) > maximo) {
+          throw new MuitasTentativasException();
+        }
+      },
+      conferirValor: async (acao, valor, maximo) => {
+        const total = await this.redis.get(chaveValor(acao, valor));
+        if (Number(total ?? 0) >= maximo) throw new MuitasTentativasException();
+      },
+      registrarValor: async (acao, valor) => {
+        await this.contar(chaveValor(acao, valor));
+      },
+    };
+  }
+}
+
+/** Tetos numa janela de 15 min. IP e valores entram nas chaves só como HMAC. */
+export interface TetosDaLoja {
+  /** Conta mais uma ocorrência e devolve o total (sem lançar). */
+  contarPorIp(acao: string, ip: string | null): Promise<number>;
+  porIp(acao: string, ip: string | null, maximo: number): Promise<void>;
+  /** Teto por um valor qualquer (ex.: o token do carrinho). */
+  porValor(acao: string, valor: string, maximo: number): Promise<void>;
+  /**
+   * Para tetos que só contam quando a ação dá certo: confere sem contar. Depois do sucesso, quem
+   * chama usa `registrarValor`.
+   */
+  conferirValor(acao: string, valor: string, maximo: number): Promise<void>;
+  registrarValor(acao: string, valor: string): Promise<void>;
 }

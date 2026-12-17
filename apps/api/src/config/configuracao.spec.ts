@@ -67,6 +67,27 @@ describe('carregarConfiguracao: vitrine em produção', () => {
   });
 });
 
+describe('carregarConfiguracao: adaptadores falsos', () => {
+  it('recusa o frete falso em produção, a não ser com a liberação explícita', () => {
+    expect(() => carregarConfiguracao({ ...BASE, NODE_ENV: 'production' })).toThrow(
+      /PROVEDOR_FRETE: adaptador de teste em produção/,
+    );
+    let mensagem = '';
+    try {
+      carregarConfiguracao({ ...BASE, NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' });
+    } catch (erro) {
+      mensagem = (erro as Error).message;
+    }
+    expect(mensagem).not.toContain('PROVEDOR_FRETE');
+  });
+
+  it('fora de produção, o frete falso é o padrão', () => {
+    expect(carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).PROVEDOR_FRETE).toBe(
+      'fixo-falso',
+    );
+  });
+});
+
 describe('carregarConfiguracao: armazenamento', () => {
   it('em produção exige o armazenamento e a URL pública das imagens, sem mostrar valores', () => {
     expect(() =>

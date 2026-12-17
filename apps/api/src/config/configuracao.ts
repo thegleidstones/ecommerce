@@ -100,6 +100,15 @@ export const configuracaoSchema = z.object({
     .string()
     .regex(FORMATO_CHAVE_VITRINE, { message: 'use 32 bytes em base64' })
     .optional(),
+  /** Valor do frete fixo do adaptador falso, até o provedor real (Melhor Envio). */
+  FRETE_FIXO_CENTAVOS: z.coerce.number().int().min(0).max(1_000_000).default(2_000),
+  /** Adaptador de frete. Por enquanto só o falso, que a produção recusa (ver abaixo). */
+  PROVEDOR_FRETE: z.enum(['fixo-falso']).default('fixo-falso'),
+  /**
+   * "sim" libera os adaptadores falsos com NODE_ENV=production. Só para o compose local de
+   * réplicas; nunca num ambiente com lojas de verdade.
+   */
+  PERMITIR_ADAPTADORES_FALSOS: z.enum(['sim', 'nao']).default('nao'),
   /** Endereço público do painel do lojista (links de convite). */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   /**
@@ -167,6 +176,13 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         if (!config[nome]) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'obrigatória em produção' });
         }
+      }
+      if (config.PROVEDOR_FRETE === 'fixo-falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['PROVEDOR_FRETE'],
+          message: 'adaptador de teste em produção',
+        });
       }
       for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {

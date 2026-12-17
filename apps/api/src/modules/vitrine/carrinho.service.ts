@@ -24,10 +24,11 @@ import type { Redis } from 'ioredis';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { versoesPublicas } from '../../infra/armazenamento/caminhos.js';
 import { LimitesService } from '../../infra/auth/limites.service.js';
-import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
+import { ipDesconhecido, redeDoIp } from './rede-ip.js';
 
 const VALIDADE_MS = VALIDADE_CARRINHO_S * 1000;
 /**
@@ -39,8 +40,6 @@ const VALIDADE_NOVO_MS = 24 * 60 * 60 * 1000;
 const MAX_ESCRITAS_POR_IP = 120;
 const MAX_ESCRITAS_POR_CARRINHO = 60;
 const MAX_CARRINHOS_NOVOS_POR_IP = 20;
-/** IP repassado pela loja quando ela não sabe o do cliente (sem proxy confiável). */
-const IP_DESCONHECIDO = '0.0.0.0';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -103,6 +102,23 @@ end
 return quantidade
 `;
 
+/**
+ * Tira só o que foi comprado: a linha que mudou de quantidade (ou nasceu) durante o checkout fica.
+ * ARGV: pares variação, quantidade.
+ */
+const SCRIPT_REMOVER_COMPRADAS = `
+for i = 1, #ARGV, 2 do
+  local atual = redis.call('HGET', KEYS[1], ARGV[i])
+  if atual then
+    local p = string.find(atual, '|', 1, true)
+    if p and tonumber(string.sub(atual, 1, p - 1)) == tonumber(ARGV[i + 1]) then
+      redis.call('HDEL', KEYS[1], ARGV[i])
+    end
+  end
+end
+return 0
+`;
+
 /** Troca a quantidade de uma linha que existe (mantém preço visto e ordem). -1 se não existe. */
 const SCRIPT_ALTERAR = `
 local atual = redis.call('HGET', KEYS[1], ARGV[1])
@@ -120,6 +136,7 @@ interface LinhaVariacao {
   produto_id: string;
   produto_nome: string;
   produto_slug: string;
+  sku: string | null;
   preco_centavos: number;
   preco_promocional_centavos: number | null;
   /** Produto ativo e não excluído; variação ativa e não excluída. */
@@ -134,6 +151,27 @@ interface LinhaVariacao {
   imagem_valor_id: string | null;
   [coluna: string]: unknown;
 }
+
+/** Linha do carrinho para frete e checkout: só o que o comprador escolheu. */
+export interface LinhaCarrinho {
+  variacaoId: string;
+  quantidade: number;
+  /** Quando a linha entrou no carrinho (ms). Uma linha removida e posta de novo é outra linha. */
+  adicionadoEm: number;
+}
+
+/** Linha do carrinho relida do banco. `disponivel` falso: o pedido não pode ser criado. */
+export type ItemCheckout =
+  | { variacaoId: string; disponivel: false }
+  | {
+      variacaoId: string;
+      disponivel: true;
+      produtoNome: string;
+      variacaoDescricao: string;
+      sku: string | null;
+      precoUnitarioCentavos: number;
+      quantidade: number;
+    };
 
 /**
  * Carrinho da vitrine (etapa 4a, fatia 5) no Redis da API: `tenant:{loja}:carrinho:{resumo}`, com
@@ -171,17 +209,21 @@ export class CarrinhoService {
    */
   private async antesDeEscrever(token: string, chave: string): Promise<void> {
     const tenantId = this.contexto.tenantIdObrigatorio();
-    await this.limites.porValor('vitrine-carrinho-token', token, MAX_ESCRITAS_POR_CARRINHO);
+    const tetos = this.limites.daLoja(tenantId);
+    await tetos.porValor('vitrine-carrinho-token', token, MAX_ESCRITAS_POR_CARRINHO);
     const ip = this.contexto.atual()?.ip ?? null;
-    if (!ip || ip === IP_DESCONHECIDO) {
-      if ((await this.limites.contarPorIp('vitrine-carrinho-sem-ip', null)) <= 1) {
+    if (ipDesconhecido(ip)) {
+      if ((await tetos.contarPorIp('vitrine-carrinho-sem-ip', null)) <= 1) {
+        // A loja vai no log pelo contexto (tenant_id).
         this.logger.warn('escrita no carrinho sem o IP do cliente (confira SALTOS_PROXY na loja)');
       }
       return;
     }
-    await this.limites.porIp(`vitrine-carrinho-${tenantId}`, ip, MAX_ESCRITAS_POR_IP);
+    // IPv6 pela rede /64: trocar de endereço dentro dela não dá carrinhos novos.
+    const rede = redeDoIp(ip);
+    await tetos.porIp('vitrine-carrinho', rede, MAX_ESCRITAS_POR_IP);
     if ((await this.redis.exists(chave)) === 0) {
-      await this.limites.porIp(`vitrine-carrinho-novo-${tenantId}`, ip, MAX_CARRINHOS_NOVOS_POR_IP);
+      await tetos.porIp('vitrine-carrinho-novo', rede, MAX_CARRINHOS_NOVOS_POR_IP);
     }
   }
 
@@ -309,16 +351,67 @@ export class CarrinhoService {
     return this.ler(token, false);
   }
 
+  /** Linhas guardadas no Redis (as inválidas ficam de fora). */
+  async linhas(token: string): Promise<LinhaCarrinho[]> {
+    const campos = await this.redis.hgetall(this.chave(token));
+    return Object.entries(campos).flatMap(([variacaoId, valor]) => {
+      const linha = lerLinha(variacaoId, valor);
+      return linha
+        ? [{ variacaoId, quantidade: linha.quantidade, adicionadoEm: linha.adicionadoEm }]
+        : [];
+    });
+  }
+
+  /** Relê as linhas na transação do checkout: preço, nome e situação vêm do banco. */
+  async itensParaCheckout(tx: Transacao, linhas: LinhaCarrinho[]): Promise<ItemCheckout[]> {
+    const variacoes = await this.consultarVariacoes(
+      tx,
+      linhas.map((l) => l.variacaoId),
+    );
+    return linhas.map(({ variacaoId, quantidade }) => {
+      const v = variacoes.get(variacaoId);
+      if (!v?.vendavel || v.disponivel < quantidade) return { variacaoId, disponivel: false };
+      return {
+        variacaoId,
+        disponivel: true,
+        produtoNome: v.produto_nome,
+        variacaoDescricao: v.valores.map((valor) => valor.valor).join(' / '),
+        sku: v.sku,
+        precoUnitarioCentavos: precoEfetivo({
+          precoCentavos: v.preco_centavos,
+          precoPromocionalCentavos: v.preco_promocional_centavos,
+        }),
+        quantidade,
+      };
+    });
+  }
+
+  /** Depois do pedido criado. */
+  async removerCompradas(token: string, linhas: LinhaCarrinho[]): Promise<void> {
+    await this.redis.eval(
+      SCRIPT_REMOVER_COMPRADAS,
+      1,
+      this.chave(token),
+      ...linhas.flatMap((l) => [l.variacaoId, String(l.quantidade)]),
+    );
+  }
+
   /**
    * Variações pedidas, só da loja do contexto (RLS e filtro explícito), com produto, valores da
    * grade, saldo e a imagem pronta (de preferência a do valor da variação, como a cor).
    */
-  private async variacoes(ids: string[]): Promise<Map<string, LinhaVariacao>> {
+  private variacoes(ids: string[]): Promise<Map<string, LinhaVariacao>> {
+    return this.banco.transacao((tx) => this.consultarVariacoes(tx, ids));
+  }
+
+  private async consultarVariacoes(
+    tx: Transacao,
+    ids: string[],
+  ): Promise<Map<string, LinhaVariacao>> {
     const tenantId = this.contexto.tenantIdObrigatorio();
-    const linhas = await this.banco.transacao(async (tx) => {
-      const resultado = await tx.execute<LinhaVariacao>(sql`
+    const resultado = await tx.execute<LinhaVariacao>(sql`
         select v.id as variacao_id, v.tenant_id, p.id as produto_id, p.nome as produto_nome,
-               p.slug as produto_slug, v.preco_centavos::int as preco_centavos,
+               p.slug as produto_slug, v.sku, v.preco_centavos::int as preco_centavos,
                v.preco_promocional_centavos::int as preco_promocional_centavos,
                (v.ativa and v.excluido_em is null and p.status = 'ativo'
                  and p.excluido_em is null) as vendavel,
@@ -355,9 +448,7 @@ export class CarrinhoService {
              ids.map((id) => sql`${id}`),
              sql`, `,
            )})`);
-      return resultado.rows;
-    });
-    return new Map(linhas.map((l) => [l.variacao_id, l]));
+    return new Map(resultado.rows.map((l) => [l.variacao_id, l]));
   }
 
   private imagem(l: LinhaVariacao): ItemCarrinho['imagem'] {

@@ -210,10 +210,12 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
   - Módulo `pedidos`: `transicoes-pedido.ts` (único lugar das transições) e `PedidosService.criar`, `buscar` e `transicionar`, dentro da transação de quem chama. Eventos `pedido.criado`, `pedido.pago`, `pedido.expirado` e `pedido.cancelado` sem dado pessoal.
 
 ### Fatia 3: checkout rápido (API e loja)
+- **Dividida (16/12/2026):** 3a só na API, com plano detalhado em `docs/planos/etapa-4b-fatia-3a-checkout-api.md`; 3b é a página `/checkout` da loja, com CSP e Turnstile. O consumidor de `pedido.criado` vai para a fatia 4, junto com o adaptador de pagamento. A página manda `totalEsperadoCentavos`, e um total diferente dá 409 `total_alterado`.
 - Compra sem conta: e-mail, nome, CPF, telefone e endereço. **Frete fixo de teste** (adaptador falso de frete com a mesma ideia de interface); o Melhor Envio fica para depois.
 - **Idempotência:** a página de checkout gera uma `Idempotency-Key` (UUID) por tentativa. A API grava a chave com o hash do corpo. Mesma chave e mesmo corpo devolvem o mesmo pedido; mesma chave com outro corpo dá 422.
 - **Criação numa única transação:** relê o carrinho e os preços, reserva cada item em ordem de `variacaoId` (evita deadlock) e, se algum faltar, desfaz tudo e devolve 409 com a lista. Grava o pedido, os itens, as reservas (`expira_em`: Pix 30 min, cartão 15 min) e o evento `pedido.criado` no outbox. Só depois apaga o carrinho.
 - A cobrança **não** é criada na requisição (chamada a terceiro roda em fila). O consumidor de `pedido.criado` chama o adaptador, grava o `pagamento` e o evento `pagamento.criado`. A página do pedido consulta o status até o Pix aparecer.
+- **3a feita (16/12/2026):** rotas de cotação de frete, checkout e leitura do pedido na API, migração `0015_pedidos_carrinho` e testes e2e. Detalhes na decisão 0006.
 - Limites por IP e CPF (`limites.service`) e lugar reservado para o Turnstile (desligado em desenvolvimento).
 - **Sem código do lojista no checkout:** layout próprio só com logo e cores validadas, CSP estrita sem exceções, nenhuma seção, banner ou script do tema. Teste automatizado confere o cabeçalho CSP das rotas `/checkout`.
 

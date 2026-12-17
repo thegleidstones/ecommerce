@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
 import { CatalogoModule } from '../catalogo/catalogo.module.js';
+import { FreteModule } from '../frete/frete.module.js';
+import { PedidosModule } from '../pedidos/pedidos.module.js';
 import { CarrinhoController } from './carrinho.controller.js';
 import { CarrinhoService } from './carrinho.service.js';
+import { CheckoutController } from './checkout.controller.js';
+import { CheckoutService } from './checkout.service.js';
 import { GuardVitrine } from './guard-vitrine.js';
 import { ResolucaoLojaService } from './resolucao-loja.service.js';
 import { VitrineCatalogoService } from './vitrine-catalogo.service.js';
@@ -9,19 +13,20 @@ import { VitrineController } from './vitrine.controller.js';
 import { VitrineService } from './vitrine.service.js';
 
 /**
- * Vitrine pública (decisão 0005): resolução Host → loja, com cache, as leituras da loja e o
- * carrinho do visitante.
+ * Vitrine pública (decisão 0005): resolução Host → loja, com cache, as leituras da loja o
+ * carrinho do visitante e o checkout (decisão 0006).
  * Exporta a resolução para quem muda o status da loja (Master) invalidar o cache.
  */
 @Module({
-  imports: [CatalogoModule],
-  controllers: [VitrineController, CarrinhoController],
+  imports: [CatalogoModule, PedidosModule, FreteModule],
+  controllers: [VitrineController, CarrinhoController, CheckoutController],
   providers: [
     ResolucaoLojaService,
     GuardVitrine,
     VitrineService,
     VitrineCatalogoService,
     CarrinhoService,
+    CheckoutService,
   ],
   exports: [ResolucaoLojaService],
 })

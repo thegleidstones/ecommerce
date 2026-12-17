@@ -1,9 +1,7 @@
 import {
   Body,
   Controller,
-  createParamDecorator,
   Delete,
-  type ExecutionContext,
   Get,
   Header,
   HttpCode,
@@ -18,16 +16,10 @@ import {
   type AlterarItemCarrinho,
   type CarrinhoVitrine,
 } from '@ecommerce/contratos';
-import type { FastifyRequest } from 'fastify';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
 import { AcessoVitrine } from './acesso-vitrine.js';
 import { CarrinhoService } from './carrinho.service.js';
-
-/** Token do carrinho, só o que veio no cabeçalho assinado (conferido pelo GuardVitrine). */
-const TokenCarrinho = createParamDecorator(
-  (_dados: unknown, execucao: ExecutionContext): string | null =>
-    execucao.switchToHttp().getRequest<FastifyRequest>().carrinhoVitrine ?? null,
-);
+import { TokenCarrinho } from './token-carrinho.js';
 
 const variacaoIdSchema = adicionarItemCarrinhoSchema.shape.variacaoId;
 

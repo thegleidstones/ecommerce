@@ -11,7 +11,7 @@ import {
   metodoPagamentoSchema,
   VALIDADE_RESERVA_MIN,
 } from '@ecommerce/contratos';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { pedidoItens, pedidos, pedidosNumeracao } from '../../infra/banco/schema/index.js';
@@ -38,6 +38,7 @@ export interface NovoPedido {
   endereco: EnderecoEntrega;
   chaveIdempotencia: string;
   hashCorpo: string;
+  carrinhoResumo: string;
   freteCentavos: number;
   itens: ItemNovoPedido[];
 }
@@ -67,7 +68,7 @@ export class ReservasInconsistentesError extends Error {
 
 /**
  * Pedidos (decisão 0006). Os métodos recebem a transação de quem chama (checkout, consumidores),
- * para o pedido, as reservas e o evento irem juntos. Sem rota aqui: o checkout entra na fatia 3.
+ * para o pedido, as reservas e o evento irem juntos. As rotas são as do checkout (vitrine).
  */
 @Injectable()
 export class PedidosService {
@@ -109,6 +110,7 @@ export class PedidosService {
         enderecoEntrega: enderecoEntregaSchema.parse(dados.endereco),
         chaveIdempotencia: dados.chaveIdempotencia,
         hashCorpo: dados.hashCorpo,
+        carrinhoResumo: dados.carrinhoResumo,
         expiraEm,
       })
       .returning();
@@ -145,11 +147,82 @@ export class PedidosService {
   /** Pedido com itens, ou null se não existir na loja da transação. */
   async buscar(tx: Transacao, pedidoId: string): Promise<PedidoResposta | null> {
     const [pedido] = await tx.select().from(pedidos).where(eq(pedidos.id, pedidoId));
+    return pedido ? this.resposta(tx, pedido) : null;
+  }
+
+  /** Só devolve o pedido ao carrinho que o criou; para qualquer outro, é como não existir. */
+  async buscarDoCarrinho(
+    tx: Transacao,
+    tenantId: string,
+    pedidoId: string,
+    carrinhoResumo: string,
+  ): Promise<PedidoResposta | null> {
+    const [pedido] = await tx
+      .select()
+      .from(pedidos)
+      .where(
+        and(
+          eq(pedidos.tenantId, tenantId),
+          eq(pedidos.id, pedidoId),
+          eq(pedidos.carrinhoResumo, carrinhoResumo),
+        ),
+      );
+    return pedido ? this.resposta(tx, pedido) : null;
+  }
+
+  /** Pedido já criado com esta chave de idempotência na loja, com o hash do corpo original. */
+  async buscarPorChave(
+    tx: Transacao,
+    tenantId: string,
+    chaveIdempotencia: string,
+  ): Promise<{ hashCorpo: string; pedido: PedidoResposta } | null> {
+    const [pedido] = await tx
+      .select()
+      .from(pedidos)
+      .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.chaveIdempotencia, chaveIdempotencia)));
     if (!pedido) return null;
+    return { hashCorpo: pedido.hashCorpo, pedido: await this.resposta(tx, pedido) };
+  }
+
+  /**
+   * Itens do pedido mais recente deste carrinho que ainda aguarda pagamento (e com a reserva no
+   * prazo), ou null. O checkout usa para não criar outro pedido igual se o carrinho não foi limpo.
+   */
+  async itensDoUltimoAguardando(
+    tx: Transacao,
+    tenantId: string,
+    carrinhoResumo: string,
+  ): Promise<{
+    pedidoId: string;
+    criadoEm: Date;
+    itens: { variacaoId: string; quantidade: number }[];
+  } | null> {
+    const [pedido] = await tx
+      .select({ id: pedidos.id, criadoEm: pedidos.createdAt })
+      .from(pedidos)
+      .where(
+        and(
+          eq(pedidos.tenantId, tenantId),
+          eq(pedidos.carrinhoResumo, carrinhoResumo),
+          eq(pedidos.status, 'aguardando_pagamento'),
+          gt(pedidos.expiraEm, sql`now()`),
+        ),
+      )
+      .orderBy(desc(pedidos.createdAt))
+      .limit(1);
+    if (!pedido) return null;
+    const itens = await tx
+      .select({ variacaoId: pedidoItens.variacaoId, quantidade: pedidoItens.quantidade })
+      .from(pedidoItens)
+      .where(and(eq(pedidoItens.tenantId, tenantId), eq(pedidoItens.pedidoId, pedido.id)));
+    return { pedidoId: pedido.id, criadoEm: pedido.criadoEm, itens };
+  }
+
+  private async resposta(tx: Transacao, pedido: LinhaPedido): Promise<PedidoResposta> {
     const itens = await tx
       .select()
       .from(pedidoItens)
-      .where(eq(pedidoItens.pedidoId, pedidoId))
+      .where(and(eq(pedidoItens.tenantId, pedido.tenantId), eq(pedidoItens.pedidoId, pedido.id)))
       .orderBy(asc(pedidoItens.variacaoId));
     return paraResposta(pedido, itens);
   }

@@ -88,6 +88,7 @@ function novoPedido(
     },
     chaveIdempotencia: randomUUID(),
     hashCorpo: 'a'.repeat(64),
+    carrinhoResumo: 'b'.repeat(64),
     freteCentavos: 1500,
     itens: itens.map((i) => ({
       ...i,

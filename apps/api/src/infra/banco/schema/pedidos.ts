@@ -61,8 +61,10 @@ export const pedidos = pgTable(
     /** Validado pelo enderecoEntregaSchema ao gravar e ao ler. */
     enderecoEntrega: jsonb('endereco_entrega').$type<EnderecoEntrega>().notNull(),
     chaveIdempotencia: uuid('chave_idempotencia').notNull(),
-    /** SHA-256 do corpo normalizado: mesma chave com outro corpo é 422. */
+    /** HMAC do corpo normalizado e do carrinho: mesma chave com outro conteúdo é 422. */
     hashCorpo: text('hash_corpo').notNull(),
+    /** HMAC do token do carrinho que criou o pedido: só ele lê o pedido pela vitrine. */
+    carrinhoResumo: text('carrinho_resumo').notNull(),
     /** Validade da reserva enquanto aguarda pagamento. */
     expiraEm: instante('expira_em').notNull(),
     pagoEm: instante('pago_em'),
@@ -74,6 +76,7 @@ export const pedidos = pgTable(
     unique('pedidos_tenant_numero_key').on(t.tenantId, t.numero),
     unique('pedidos_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     index('pedidos_tenant_criado_idx').on(t.tenantId, t.createdAt.desc()),
+    index('pedidos_tenant_carrinho_idx').on(t.tenantId, t.carrinhoResumo),
     check('pedidos_numero_positivo', sql`${t.numero} >= 1`),
     check(
       'pedidos_status_valido',
@@ -87,6 +90,7 @@ export const pedidos = pgTable(
     ),
     check('pedidos_cpf', sql`${t.clienteCpf} ~ '^[0-9]{11}$'`),
     check('pedidos_hash', sql`${t.hashCorpo} ~ '^[0-9a-f]{64}$'`),
+    check('pedidos_carrinho_resumo', sql`${t.carrinhoResumo} ~ '^[0-9a-f]{64}$'`),
     check(
       'pedidos_datas_coerentes',
       sql`(${t.status} = 'pago') = (${t.pagoEm} is not null)

@@ -53,10 +53,44 @@ export const clienteCheckoutSchema = z.strictObject({
 });
 export type ClienteCheckout = z.infer<typeof clienteCheckoutSchema>;
 
-/** POST /vitrine/checkout (fatia 3). */
+/**
+ * POST /vitrine/checkout. `totalEsperadoCentavos` é o total que a página mostrou: só serve para
+ * conferir (o que vale é o preço relido do banco). Diferente disso, 409 `total_alterado`.
+ */
 export const checkoutEntradaSchema = z.strictObject({
   cliente: clienteCheckoutSchema,
   endereco: enderecoEntregaSchema,
   metodoPagamento: metodoPagamentoSchema,
+  totalEsperadoCentavos: z.int().min(0),
 });
 export type CheckoutEntrada = z.infer<typeof checkoutEntradaSchema>;
+
+/** POST /vitrine/frete/cotacao (os itens vêm do carrinho). */
+export const cotacaoFreteEntradaSchema = z.strictObject({ cep: cepSchema });
+export type CotacaoFreteEntrada = z.infer<typeof cotacaoFreteEntradaSchema>;
+
+export const opcaoFreteSchema = z.object({
+  id: z.string(),
+  nome: z.string(),
+  prazoDias: z.int().min(0),
+  valorCentavos: z.int().min(0),
+});
+export type OpcaoFrete = z.infer<typeof opcaoFreteSchema>;
+
+export const cotacaoFreteRespostaSchema = z.object({ opcoes: z.array(opcaoFreteSchema).min(1) });
+export type CotacaoFreteResposta = z.infer<typeof cotacaoFreteRespostaSchema>;
+
+/** Corpo dos 409 do checkout. Nada é criado. */
+export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
+  z.object({ motivo: z.literal('sem_saldo'), variacaoIds: z.array(z.uuid()).min(1) }),
+  z.object({ motivo: z.literal('total_alterado'), totalCentavos: z.int().min(0) }),
+  z.object({ motivo: z.literal('carrinho_vazio') }),
+  /** Outra finalização do mesmo carrinho ainda não terminou. */
+  z.object({ motivo: z.literal('em_andamento') }),
+  /**
+   * O carrinho continua com exatamente os itens de um pedido dele que aguarda pagamento (a limpeza
+   * depois do pedido falhou): a página leva ao pedido em vez de criar outro.
+   */
+  z.object({ motivo: z.literal('ja_finalizado'), pedidoId: z.uuid() }),
+]);
+export type CheckoutConflito = z.infer<typeof checkoutConflitoSchema>;
