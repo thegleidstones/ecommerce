@@ -294,7 +294,7 @@ describe('pedidos: transições e reservas', () => {
     expect((await tiposMovimentacao(A, v)).sort()).toEqual(
       ['baixa', 'liberacao', 'reserva', 'reserva'].sort(),
     );
-    const reservas = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, pedido.id));
+    const reservas = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, A, pedido.id));
     expect(reservas.map((r) => r.status).sort()).toEqual(['baixada', 'liberada']);
     expect((await eventos(A, pedido.id)).map((e) => e.tipo)).toEqual([
       'pedido.criado',
@@ -321,7 +321,7 @@ describe('pedidos: transições e reservas', () => {
 
   it('liberar ou baixar reserva já encerrada não faz nada', async () => {
     const { v, pedido } = await pedidoReservado();
-    const [reserva] = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, pedido.id));
+    const [reserva] = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, A, pedido.id));
     expect(await naLojaTx(A, (tx) => estoque.liberar(tx, reserva!.id))).toBe(true);
     expect(await naLojaTx(A, (tx) => estoque.baixar(tx, reserva!.id))).toBe(false);
     expect(await naLojaTx(A, (tx) => estoque.liberar(tx, reserva!.id))).toBe(false);
@@ -330,7 +330,7 @@ describe('pedidos: transições e reservas', () => {
 
   it('pago com reserva já liberada fora da transição é recusado e nada muda', async () => {
     const { v, pedido } = await pedidoReservado();
-    const [reserva] = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, pedido.id));
+    const [reserva] = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, A, pedido.id));
     await naLojaTx(A, (tx) => estoque.liberar(tx, reserva!.id));
     await expect(
       naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago')),
@@ -353,7 +353,12 @@ describe('pedidos: isolamento entre lojas', () => {
     expect(
       await naLojaTx(B, (tx) => servico.transicionar(tx, B, pedido.id, 'cancelado')),
     ).toBeNull();
-    expect(await naLojaTx(B, (tx) => estoque.reservasDoPedido(tx, pedido.id))).toEqual([]);
+    expect(await naLojaTx(B, (tx) => estoque.reservasDoPedido(tx, B, pedido.id))).toEqual([]);
+    // Defesa em profundidade: no contexto da A, a loja trocada no parâmetro também não acha nada.
+    expect(await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, B, pedido.id))).toEqual([]);
+    expect(await naLojaTx(A, (tx) => estoque.reservar(tx, B, v, 1, pedido.id))).toBe(false);
+    expect(await naLojaTx(A, (tx) => estoque.semSaldo(tx, B, v))).toBe(true);
+    expect(await saldo(A, v)).toEqual({ disponivel: 4, reservado: 1 });
 
     const afetadas = await naLoja(poolApp, B, async (c) => ({
       pedidos: (await c.query("update pedidos set status = 'cancelado' where id = $1", [pedido.id]))

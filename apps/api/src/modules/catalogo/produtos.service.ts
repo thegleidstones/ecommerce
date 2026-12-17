@@ -627,7 +627,7 @@ export class ProdutosService {
   }
 
   private async aposentarUnica(tx: Transacao, unica: LinhaVariacao): Promise<void> {
-    const semSaldo = await this.estoque.semSaldo(tx, unica.id);
+    const semSaldo = await this.estoque.semSaldo(tx, unica.tenantId, unica.id);
     await tx
       .update(variacoes)
       .set(semSaldo ? { excluidoEm: sql`now()`, ativa: false } : { ativa: false })

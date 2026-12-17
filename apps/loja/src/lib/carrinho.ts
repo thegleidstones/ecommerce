@@ -1,3 +1,4 @@
+import 'server-only';
 import { randomBytes } from 'node:crypto';
 import { tokenCarrinhoSchema, VALIDADE_CARRINHO_S } from '@ecommerce/contratos';
 import { cookies } from 'next/headers';

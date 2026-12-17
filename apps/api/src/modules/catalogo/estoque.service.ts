@@ -102,7 +102,7 @@ export class EstoqueService {
     const [saldo] = await tx
       .select()
       .from(estoqueSaldos)
-      .where(eq(estoqueSaldos.variacaoId, variacaoId))
+      .where(and(eq(estoqueSaldos.tenantId, tenantId), eq(estoqueSaldos.variacaoId, variacaoId)))
       .for('update');
     if (!saldo) throw new NotFoundException();
     if (opcoes.disponivelEsperado !== undefined && opcoes.disponivelEsperado !== saldo.disponivel) {
@@ -117,7 +117,7 @@ export class EstoqueService {
     await tx
       .update(estoqueSaldos)
       .set({ disponivel: novo })
-      .where(eq(estoqueSaldos.variacaoId, variacaoId));
+      .where(and(eq(estoqueSaldos.tenantId, tenantId), eq(estoqueSaldos.variacaoId, variacaoId)));
     const [mov] = await tx
       .insert(estoqueMovimentacoes)
       .values({
@@ -155,6 +155,7 @@ export class EstoqueService {
       })
       .where(
         and(
+          eq(estoqueSaldos.tenantId, tenantId),
           eq(estoqueSaldos.variacaoId, variacaoId),
           sql`${estoqueSaldos.disponivel} >= ${quantidade}`,
         ),
@@ -195,12 +196,15 @@ export class EstoqueService {
     return reserva!;
   }
 
-  /** Reservas do pedido, em ordem de variação (a mesma ordem de trava da criação). */
-  reservasDoPedido(tx: Transacao, pedidoId: string): Promise<LinhaReserva[]> {
+  /**
+   * Reservas do pedido, em ordem de variação (a mesma ordem de trava da criação). Filtra pela loja
+   * além da RLS (defesa em profundidade).
+   */
+  reservasDoPedido(tx: Transacao, tenantId: string, pedidoId: string): Promise<LinhaReserva[]> {
     return tx
       .select()
       .from(reservasEstoque)
-      .where(eq(reservasEstoque.pedidoId, pedidoId))
+      .where(and(eq(reservasEstoque.tenantId, tenantId), eq(reservasEstoque.pedidoId, pedidoId)))
       .orderBy(asc(reservasEstoque.variacaoId));
   }
 
@@ -244,6 +248,7 @@ export class EstoqueService {
       })
       .where(
         and(
+          eq(estoqueSaldos.tenantId, tenantId),
           eq(estoqueSaldos.variacaoId, variacaoId),
           sql`${estoqueSaldos.reservado} >= ${quantidade}`,
         ),
@@ -281,11 +286,11 @@ export class EstoqueService {
   }
 
   /** Nada disponível nem reservado (ou sem linha de saldo). */
-  async semSaldo(tx: Transacao, variacaoId: string): Promise<boolean> {
+  async semSaldo(tx: Transacao, tenantId: string, variacaoId: string): Promise<boolean> {
     const [saldo] = await tx
       .select()
       .from(estoqueSaldos)
-      .where(eq(estoqueSaldos.variacaoId, variacaoId));
+      .where(and(eq(estoqueSaldos.tenantId, tenantId), eq(estoqueSaldos.variacaoId, variacaoId)));
     return !saldo || (saldo.disponivel === 0 && saldo.reservado === 0);
   }
 

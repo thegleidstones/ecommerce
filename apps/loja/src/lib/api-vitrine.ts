@@ -1,3 +1,4 @@
+import 'server-only';
 import {
   CARRINHO_VAZIO,
   carrinhoVitrineSchema,

@@ -1,6 +1,6 @@
 # Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
 
-Data: 16/12/2026. Situação: **Plano**. As decisões que se confirmarem vão para `docs/decisoes/0005-*.md` (4a) e `0006-*.md` (4b).
+Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); próxima: **4c** (Aparência e Pedidos no painel). As decisões que se confirmarem vão para `docs/decisoes/0005-*.md` (4a) e `0006-*.md` (4b).
 
 Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
 
@@ -233,7 +233,7 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 - Tarefa agendada no worker (repetível no BullMQ, com lock) a cada minuto: pega as reservas vencidas, **consulta o provedor antes de liberar** e então libera (pedido → `expirado`, evento `pedido.expirado`).
 - Pagamento que chega depois da expiração: tenta reservar de novo. Sem saldo, marca divergência para estorno manual (registrar em `docs/` como pendência de conciliação).
 - ~~Consumidor de `produto.*`, `estoque.alterado` e `tema.publicado` → apaga `tenant:<id>:vitrine`~~ (feito na fatia 1; a revalidação por rota HMAC e tags saiu na 4.2). Falta: suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` dos endereços envolvidos.
-- **Feito (17/12/2026), só expiração, pagamento tardio e reconsulta:** plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. Migração `0017_expiracao_pedidos` (papel `varredor_pedidos` e funções que listam só loja e id), fila `tarefas` com job scheduler do BullMQ no worker, expiração que consulta o provedor antes, `expirado → pago` com nova reserva e `pagamento.divergente` `sem_saldo`, e reconsulta das cobranças pendentes de pedidos expirados nas últimas 24 h. A invalidação de `host:*` ficou para a rota de suspensão do Master. Detalhes na decisão 0006.
+- **Feito (17/12/2026), só expiração, pagamento tardio e reconsulta:** plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. Migração `0017_expiracao_pedidos` (papel `varredor_pedidos` e funções que listam só loja e id), fila `tarefas` com job scheduler do BullMQ no worker, expiração que consulta o provedor antes, `expirado → pago` com nova reserva e `pagamento.divergente` `sem_saldo`, e reconsulta das cobranças pendentes de pedidos expirados nas últimas 2 h (24 h no plano da fatia, reduzido na revisão). A invalidação de `host:*` ficou para a rota de suspensão do Master. Detalhes na decisão 0006.
 
 ### Testes-chave da 4b
 - Concorrência: saldo 1 e 10 checkouts simultâneos → exatamente 1 pedido. Repetir com 2 réplicas da API.
@@ -245,6 +245,7 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 
 ### Fecho da 4b
 Decisão 0006, `seguranca-revisor` (LGPD dos dados do cliente, segredos, CSP) e atualização das pendências das decisões 0002 e 0004.
+- **Feito (17/12/2026):** decisão 0006 fechada (**Decidido**). A revisão transversal não achou nada crítico, alto ou médio; os baixos estão nas pendências da 0006. Entraram as duas pendências pequenas da 0006: `tenant_id` nas consultas de estoque (defesa em profundidade) e `server-only` na loja. Pendências da 0002 e da 0004 atualizadas (resolução Host → loja e rotas públicas da vitrine, feitas na 4a). Próxima: **4c**.
 
 ---
 

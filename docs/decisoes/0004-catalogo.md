@@ -47,7 +47,7 @@ Produtos com variações (tamanho e cor), categorias, preços, estoque por saldo
 - **Dicionário do unaccent**: o padrão cobre o português; revisar se surgirem lojas com outros idiomas.
 - **R2 em produção**: bucket com acesso público só pelo domínio de imagens, CORS só com a origem do painel, chave da API com permissão de objeto (sem administração do bucket), e a regra de ciclo de vida para os originais.
 - **Desempenho**: conferir com `EXPLAIN` a listagem, a busca e os saldos com volume real.
-- **Rotas públicas da vitrine** dependem da resolução Host → loja.
+- ~~**Rotas públicas da vitrine**~~: feitas na fatia 2 da 4a, sobre a resolução Host → loja (decisão 0005).
 
 ## Revisão de segurança da implementação (16/12/2026)
 

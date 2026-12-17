@@ -45,7 +45,7 @@ Resolução Host → loja, rotas públicas de leitura do catálogo, tema fase 1,
 - A vitrine não limita leitura por IP: o limite fica na borda.
 - `API_URL_INTERNA` em `http` pressupõe rede interna privada entre loja e API. Em nuvem, rede privada obrigatória (ou exigir `https`).
 - O `next/font/google` baixa as fontes no build; uma falha de rede derruba o build.
-- `import 'server-only'` ainda não está nos módulos com a chave; hoje nenhum componente de cliente os importa.
+- ~~`import 'server-only'` ainda não está nos módulos com a chave~~: resolvido no fecho da 4b (decisão 0006).
 
 ## Requisitos de produção
 
@@ -59,7 +59,7 @@ Resolução Host → loja, rotas públicas de leitura do catálogo, tema fase 1,
 - **4c:** envio e processamento de `imagens_loja`, histórico e "voltar à anterior" do tema, tela Aparência.
 - Tabela `dominios` (domínio próprio) na resolução.
 - `next/font/local` com os arquivos no repositório, para o CI.
-- `server-only` instalado e importado nos módulos com a chave.
+- ~~`server-only` instalado e importado nos módulos com a chave~~: feito no fecho da 4b (decisão 0006).
 - Contador de itens no cabeçalho (exigiria uma chamada à API por página).
 
 ## Revisão de segurança do fecho (16/12/2026)

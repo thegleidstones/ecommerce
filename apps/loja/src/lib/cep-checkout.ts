@@ -1,3 +1,4 @@
+import 'server-only';
 import { cepSchema } from '@ecommerce/contratos';
 import { cookies } from 'next/headers';
 

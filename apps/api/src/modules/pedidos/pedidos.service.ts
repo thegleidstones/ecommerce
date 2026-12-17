@@ -334,7 +334,7 @@ export class PedidosService {
     if (efeito === 'reservar_e_baixar') {
       await this.reservarEBaixar(tx, pedido);
     } else if (efeito) {
-      const reservas = await this.estoque.reservasDoPedido(tx, pedidoId);
+      const reservas = await this.estoque.reservasDoPedido(tx, tenantId, pedidoId);
       let mudaram = 0;
       for (const reserva of reservas) {
         const mudou =

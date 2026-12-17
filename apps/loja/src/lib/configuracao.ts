@@ -1,3 +1,4 @@
+import 'server-only';
 import { z } from 'zod';
 import { FORMATO_CHAVE_VITRINE } from '@ecommerce/contratos';
 

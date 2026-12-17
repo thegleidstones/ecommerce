@@ -1,6 +1,6 @@
 # 0006: Checkout, pedidos, estoque e outbox (Etapa 4b)
 
-Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbox), 2 (pedidos e reservas) e 3a (checkout na API) estão decididas. As fatias seguintes completam esta decisão, e o fecho da 4b traz a revisão transversal. Plano e histórico das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4b).
+Data: 16/12/2026. Situação: **Decidido** (fecho da 4b em 17/12/2026). As fatias 1 a 5 estão decididas abaixo, e a revisão transversal da 4b vem antes das revisões de cada fatia. Plano e histórico das fatias: `docs/planos/etapa-4-loja-checkout.md` (seção 4b).
 
 ## Decisões
 
@@ -120,17 +120,30 @@ Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:v
 
 - **Turnstile real** (antes de abrir o checkout ao público): adaptador que confere o token na API da Cloudflare, o widget na página (exige liberar `challenges.cloudflare.com` em `script-src` e `frame-src` só no grupo `(checkout)`, decisão a registrar) e a troca de `PERMITIR_ADAPTADORES_FALSOS` por uma liberação por adaptador. A conferência do token é síncrona por natureza (não dá para enfileirar): registrar como exceção à regra de terceiros em fila, com tempo limite curto. O adaptador real **recusa token ausente** (`null`), com teste: hoje o campo é opcional só por causa do falso. Ele envia o IP do comprador à Cloudflare (`remoteip`): tratamento por terceiro a registrar com o jurídico (LGPD).
 - **Antes do pagamento real — abuso de reserva:** com várias redes /64 e CPFs gerados, um robô prende o estoque pelo prazo do pagamento. Decidir entre desafio anti-robô (Turnstile, previsto na 3b), teto de reservas ativas por loja e rede, ou reserva curta até o Pix ser gerado.
-- **Adaptador real de pagamento:** expor no health check (ou métrica) quando o adaptador é falso; webhook do provedor real com a assinatura dele (o BR Code já é validado desde a fatia 4b). Estorno dos pagamentos com `pagamento.divergente` (hoje manual) e a tela que os lista.
+- **Adaptador real de pagamento:** expor no health check (ou métrica) quando o adaptador é falso; webhook do provedor real com a assinatura dele (o BR Code já é validado desde a fatia 4b) e o cabeçalho dessa assinatura no `redact` do logger, com teste. Estorno dos pagamentos com `pagamento.divergente` (hoje manual) e a tela que os lista.
 - **Cartão com o gateway real:** tokenização pelo script do provedor (muda a CSP do grupo `(checkout)`, decisão a registrar), nova tentativa de cobrança depois de recusa (chave `cobranca-<n>`) e fim do 409 `metodo_indisponivel`.
 - **Página do pedido sem dado pessoal:** enquanto o acesso for só pelo token do carrinho (cookie de 7 dias), `/pedido/[id]` não mostra e-mail, CPF, telefone nem endereço (num aparelho compartilhado, a próxima pessoa abre pelo histórico). O código Pix entrou na fatia 4a por não ser dado do comprador; endereço ou outros dados na página exigem antes um segundo fator (link por e-mail) ou cookie de pedido curto.
 - **Aviso de privacidade no checkout (jurídico):** o formulário coleta CPF, telefone e endereço; antes do lançamento, texto curto com a finalidade e link para a política de privacidade da loja (o lojista é o controlador). Texto e responsabilidade a definir com o jurídico.
-- **Adaptadores falsos fora de produção:** a recusa vale só com `NODE_ENV=production`, e o compose de réplicas fixa `PERMITIR_ADAPTADORES_FALSOS: sim`. Antes do primeiro ambiente com lojas reais: liberação por adaptador, e recusar os falsos quando `DOMINIO_LOJAS` não for local, qualquer que seja o `NODE_ENV`.
-- **`server-only` na loja:** marcar `lib/api-vitrine.ts`, `configuracao.ts`, `assinatura.ts`, `carrinho.ts` e `cep-checkout.ts` com `import 'server-only'` (precisa de um alias no Vitest), agora que há componente de cliente importando de `lib/`.
+- **Adaptadores falsos fora de produção:** a recusa vale só com `NODE_ENV=production`, e o compose de réplicas fixa `PERMITIR_ADAPTADORES_FALSOS: sim` e `PERMITIR_SIMULAR_PAGAMENTO: sim` (com a simulação, qualquer comprador com o carrinho marca o próprio Pix como pago no provedor falso). Antes do primeiro ambiente com lojas reais: liberação por adaptador, e recusar os falsos e a simulação quando `DOMINIO_LOJAS` não for local, qualquer que seja o `NODE_ENV`.
+- **`redact` do logger:** acrescentar `x-pagamento-falso-assinatura` e as chaves da configuração (`CHAVE_HMAC`, `CHAVE_SEGREDOS`, `CHAVE_VITRINE`), e ocultar `email` e `documento` em qualquer nível (hoje só na raiz e um nível abaixo), com teste. Hoje nada registra cabeçalhos nem a configuração (baixos da revisão transversal).
+- `PedidosService.buscar` filtra só por `id` (depende da RLS) e não tem chamador em `src`: remover, ou fazê-lo receber a loja como `buscarDoCarrinho` (baixo da revisão transversal).
 - Retenção de `webhooks_recebidos` (partição ou limpeza por data, mantendo a deduplicação por outro meio; guardar só os campos necessários ou o hash do corpo) antes do volume real dos gateways.
 - Prazo de guarda e exclusão dos dados do cliente no pedido (LGPD, convivendo com a guarda fiscal): registrar com o jurídico. O atendimento a um pedido de eliminação exige rotina própria (grant específico e auditoria): o papel `app` não altera os dados do cliente.
 - Tela de problemas do outbox no Master, com prazo de limpeza de `eventos-problema` e conciliação com os `failed` de `eventos`.
 - Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (com a rota de suspensão do Master; hoje o Master só cadastra e ativa).
 - `LoggerPino` descarta o texto da mensagem quando o primeiro argumento é um objeto (padrão antigo, achado baixo da revisão da fatia 1).
+
+## Revisão transversal da 4b (fecho, 17/12/2026)
+
+`seguranca-revisor` sobre a 4b inteira (`955ddf6^..HEAD`): LGPD dos dados do cliente, segredos, CSP do grupo `(checkout)`, RLS das tabelas novas e do `varredor_pedidos`, webhook e simulação. **Nada crítico, alto ou médio.** Conferidos: eventos, jobs e logs só com ids, valores e status; CPF e carrinho viram HMAC nas chaves do Redis; as 7 tabelas novas com `tenant_id` e RLS forçada; funções `SECURITY DEFINER` com `search_path` fixo e `EXECUTE` só para o `app`; webhook com HMAC, comparação em tempo constante, deduplicação e consulta ao provedor antes de confirmar; CSP do checkout com nonce, `strict-dynamic`, `frame-ancestors 'none'` e `no-store`.
+
+Feito no fecho (pendências anteriores):
+- `EstoqueService`: `reservasDoPedido` e todas as consultas de `estoque_saldos` filtram também por `tenant_id` (`reservasDoPedido` e `semSaldo` passaram a receber a loja). Teste: no contexto de uma loja, a outra loja no parâmetro não acha reserva nem saldo.
+- `server-only` na loja: `lib/api-vitrine.ts`, `configuracao.ts`, `assinatura.ts`, `carrinho.ts` e `cep-checkout.ts` com `import 'server-only'`; no Vitest, alias para um módulo vazio (`vitest-server-only.ts`).
+
+Baixos registrados nas pendências: `redact` do logger (cabeçalho da assinatura do webhook, chaves da configuração, `email` e `documento` em qualquer nível), `PedidosService.buscar` só por `id` e a simulação de pagamento ligada no compose de réplicas (no item dos adaptadores falsos). Na revisão do próprio fecho, também baixos: `semSaldo` devolve "sem saldo" quando não acha a linha (inclusive com a loja trocada), e `aposentarUnica` excluiria a variação; hoje a loja vem sempre de uma linha lida sob RLS, então não diverge (devolver `false` sem linha, se um chamador novo surgir). `encerrarReserva` (UPDATE de `reservas_estoque`), as movimentações e `variacaoExistente` seguem só por id, sob RLS.
+
+Verificação: `lint typecheck test build` e `format:check` passando; e2e da API com a suíte inteira, inclusive isolamento (251 testes, 3 da fumaça pulados por rodarem à parte); com `--scale api=2 --scale worker=2 --scale loja=2`, fumaça da API (3 testes) e da loja (7 testes, do pedido ao Pix simulado e "Pagamento confirmado"). Com as réplicas no ar durante o e2e, a máquina local ficou lenta e os testes de saúde estouraram o tempo de conexão (5 s); com as réplicas paradas, tudo passou.
 
 ## Revisão de segurança da fatia 5 (17/12/2026)
 
@@ -142,7 +155,7 @@ Nada crítico nem alto. Corrigidos os três médios:
 Também aplicado: `pg_temp` por último no `search_path` das duas funções. Baixos registrados:
 - O `app` também é o papel da API, então uma injeção de SQL na API listaria `(loja, id)` de pedidos e pagamentos de todas as lojas (só UUIDs, sem dado pessoal). Papel de login próprio do worker para as funções, se o acesso entre lojas incomodar.
 - O savepoint é SQL fixo (`tx.execute(sql\`savepoint ...\`)`), sem parâmetro. O `tx.transaction` do Drizzle não serve aqui: a `Transacao` é um Drizzle sobre um cliente com `BEGIN` manual, e ele abriria outro `BEGIN` em vez de um savepoint.
-- `EstoqueService.reservasDoPedido` e o UPDATE de `estoque_saldos` filtram só por id (anteriores à fatia; dependem da RLS). Acrescentar `tenant_id` como defesa em profundidade.
+- `EstoqueService.reservasDoPedido` e o UPDATE de `estoque_saldos` filtravam só por id (anteriores à fatia; dependiam da RLS): **resolvido no fecho da 4b**.
 - A migração 0017 troca a constraint única de `reservas_estoque` por um índice parcial sem `CONCURRENTLY` (trava a tabela). Com volume em produção, fazer em duas etapas.
 - Banco local ou de staging criado antes da fatia precisa do papel `varredor_pedidos` (SQL na tabela da fatia 5).
 
