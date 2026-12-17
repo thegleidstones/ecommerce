@@ -14,9 +14,14 @@ import type {
   CheckoutEntrada,
   CotacaoFreteResposta,
   PedidoResposta,
+  SimulacaoPagamentoConflito,
 } from '@ecommerce/contratos';
 import type { Redis } from 'ioredis';
-import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import {
+  CONFIGURACAO,
+  type Configuracao,
+  simulacaoPagamentoLiberada,
+} from '../../config/configuracao.js';
 import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
@@ -24,6 +29,8 @@ import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import { PROVEDOR_FRETE, type ProvedorFrete } from '../frete/provedor-frete.js';
+import { ProvedorPagamentoFalso } from '../pagamentos/provedor-pagamento-falso.js';
+import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from '../pagamentos/provedor-pagamento.js';
 import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
 import {
   VERIFICADOR_HUMANO,
@@ -40,6 +47,8 @@ const MAX_POR_CARRINHO = 10;
 const MAX_ENVIOS_POR_CARRINHO = 100;
 const MAX_POR_CPF = 5;
 const MAX_COTACOES_POR_IP = 60;
+/** Simulações de pagamento (botão de teste) por IP e por carrinho. */
+const MAX_SIMULACOES = 10;
 /** Trava por carrinho: some sozinha se o processo cair. Quem espera tenta por cerca de 5 s. */
 const VALIDADE_TRAVA_MS = 30_000;
 const ESPERA_TRAVA_MS = 100;
@@ -71,12 +80,14 @@ const conflito = (dados: CheckoutConflito) =>
 export class CheckoutService {
   private readonly logger = new Logger(CheckoutService.name);
   private readonly resumos: ReturnType<typeof criarResumosCheckout>;
+  private readonly simulacaoLiberada: boolean;
 
   constructor(
     @Inject(CONFIGURACAO) config: Configuracao,
     @Inject(PROVEDOR_FRETE) private readonly frete: ProvedorFrete,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(VERIFICADOR_HUMANO) private readonly verificador: VerificadorHumano,
+    @Inject(PROVEDOR_PAGAMENTO) private readonly pagamento: ProvedorPagamento,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly limites: LimitesService,
@@ -85,6 +96,12 @@ export class CheckoutService {
   ) {
     if (!config.CHAVE_HMAC) throw new Error('CHAVE_HMAC não configurada.');
     this.resumos = criarResumosCheckout(Buffer.from(config.CHAVE_HMAC, 'base64'));
+    this.simulacaoLiberada = simulacaoPagamentoLiberada(config);
+    if (this.simulacaoLiberada && config.NODE_ENV === 'production') {
+      this.logger.warn(
+        'simulação de pagamento liberada em produção (PERMITIR_SIMULAR_PAGAMENTO=sim): nunca com lojas reais',
+      );
+    }
   }
 
   async cotarFrete(token: string | null, cep: string): Promise<CotacaoFreteResposta> {
@@ -204,7 +221,42 @@ export class CheckoutService {
         )
       : null;
     if (!pedido) throw new NotFoundException('Pedido não encontrado.');
+    // Sem a liberação da simulação (produção), a página nunca mostra o botão.
+    if (!this.simulacaoLiberada && pedido.pagamento?.simulavel) {
+      return { ...pedido, pagamento: { ...pedido.pagamento, simulavel: false } };
+    }
     return pedido;
+  }
+
+  /**
+   * Botão de teste da loja (fatia 4b): "paga" a cobrança no provedor falso, que depois envia o
+   * webhook pelo worker. Não espera a confirmação. 404 com outro provedor ou pedido de outro
+   * carrinho; 409 nao_simulavel fora das condições (as mesmas de `simulavel` na resposta).
+   */
+  async simularPagamento(token: string | null, pedidoId: string): Promise<PedidoResposta> {
+    // Só existe com o falso e, em produção, só com PERMITIR_SIMULAR_PAGAMENTO=sim.
+    if (!this.simulacaoLiberada || !(this.pagamento instanceof ProvedorPagamentoFalso)) {
+      throw new NotFoundException('Pedido não encontrado.');
+    }
+    const valido = this.exigirToken(token);
+    await this.limitarPorIp('vitrine-simular-pagamento', MAX_SIMULACOES);
+    await this.tetos().porValor('vitrine-simular-pagamento-carrinho', valido, MAX_SIMULACOES);
+
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const cobranca = await this.banco.transacao((tx) =>
+      this.pedidos.cobrancaSimulavel(tx, tenantId, pedidoId, this.resumos.carrinho(valido)),
+    );
+    if (!cobranca) throw new NotFoundException('Pedido não encontrado.');
+    const naoSimulavel = () =>
+      new ConflictException({
+        statusCode: 409,
+        message: 'Este pagamento não pode ser simulado.',
+        motivo: 'nao_simulavel',
+      } satisfies SimulacaoPagamentoConflito & Record<string, unknown>);
+    if (!cobranca.idExterno) throw naoSimulavel();
+    // Chamada ao "provedor", fora de transação (como uma chamada externa).
+    if (!(await this.pagamento.simularPagamento(cobranca.idExterno))) throw naoSimulavel();
+    return this.pedido(valido, pedidoId);
   }
 
   private async criar(

@@ -5,7 +5,11 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Servico } from '@ecommerce/contratos';
 import type { Logger } from 'pino';
-import { carregarConfiguracao, type Configuracao } from './config/configuracao.js';
+import {
+  carregarConfiguracao,
+  type Configuracao,
+  validarConfiguracaoDoServico,
+} from './config/configuracao.js';
 import { opcoesFastify } from './infra/http/opcoes-fastify.js';
 import { registrarPluginsHttp } from './infra/http/plugins.js';
 import { criarLogger, LoggerPino } from './infra/logs/logger.js';
@@ -16,7 +20,7 @@ export async function iniciar(
   servico: Servico,
   criarModulo: (configuracao: Configuracao) => DynamicModule,
 ): Promise<void> {
-  const configuracao = carregarConfiguracao();
+  const configuracao = validarConfiguracaoDoServico(carregarConfiguracao(), servico);
   const logger = criarLogger(configuracao, servico);
 
   const adaptador = new FastifyAdapter({

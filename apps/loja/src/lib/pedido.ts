@@ -15,7 +15,8 @@ export function segundosAteAtualizar(pedido: PedidoResposta, agora: number): num
 }
 
 export type EstadoPix =
-  | { tipo: 'codigo'; codigo: string; prazo: string }
+  | { tipo: 'codigo'; codigo: string; prazo: string; simulavel: boolean }
+  | { tipo: 'confirmado' }
   | { tipo: 'gerando' }
   | { tipo: 'vencido' }
   | { tipo: 'falhou' }
@@ -23,6 +24,8 @@ export type EstadoPix =
 
 /** O que a página mostra sobre o Pix. Código vencido nunca aparece (pagaria sem reserva). */
 export function estadoPix(pedido: PedidoResposta, agora: number): EstadoPix {
+  // Pago: a página mostra a confirmação e para de se atualizar.
+  if (pedido.status === 'pago') return { tipo: 'confirmado' };
   if (pedido.status !== 'aguardando_pagamento') return null;
   const pagamento = pedido.pagamento;
   if (pagamento?.status === 'cancelado' || pagamento?.status === 'recusado') {
@@ -31,7 +34,13 @@ export function estadoPix(pedido: PedidoResposta, agora: number): EstadoPix {
   const prazo = pagamento?.expiraEm ?? pedido.expiraEm;
   if (Date.parse(prazo) <= agora) return { tipo: 'vencido' };
   if (pagamento?.status === 'pendente' && pagamento.pixCopiaCola) {
-    return { tipo: 'codigo', codigo: pagamento.pixCopiaCola, prazo };
+    // O botão de teste só com o provedor falso e no prazo (a API decide em `simulavel`).
+    return {
+      tipo: 'codigo',
+      codigo: pagamento.pixCopiaCola,
+      prazo,
+      simulavel: pagamento.simulavel,
+    };
   }
   return { tipo: 'gerando' };
 }

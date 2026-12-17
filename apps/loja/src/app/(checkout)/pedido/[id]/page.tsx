@@ -1,4 +1,4 @@
-import { formatarCentavos } from '@ecommerce/ui';
+import { Botao, formatarCentavos } from '@ecommerce/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { exigirLoja, lerPedido } from '../../../../lib/api-vitrine';
 import { tokenDoCarrinho } from '../../../../lib/carrinho';
 import { estadoPix, segundosAteAtualizar } from '../../../../lib/pedido';
+import { simularPagamentoAcao } from './acoes';
 
 export const metadata: Metadata = { title: 'Pedido recebido', robots: { index: false } };
 
@@ -63,7 +64,20 @@ export default async function Pedido({ params }: Props) {
             {formatoPrazo.format(new Date(pix.prazo))}. Esta página se atualiza sozinha quando o
             pagamento for confirmado.
           </p>
+          {pix.simulavel ? (
+            // Só com o provedor de pagamento de teste: nenhum dinheiro de verdade.
+            <form action={simularPagamentoAcao} className="pedido__simular">
+              <input type="hidden" name="pedidoId" value={pedido.id} />
+              <Botao type="submit" variante="secundario">
+                Simular pagamento (teste)
+              </Botao>
+            </form>
+          ) : null}
         </div>
+      ) : pix?.tipo === 'confirmado' ? (
+        <p className="pedido__confirmado">
+          <strong>Pagamento confirmado.</strong> Obrigado pela compra!
+        </p>
       ) : pix?.tipo === 'gerando' ? (
         <p className="aviso">Recebemos seu pedido. O código Pix aparece aqui em instantes.</p>
       ) : pix?.tipo === 'vencido' ? (

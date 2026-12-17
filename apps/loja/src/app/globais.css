@@ -437,6 +437,12 @@ main.conteudo {
   display: grid;
   gap: var(--ui-espaco-2);
 }
+.pedido__simular {
+  margin: 0;
+}
+.pedido__confirmado {
+  margin: 0 0 var(--ui-espaco-3);
+}
 .pedido__pix textarea {
   width: 100%;
   min-height: 6rem;

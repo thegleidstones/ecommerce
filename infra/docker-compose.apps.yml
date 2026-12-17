@@ -32,6 +32,9 @@ x-ambiente-api: &ambiente-api
   VERIFICADOR_HUMANO: falso
   PROVEDOR_PAGAMENTO: falso
   PERMITIR_ADAPTADORES_FALSOS: sim
+  # Botão "Simular pagamento (teste)": liberação própria em produção (qualquer comprador paga o
+  # próprio pedido com ele). Só neste compose local.
+  PERMITIR_SIMULAR_PAGAMENTO: sim
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
 x-ambiente-so-api: &ambiente-so-api
@@ -52,6 +55,10 @@ x-ambiente-worker: &ambiente-worker
   <<: *ambiente-api
   SISTEMA_DATABASE_URL: postgres://sistema:${SISTEMA_DB_PASSWORD:-sistema_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
   DB_POOL_SISTEMA_MAX: '2'
+  # Pagamento falso: o worker assina (subchave da CHAVE_HMAC) e envia o webhook da simulação para a
+  # API pela rede interna. O nome "api" chega a qualquer réplica.
+  API_URL_INTERNA: http://api:3000
+  CHAVE_HMAC: ${CHAVE_HMAC:?defina CHAVE_HMAC em infra/.env}
 
 x-saude: &saude
   interval: 5s

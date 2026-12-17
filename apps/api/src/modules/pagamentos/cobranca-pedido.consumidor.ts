@@ -8,6 +8,7 @@ import { pagamentos, pedidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
+import { validarBrCode } from './br-code.js';
 import { chaveCobranca } from './chave-cobranca.js';
 import {
   type CobrancaCriada,
@@ -76,6 +77,15 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       // O código vai para o banco e para a página: fora do formato, é erro do provedor.
       if (!pixCopiaColaSchema.safeParse(criada.pixCopiaCola).success) {
         throw new ErroProvedorPagamento('pix_invalido', 'Código Pix fora do formato.', false);
+      }
+      // Provedor real: o código precisa ser um BR Code válido (CRC e campos). Só o falso devolve o
+      // código fictício PIX-DE-TESTE-NAO-PAGAR.
+      if (this.provedor.nome !== 'falso' && !validarBrCode(criada.pixCopiaCola!)) {
+        throw new ErroProvedorPagamento(
+          'pix_invalido',
+          'Código Pix não é um BR Code válido.',
+          false,
+        );
       }
     } catch (erro) {
       if (erro instanceof ErroProvedorPagamento && !erro.repetivel) {

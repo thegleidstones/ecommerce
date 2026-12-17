@@ -1,5 +1,5 @@
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module.js';
 import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { AUTENTICADOR } from '../../src/infra/auth/autenticador.js';
@@ -14,16 +14,18 @@ export const ORIGEM_MASTER = 'http://master.teste';
 
 /**
  * A API inteira. Por padrão com o autenticador falso no lugar do real (cabeçalho x-teste-ator);
- * `{ autenticadorReal: true }` usa as sessões de verdade (cookies e Redis).
+ * `{ autenticadorReal: true }` usa as sessões de verdade (cookies e Redis). `ajustar` troca
+ * provedores antes de compilar (ex.: outro PROVEDOR_PAGAMENTO).
  */
 export async function criarApp(
-  opcoes: { autenticadorReal?: boolean } = {},
+  opcoes: { autenticadorReal?: boolean; ajustar?: (construtor: TestingModuleBuilder) => void } = {},
 ): Promise<NestFastifyApplication> {
   const configuracao = carregarConfiguracao({ ...process.env, LOG_LEVEL: 'silent' });
   const construtor = Test.createTestingModule({ imports: [AppModule.registrar(configuracao)] });
   if (!opcoes.autenticadorReal) {
     construtor.overrideProvider(AUTENTICADOR).useClass(AutenticadorFalso);
   }
+  opcoes.ajustar?.(construtor);
   const modulo = await construtor.compile();
   const app = modulo.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter(opcoesFastify(configuracao)),

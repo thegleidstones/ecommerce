@@ -361,6 +361,34 @@ export function finalizarCompra(
   return chamarComprador(contexto, 'POST', '/vitrine/checkout', token, entrada, chaveIdempotencia);
 }
 
+/** Resultado do botão de teste: aceito, fora das condições (409) ou qualquer outra falha. */
+export type ResultadoSimulacao = 'ok' | 'nao_simulavel' | 'erro';
+
+/**
+ * POST /vitrine/pedidos/:id/simular-pagamento (fatia 4b; só com o provedor falso). A API responde
+ * 202 sem esperar a confirmação: o pago aparece no refresh da página.
+ */
+export async function simularPagamento(
+  contexto: ContextoLoja,
+  token: string,
+  pedidoId: string,
+): Promise<ResultadoSimulacao> {
+  let status: number;
+  try {
+    ({ status } = await chamarComprador(
+      contexto,
+      'POST',
+      `/vitrine/pedidos/${encodeURIComponent(pedidoId)}/simular-pagamento`,
+      token,
+    ));
+  } catch {
+    return 'erro';
+  }
+  if (status === 202) return 'ok';
+  if (status === 409) return 'nao_simulavel';
+  return 'erro';
+}
+
 /** Pedido do comprador, lido com o token do carrinho que o criou. 404: null. */
 export async function lerPedido(
   contexto: ContextoLoja,

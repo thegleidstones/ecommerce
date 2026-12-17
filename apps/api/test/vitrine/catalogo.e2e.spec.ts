@@ -34,6 +34,20 @@ async function listar(host: string, query = '') {
   return listaProdutosVitrineRespostaSchema.parse(resposta.json());
 }
 
+/**
+ * Todas as páginas da listagem (48 por vez). O banco e2e é compartilhado entre os arquivos, que
+ * criam produtos ativos nas lojas da semente: uma página só pode não ter os produtos da semente.
+ */
+async function listarTudo(host: string, filtro = '') {
+  const itens: Awaited<ReturnType<typeof listar>>['itens'] = [];
+  for (let pagina = 1; pagina <= 500; pagina++) {
+    const lote = (await listar(host, `?porPagina=48&pagina=${pagina}${filtro}`)).itens;
+    itens.push(...lote);
+    if (lote.length < 48) break;
+  }
+  return itens;
+}
+
 async function criarNaAurora(corpo: Record<string, unknown>): Promise<ProdutoPainelResposta> {
   const resposta = await app.inject({
     method: 'POST',
@@ -57,19 +71,19 @@ describe('vitrine: listagem de produtos', () => {
   it('lista só produtos ativos da própria loja, sem campos internos', async () => {
     const resposta = await vitrine(AURORA, '/vitrine/produtos?porPagina=48');
     expect(resposta.body).not.toMatch(CAMPOS_INTERNOS);
-    const lista = listaProdutosVitrineRespostaSchema.parse(resposta.json());
-    const slugs = lista.itens.map((p) => p.slug);
+    listaProdutosVitrineRespostaSchema.parse(resposta.json());
+    const slugs = (await listarTudo(AURORA)).map((p) => p.slug);
     expect(slugs).toEqual(expect.arrayContaining(['vestido-midi-floral', 'calca-jeans-reta']));
     expect(slugs).not.toContain('blusa-de-linho');
     expect(slugs).not.toContain('colar-ponto-de-luz');
 
-    const slugsBrisa = (await listar(BRISA, '?porPagina=48')).itens.map((p) => p.slug);
+    const slugsBrisa = (await listarTudo(BRISA)).map((p) => p.slug);
     expect(slugsBrisa).toEqual(expect.arrayContaining(['colar-ponto-de-luz']));
     expect(slugsBrisa).not.toContain('vestido-midi-floral');
   });
 
   it('preço "a partir de" com o preço cheio só em promoção, e se há estoque', async () => {
-    const itens = (await listar(AURORA, '?porPagina=48')).itens;
+    const itens = await listarTudo(AURORA);
     const calca = itens.find((p) => p.slug === 'calca-jeans-reta')!;
     const vestido = itens.find((p) => p.slug === 'vestido-midi-floral')!;
     expect(calca).toMatchObject({
@@ -93,9 +107,7 @@ describe('vitrine: listagem de produtos', () => {
   });
 
   it('categoria inclui as subcategorias; categoria de outra loja ou inexistente: 404', async () => {
-    const roupas = (await listar(AURORA, '?categoria=roupas&porPagina=48')).itens.map(
-      (p) => p.slug,
-    );
+    const roupas = (await listarTudo(AURORA, '&categoria=roupas')).map((p) => p.slug);
     expect(roupas).toEqual(expect.arrayContaining(['vestido-midi-floral', 'calca-jeans-reta']));
     const vestidos = (await listar(AURORA, '?categoria=vestidos')).itens.map((p) => p.slug);
     expect(vestidos).toContain('vestido-midi-floral');

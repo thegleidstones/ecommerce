@@ -27,6 +27,8 @@ import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from './provedor-pagamento
       },
     },
   ],
-  exports: [PROVEDOR_PAGAMENTO],
+  // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker), que só
+  // existem com ele.
+  exports: [PROVEDOR_PAGAMENTO, ProvedorPagamentoFalso],
 })
 export class PagamentosModule {}

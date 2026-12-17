@@ -57,6 +57,17 @@ export class CheckoutController {
     return resultado.pedido;
   }
 
+  /** Botão de teste da loja: só com o provedor falso (fatia 4b). 202: a confirmação vem depois. */
+  @Post('pedidos/:id/simular-pagamento')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  simularPagamento(
+    @TokenCarrinho() token: string | null,
+    @Param('id', new ValidacaoZod(z.uuid())) id: string,
+  ): Promise<PedidoResposta> {
+    return this.checkout.simularPagamento(token, id);
+  }
+
   @Get('pedidos/:id')
   @Header('Cache-Control', 'no-store')
   pedido(

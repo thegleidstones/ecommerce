@@ -62,6 +62,11 @@ export const pagamentoPedidoSchema = z.object({
   status: statusPagamentoSchema,
   pixCopiaCola: pixCopiaColaSchema.nullable(),
   expiraEm: z.iso.datetime().nullable(),
+  /**
+   * A cobrança pode ser paga pelo botão de teste da loja (fatia 4b): só com o provedor falso,
+   * status `pendente`, código presente e dentro do prazo.
+   */
+  simulavel: z.boolean(),
 });
 export type PagamentoPedido = z.infer<typeof pagamentoPedidoSchema>;
 
@@ -83,3 +88,10 @@ export const pedidoRespostaSchema = z.object({
   pagamento: pagamentoPedidoSchema.nullable(),
 });
 export type PedidoResposta = z.infer<typeof pedidoRespostaSchema>;
+
+/**
+ * Corpo do 409 de `POST /vitrine/pedidos/:id/simular-pagamento` (fatia 4b): o pedido não aguarda
+ * pagamento, ou a cobrança não está pendente com código e no prazo.
+ */
+export const simulacaoPagamentoConflitoSchema = z.object({ motivo: z.literal('nao_simulavel') });
+export type SimulacaoPagamentoConflito = z.infer<typeof simulacaoPagamentoConflitoSchema>;

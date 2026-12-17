@@ -52,10 +52,14 @@ export interface ProvedorPagamento {
   criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada>;
   /** null se o provedor não conhece a cobrança (na loja do contexto). */
   consultarCobranca(idExterno: string): Promise<CobrancaConsultada | null>;
-  /** Evento normalizado, ou null se a assinatura não confere (fatia 4b). */
+  /**
+   * Evento normalizado, ou null se a assinatura não confere (fatia 4b). `tenantId` é a loja do
+   * caminho: o adaptador confere que o evento é dela (assinatura ou conta do provedor).
+   */
   validarWebhook(
     cabecalhos: Readonly<Record<string, string | string[] | undefined>>,
     corpoBruto: Buffer,
+    tenantId: string,
   ): EventoWebhookPagamento | null;
   /** Declarado para a interface; sem uso até a conciliação e o pagamento tardio. */
   estornar(dados: EstornoPagamento): Promise<void>;

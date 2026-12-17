@@ -326,6 +326,31 @@ describe.skipIf(!base)('loja em execução (réplicas atrás do proxy)', () => {
       if (Date.now() > limitePix) throw new Error('o Pix não apareceu na página do pedido');
       await new Promise((r) => setTimeout(r, 500));
     }
+
+    // Botão de teste (só com o pagamento falso): a Server Action simula, o worker envia o webhook
+    // assinado para a API (qualquer réplica), a confirmação deixa o pedido pago e a página mostra.
+    const comPix = await obter('aurora', destino, { cabecalhos: { cookie: carrinho } });
+    expect(comPix.corpo).toContain('Simular pagamento (teste)');
+    const simulacao = multipart(camposDoFormulario(comPix.corpo, 'pedido__simular'));
+    const simulado = await obter('aurora', destino, {
+      metodo: 'POST',
+      cabecalhos: { 'content-type': simulacao.tipo, origin: origem, cookie: carrinho },
+      corpo: simulacao.corpo,
+    });
+    expect(simulado.status).toBe(303);
+    expect(simulado.cabecalhos.location).toBe(destino);
+    const limitePago = Date.now() + 30_000;
+    for (;;) {
+      const pedido = await obter('aurora', destino, { cabecalhos: { cookie: carrinho } });
+      if (pedido.corpo.includes('Pagamento confirmado')) {
+        expect(pedido.corpo).toContain('<strong>Pago</strong>');
+        expect(pedido.corpo).not.toContain('PIX-DE-TESTE-NAO-PAGAR');
+        expect(pedido.corpo).not.toContain('http-equiv="refresh"');
+        break;
+      }
+      if (Date.now() > limitePago) throw new Error('o pagamento simulado não foi confirmado');
+      await new Promise((r) => setTimeout(r, 500));
+    }
     // Sem o cookie do carrinho, ou na outra loja: a mesma 404.
     expect((await obter('aurora', destino)).status).toBe(404);
     expect((await obter('brisa', destino, { cabecalhos: { cookie: carrinho } })).status).toBe(404);

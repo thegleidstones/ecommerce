@@ -226,6 +226,51 @@ export class PedidosService {
     return { pedidoId: pedido.id, criadoEm: pedido.criadoEm, itens };
   }
 
+  /**
+   * Cobrança do pedido deste carrinho que o botão de teste pode pagar (fatia 4b). null: o pedido não
+   * existe para este carrinho. `{ idExterno: null }`: existe, mas não aguarda pagamento ou a
+   * cobrança viva não é do falso, não está pendente com código ou já venceu.
+   */
+  async cobrancaSimulavel(
+    tx: Transacao,
+    tenantId: string,
+    pedidoId: string,
+    carrinhoResumo: string,
+  ): Promise<{ idExterno: string | null } | null> {
+    const [pedido] = await tx
+      .select({ status: pedidos.status })
+      .from(pedidos)
+      .where(
+        and(
+          eq(pedidos.tenantId, tenantId),
+          eq(pedidos.id, pedidoId),
+          eq(pedidos.carrinhoResumo, carrinhoResumo),
+        ),
+      );
+    if (!pedido) return null;
+    const [pagamento] = await tx
+      .select({
+        status: pagamentos.status,
+        provedor: pagamentos.provedor,
+        idExterno: pagamentos.idExterno,
+        pixCopiaCola: pagamentos.pixCopiaCola,
+        expiraEm: pagamentos.expiraEm,
+      })
+      .from(pagamentos)
+      .where(
+        and(
+          eq(pagamentos.tenantId, tenantId),
+          eq(pagamentos.pedidoId, pedidoId),
+          eq(pagamentos.status, 'pendente'),
+        ),
+      )
+      .limit(1);
+    if (!pagamento?.idExterno || !pagamentoSimulavel(pedido.status, pagamento)) {
+      return { idExterno: null };
+    }
+    return { idExterno: pagamento.idExterno };
+  }
+
   private async resposta(tx: Transacao, pedido: LinhaPedido): Promise<PedidoResposta> {
     const itens = await tx
       .select()
@@ -237,6 +282,7 @@ export class PedidosService {
     const [pagamento] = await tx
       .select({
         status: pagamentos.status,
+        provedor: pagamentos.provedor,
         pixCopiaCola: pagamentos.pixCopiaCola,
         expiraEm: pagamentos.expiraEm,
       })
@@ -255,6 +301,7 @@ export class PedidosService {
             status: statusPagamentoSchema.parse(pagamento.status),
             pixCopiaCola: pagamento.pixCopiaCola,
             expiraEm: pagamento.expiraEm?.toISOString() ?? null,
+            simulavel: pagamentoSimulavel(pedido.status, pagamento),
           }
         : null,
     );
@@ -332,6 +379,31 @@ export class PedidosService {
       chaveIdempotencia: `pedido.${fato}:${pedido.id}`,
     });
   }
+}
+
+/**
+ * O botão de teste da loja (fatia 4b) só aparece para a cobrança do provedor falso que ainda pode
+ * ser paga: pedido aguardando, cobrança pendente, com código e no prazo. A rota de simulação confere
+ * as mesmas condições de novo.
+ */
+export function pagamentoSimulavel(
+  statusPedido: string,
+  pagamento: {
+    status: string;
+    provedor: string;
+    pixCopiaCola: string | null;
+    expiraEm: Date | null;
+  },
+  agora = Date.now(),
+): boolean {
+  return (
+    statusPedido === 'aguardando_pagamento' &&
+    pagamento.provedor === 'falso' &&
+    pagamento.status === 'pendente' &&
+    pagamento.pixCopiaCola !== null &&
+    pagamento.expiraEm !== null &&
+    pagamento.expiraEm.getTime() > agora
+  );
 }
 
 function paraResposta(

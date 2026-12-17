@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { carregarConfiguracao } from './configuracao.js';
+import {
+  carregarConfiguracao,
+  simulacaoPagamentoLiberada,
+  validarConfiguracaoDoServico,
+} from './configuracao.js';
 
 const BASE = {
   DATABASE_URL: 'postgres://app:x@banco:5432/ecommerce',
@@ -147,5 +151,45 @@ describe('carregarConfiguracao: armazenamento', () => {
     expect(
       carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).ARMAZENAMENTO_BUCKET,
     ).toBeUndefined();
+  });
+});
+
+describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
+  const dev = (extra: Record<string, string> = {}) =>
+    carregarConfiguracao({ ...BASE, NODE_ENV: 'development', ...extra });
+
+  it('o worker com o falso exige API_URL_INTERNA e CHAVE_HMAC, sem mostrar valores', () => {
+    expect(() => validarConfiguracaoDoServico(dev(), 'worker')).toThrow(
+      /API_URL_INTERNA: obrigatória no worker; CHAVE_HMAC: obrigatória no worker/,
+    );
+    expect(() =>
+      validarConfiguracaoDoServico(dev({ CHAVE_HMAC: CHAVE_HMAC_EXEMPLO }), 'worker'),
+    ).toThrow(/API_URL_INTERNA/);
+    const ok = dev({ CHAVE_HMAC: CHAVE_HMAC_EXEMPLO, API_URL_INTERNA: 'http://api:3000' });
+    expect(validarConfiguracaoDoServico(ok, 'worker').API_URL_INTERNA).toBe('http://api:3000');
+  });
+
+  it('a API não precisa de API_URL_INTERNA', () => {
+    expect(() => validarConfiguracaoDoServico(dev(), 'api')).not.toThrow();
+  });
+
+  it('API_URL_INTERNA só aceita http(s)', () => {
+    expect(() => dev({ API_URL_INTERNA: 'ftp://api' })).toThrow(/API_URL_INTERNA/);
+  });
+});
+
+describe('simulacaoPagamentoLiberada', () => {
+  it('fora de produção sempre; em produção só com PERMITIR_SIMULAR_PAGAMENTO=sim', () => {
+    expect(
+      simulacaoPagamentoLiberada({ NODE_ENV: 'development', PERMITIR_SIMULAR_PAGAMENTO: 'nao' }),
+    ).toBe(true);
+    expect(
+      simulacaoPagamentoLiberada({ NODE_ENV: 'production', PERMITIR_SIMULAR_PAGAMENTO: 'nao' }),
+    ).toBe(false);
+    expect(
+      simulacaoPagamentoLiberada({ NODE_ENV: 'production', PERMITIR_SIMULAR_PAGAMENTO: 'sim' }),
+    ).toBe(true);
+    // O padrão é não liberar.
+    expect(carregarConfiguracao({ ...BASE }).PERMITIR_SIMULAR_PAGAMENTO).toBe('nao');
   });
 });

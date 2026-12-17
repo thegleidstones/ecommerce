@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { METADADO_VITRINE } from '../../modules/vitrine/metadado-vitrine.js';
+import { METADADO_WEBHOOK } from './metadados.js';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -21,6 +22,9 @@ const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Exceção: rotas /vitrine (METADADO_VITRINE). Elas só aceitam chamadas do servidor da loja com
  * assinatura HMAC (GuardVitrine), que um navegador não tem como produzir; o CSRF das escritas do
  * carrinho fica com as Server Actions da loja (Origin × Host).
+ *
+ * Exceção: webhooks de provedores (METADADO_WEBHOOK, caminho /webhooks/). Não usam cookie nem sessão:
+ * cada um confere a assinatura do provedor antes de gravar qualquer coisa.
  */
 @Injectable()
 export class GuardOrigem implements CanActivate {
@@ -44,6 +48,11 @@ export class GuardOrigem implements CanActivate {
     // O caminho também precisa ser /vitrine: o metadado sozinho, posto por engano numa rota sem o
     // GuardVitrine, não abre escrita sem Origin (a suíte de isolamento confere o guard).
     if (vitrine && requisicao.url.startsWith('/vitrine/')) return true;
+    const webhook = this.reflector.getAllAndOverride<boolean>(METADADO_WEBHOOK, [
+      execucao.getHandler(),
+      execucao.getClass(),
+    ]);
+    if (webhook && requisicao.url.startsWith('/webhooks/')) return true;
     const origem = requisicao.headers.origin;
     if (typeof origem === 'string' && this.origens.has(origem)) return true;
     this.logger.warn({ metodo: requisicao.method }, 'origem recusada');

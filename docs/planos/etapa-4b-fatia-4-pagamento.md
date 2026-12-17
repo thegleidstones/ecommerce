@@ -1,6 +1,6 @@
 # Fatia 4 da 4b: pagamento Pix (adaptador falso) e confirmação (plano)
 
-Data: 17/12/2026. Situação: **4a implementada** (17/12/2026); 4b planejada. Decisões em `docs/decisoes/0006-checkout-pedidos.md`.
+Data: 17/12/2026. Situação: **4a e 4b implementadas** (17/12/2026). Decisões em `docs/decisoes/0006-checkout-pedidos.md`.
 
 ## Contexto
 As fatias 1, 2, 3a e 3b estão commitadas (último commit `8bf270e`). Hoje o pedido nasce `aguardando_pagamento` e para aí: não há cobrança, webhook nem confirmação. A fatia 4 (`docs/planos/etapa-4-loja-checkout.md:223`) liga o pagamento. Ela é grande, então se divide como a 3:

@@ -112,10 +112,22 @@ export const configuracaoSchema = z.object({
    */
   PROVEDOR_PAGAMENTO: z.enum(['falso']).default('falso'),
   /**
+   * Endereço interno da API (rede privada; ex.: http://api:3000 no compose). Só o worker usa, para
+   * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker com
+   * PROVEDOR_PAGAMENTO=falso (validarConfiguracaoDoServico).
+   */
+  API_URL_INTERNA: z.url({ protocol: /^https?$/ }).optional(),
+  /**
    * "sim" libera os adaptadores falsos com NODE_ENV=production. Só para o compose local de
    * réplicas; nunca num ambiente com lojas de verdade.
    */
   PERMITIR_ADAPTADORES_FALSOS: z.enum(['sim', 'nao']).default('nao'),
+  /**
+   * "sim" libera o botão de simular pagamento com NODE_ENV=production (além do pagamento falso).
+   * Liberação própria: com ela, qualquer comprador marca o próprio pedido como pago. Só no compose
+   * local de réplicas. Fora de produção a simulação vale sempre com o falso.
+   */
+  PERMITIR_SIMULAR_PAGAMENTO: z.enum(['sim', 'nao']).default('nao'),
   /** Endereço público do painel do lojista (links de convite). */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   /**
@@ -165,6 +177,35 @@ const CHAVES_DE_EXEMPLO = [
   'ZGVzZW52b2x2aW1lbnRvLWhtYWMtc29tZW50ZS0zMmI=',
   'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=',
 ];
+
+/**
+ * Exigências que dependem do serviço (API ou worker), conferidas na subida. Só nomes de variáveis
+ * na mensagem.
+ */
+/** A rota de simulação do pagamento falso pode responder (fora de produção, ou com a liberação). */
+export function simulacaoPagamentoLiberada(
+  config: Pick<Configuracao, 'NODE_ENV' | 'PERMITIR_SIMULAR_PAGAMENTO'>,
+): boolean {
+  return config.NODE_ENV !== 'production' || config.PERMITIR_SIMULAR_PAGAMENTO === 'sim';
+}
+
+export function validarConfiguracaoDoServico(
+  config: Configuracao,
+  servico: 'api' | 'worker',
+): Configuracao {
+  const faltando: string[] = [];
+  if (servico === 'worker' && config.PROVEDOR_PAGAMENTO === 'falso') {
+    // O worker assina e envia o webhook do pagamento falso para a API.
+    if (!config.API_URL_INTERNA) faltando.push('API_URL_INTERNA');
+    if (!config.CHAVE_HMAC) faltando.push('CHAVE_HMAC');
+  }
+  if (faltando.length > 0) {
+    throw new Error(
+      `Configuração inválida. ${faltando.map((nome) => `${nome}: obrigatória no ${servico}`).join('; ')}`,
+    );
+  }
+  return config;
+}
 
 export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Configuracao {
   const resultado = configuracaoSchema

@@ -197,7 +197,7 @@ beforeAll(async () => {
   pool = new pg.Pool({ connectionString: inject('bancoE2E').urlApp, max: 4 });
   banco = app.get(BancoLoja);
   contexto = app.get(ContextoRequisicao);
-  provedor = new ProvedorPagamentoFalso(banco, contexto);
+  provedor = new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC });
   consumidor = new CobrancaPedidoConsumidor(banco, contexto, provedor);
 });
 
@@ -255,7 +255,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     const outroConsumidor = new CobrancaPedidoConsumidor(
       banco,
       contexto,
-      new ProvedorPagamentoFalso(banco, contexto),
+      new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC }),
     );
     await Promise.all([
       entregar(eventoCriado(aurora.id, pedido.id)),
@@ -316,6 +316,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
       status: 'cancelado',
       pixCopiaCola: null,
       expiraEm: null,
+      simulavel: false,
     });
   });
 
@@ -353,6 +354,30 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
       { status: 'cancelado', id_externo: null, pix_copia_cola: null },
+    ]);
+  });
+
+  it('provedor real com código que não é BR Code válido: o pagamento é cancelado', async () => {
+    const { pedido } = await pedidoPix();
+    // Passa no formato do contrato (ASCII), mas não é um BR Code (sem CRC nem campos EMV).
+    const real: ProvedorPagamento = {
+      ...provedorQue(() =>
+        Promise.resolve({
+          idExterno: `real_${randomUUID()}`,
+          status: 'pendente',
+          pixCopiaCola: `${PREFIXO_PIX_FALSO}.codigo.7000`,
+        }),
+      ),
+      nome: 'real',
+    };
+    await expect(
+      entregar(
+        eventoCriado(aurora.id, pedido.id),
+        new CobrancaPedidoConsumidor(banco, contexto, real),
+      ),
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
+      { status: 'cancelado', id_externo: null, pix_copia_cola: null, provedor: 'real' },
     ]);
   });
 

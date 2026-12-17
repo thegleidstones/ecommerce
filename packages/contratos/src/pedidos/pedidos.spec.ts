@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkoutConflitoSchema, checkoutEntradaSchema } from './checkout.js';
-import { pagamentoPedidoSchema, pedidoRespostaSchema } from './pedidos.js';
+import {
+  pagamentoPedidoSchema,
+  pedidoRespostaSchema,
+  simulacaoPagamentoConflitoSchema,
+} from './pedidos.js';
 
 const valido = {
   cliente: {
@@ -121,18 +125,28 @@ describe('contrato do pedido: pagamento', () => {
       status: 'pendente',
       pixCopiaCola: '00020126TESTE',
       expiraEm: '2026-12-17T12:30:00.000Z',
+      simulavel: true,
     };
     expect(pedidoRespostaSchema.safeParse({ ...pedido, pagamento: comPix }).success).toBe(true);
     expect(
-      pagamentoPedidoSchema.safeParse({ status: 'pendente', pixCopiaCola: null, expiraEm: null })
-        .success,
+      pagamentoPedidoSchema.safeParse({
+        status: 'pendente',
+        pixCopiaCola: null,
+        expiraEm: null,
+        simulavel: false,
+      }).success,
     ).toBe(true);
     expect(pagamentoPedidoSchema.safeParse({ ...comPix, status: 'pago' }).success).toBe(false);
   });
 
   it('código Pix: ASCII imprimível de até 512 caracteres', () => {
     const com = (pixCopiaCola: unknown) =>
-      pagamentoPedidoSchema.safeParse({ status: 'pendente', pixCopiaCola, expiraEm: null }).success;
+      pagamentoPedidoSchema.safeParse({
+        status: 'pendente',
+        pixCopiaCola,
+        expiraEm: null,
+        simulavel: false,
+      }).success;
     expect(com('x'.repeat(512))).toBe(true);
     expect(com('x'.repeat(513))).toBe(false);
     expect(com('')).toBe(false);
@@ -145,8 +159,23 @@ describe('contrato do pedido: pagamento', () => {
       status: 'pendente',
       pixCopiaCola: null,
       expiraEm: null,
+      simulavel: false,
       idExterno: 'falso_123',
     });
     expect(r).not.toHaveProperty('idExterno');
+  });
+
+  it('simulavel é obrigatório e booleano', () => {
+    const base = { status: 'pendente', pixCopiaCola: null, expiraEm: null };
+    expect(pagamentoPedidoSchema.safeParse(base).success).toBe(false);
+    expect(pagamentoPedidoSchema.safeParse({ ...base, simulavel: 'sim' }).success).toBe(false);
+    expect(pagamentoPedidoSchema.safeParse({ ...base, simulavel: true }).success).toBe(true);
+  });
+
+  it('409 da simulação: só o motivo nao_simulavel', () => {
+    expect(simulacaoPagamentoConflitoSchema.safeParse({ motivo: 'nao_simulavel' }).success).toBe(
+      true,
+    );
+    expect(simulacaoPagamentoConflitoSchema.safeParse({ motivo: 'sem_saldo' }).success).toBe(false);
   });
 });

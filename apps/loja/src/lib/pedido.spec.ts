@@ -32,8 +32,8 @@ function pedido(mudancas: Partial<PedidoResposta> = {}): PedidoResposta {
   };
 }
 
-const comPix = (expiraEm = '2026-12-17T12:27:00.000Z') =>
-  pedido({ pagamento: { status: 'pendente', pixCopiaCola: PIX, expiraEm } });
+const comPix = (expiraEm = '2026-12-17T12:27:00.000Z', simulavel = false) =>
+  pedido({ pagamento: { status: 'pendente', pixCopiaCola: PIX, expiraEm, simulavel } });
 
 describe('estadoPix', () => {
   it('mostra o código no prazo do pagamento', () => {
@@ -41,6 +41,14 @@ describe('estadoPix', () => {
       tipo: 'codigo',
       codigo: PIX,
       prazo: '2026-12-17T12:27:00.000Z',
+      simulavel: false,
+    });
+  });
+
+  it('repassa simulavel da API (botão de teste só com o provedor falso)', () => {
+    expect(estadoPix(comPix(undefined, true), AGORA)).toMatchObject({
+      tipo: 'codigo',
+      simulavel: true,
     });
   });
 
@@ -55,20 +63,29 @@ describe('estadoPix', () => {
     expect(estadoPix(pedido(), AGORA)).toEqual({ tipo: 'gerando' });
     expect(
       estadoPix(
-        pedido({ pagamento: { status: 'pendente', pixCopiaCola: null, expiraEm: null } }),
+        pedido({
+          pagamento: { status: 'pendente', pixCopiaCola: null, expiraEm: null, simulavel: false },
+        }),
         AGORA,
       ),
     ).toEqual({ tipo: 'gerando' });
   });
 
-  it('cobrança cancelada: falhou; pedido encerrado ou pago: nada', () => {
+  it('cobrança cancelada: falhou; pedido pago: confirmado; encerrado: nada', () => {
     expect(
       estadoPix(
-        pedido({ pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null } }),
+        pedido({
+          pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null, simulavel: false },
+        }),
         AGORA,
       ),
     ).toEqual({ tipo: 'falhou' });
-    for (const status of ['pago', 'expirado', 'cancelado'] as const) {
+    expect(estadoPix({ ...comPix(), status: 'pago' }, AGORA)).toEqual({ tipo: 'confirmado' });
+    // Pago depois do prazo continua confirmado.
+    expect(estadoPix({ ...comPix('2026-12-17T12:00:00.000Z'), status: 'pago' }, AGORA)).toEqual({
+      tipo: 'confirmado',
+    });
+    for (const status of ['expirado', 'cancelado'] as const) {
       expect(estadoPix({ ...comPix(), status }, AGORA), status).toBeNull();
     }
   });
@@ -83,7 +100,9 @@ describe('segundosAteAtualizar', () => {
     ).toBeNull();
     expect(
       segundosAteAtualizar(
-        pedido({ pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null } }),
+        pedido({
+          pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null, simulavel: false },
+        }),
         AGORA,
       ),
     ).toBeNull();

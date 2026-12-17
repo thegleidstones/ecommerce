@@ -1,6 +1,11 @@
-import { Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { subchave } from '../../infra/auth/subchave.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { cobrancasFalsas } from '../../infra/banco/schema/index.js';
 import { uuidV5 } from './chave-cobranca.js';
@@ -16,6 +21,75 @@ import {
 
 /** Marca do código fictício: nenhum banco aceita, e quem lê sabe que é teste. */
 export const PREFIXO_PIX_FALSO = 'PIX-DE-TESTE-NAO-PAGAR';
+
+/** Cabeçalho da assinatura do webhook falso: `t=<unix>,v1=<hex do HMAC-SHA256>`. */
+export const CABECALHO_ASSINATURA_FALSO = 'x-pagamento-falso-assinatura';
+/** Diferença aceita entre o carimbo e o relógio de quem recebe, nos dois sentidos. */
+export const JANELA_WEBHOOK_FALSO_S = 5 * 60;
+/** Evento do outbox que pede ao worker o envio do webhook (simulação; fatia 4b). */
+export const EVENTO_WEBHOOK_FALSO_PENDENTE = 'pagamento_falso.webhook_pendente';
+
+const ASSINATURA = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/;
+
+/** Corpo do webhook falso: só ids. Nada nele é confiado sem consultarCobranca. */
+export const corpoWebhookFalsoSchema = z.strictObject({
+  eventoId: z.uuid(),
+  idExterno: z
+    .string()
+    .regex(/^falso_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+});
+export type CorpoWebhookFalso = z.infer<typeof corpoWebhookFalsoSchema>;
+
+/** Chave própria do webhook falso, derivada da CHAVE_HMAC (nunca a mesma dos limites). */
+export function chaveWebhookFalso(chaveHmac: string): Buffer {
+  return subchave(Buffer.from(chaveHmac, 'base64'), 'pagamento-falso-webhook');
+}
+
+/** HMAC de `<carimbo>.<loja>.<corpo>`: a loja do caminho entra na assinatura (reenviar para outra loja falha). */
+const hmac = (chave: Buffer, carimbo: number, tenantId: string, corpo: Buffer) =>
+  createHmac('sha256', chave).update(`${carimbo}.${tenantId}.`).update(corpo).digest();
+
+/** Valor do cabeçalho de assinatura para o corpo exato que vai na requisição. */
+export function assinarWebhookFalso(
+  chave: Buffer,
+  tenantId: string,
+  corpo: Buffer,
+  agora = Date.now(),
+): string {
+  const carimbo = Math.floor(agora / 1000);
+  return `t=${carimbo},v1=${hmac(chave, carimbo, tenantId, corpo).toString('hex')}`;
+}
+
+/**
+ * Evento normalizado, ou null se o cabeçalho falta ou está malformado, o carimbo está fora da janela,
+ * o HMAC não confere ou o corpo não segue o schema. Função pura (o relógio entra por parâmetro).
+ */
+export function validarWebhookFalso(
+  chave: Buffer,
+  tenantId: string,
+  cabecalhos: Readonly<Record<string, string | string[] | undefined>>,
+  corpoBruto: Buffer,
+  agora = Date.now(),
+): EventoWebhookPagamento | null {
+  const valor = cabecalhos[CABECALHO_ASSINATURA_FALSO];
+  if (typeof valor !== 'string') return null;
+  const partes = ASSINATURA.exec(valor);
+  if (!partes) return null;
+  const carimbo = Number(partes[1]);
+  if (Math.abs(Math.floor(agora / 1000) - carimbo) > JANELA_WEBHOOK_FALSO_S) return null;
+  const recebida = Buffer.from(partes[2]!, 'hex');
+  const esperada = hmac(chave, carimbo, tenantId, corpoBruto);
+  if (recebida.length !== esperada.length || !timingSafeEqual(recebida, esperada)) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(corpoBruto.toString('utf8'));
+  } catch {
+    return null;
+  }
+  const corpo = corpoWebhookFalsoSchema.safeParse(json);
+  if (!corpo.success) return null;
+  return { eventoExternoId: corpo.data.eventoId, idExterno: corpo.data.idExterno };
+}
 
 /**
  * Id externo e código Pix de uma cobrança falsa. Derivados da loja e da chave: a mesma chave dá
@@ -39,11 +113,15 @@ export function cobrancaFalsaDaChave(
 @Injectable()
 export class ProvedorPagamentoFalso implements ProvedorPagamento {
   readonly nome = 'falso';
+  private readonly chaveWebhook: Buffer | null;
 
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
-  ) {}
+    @Inject(CONFIGURACAO) config: Pick<Configuracao, 'CHAVE_HMAC'>,
+  ) {
+    this.chaveWebhook = config.CHAVE_HMAC ? chaveWebhookFalso(config.CHAVE_HMAC) : null;
+  }
 
   async criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada> {
     if (!Number.isInteger(dados.valorCentavos) || dados.valorCentavos <= 0) {
@@ -110,9 +188,53 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     };
   }
 
-  /** O webhook assinado do provedor falso entra na fatia 4b; até lá, nada é aceito. */
-  validarWebhook(): EventoWebhookPagamento | null {
-    return null;
+  /** Webhook assinado com a subchave da CHAVE_HMAC; sem a chave, nada é aceito. */
+  validarWebhook(
+    cabecalhos: Readonly<Record<string, string | string[] | undefined>>,
+    corpoBruto: Buffer,
+    tenantId: string,
+  ): EventoWebhookPagamento | null {
+    if (!this.chaveWebhook) return null;
+    return validarWebhookFalso(this.chaveWebhook, tenantId, cabecalhos, corpoBruto);
+  }
+
+  /** Cabeçalho de assinatura para o corpo exato do webhook (worker, WebhookFalsoConsumidor). */
+  assinarWebhook(tenantId: string, corpo: Buffer): string {
+    if (!this.chaveWebhook) throw new Error('CHAVE_HMAC não configurada.');
+    return assinarWebhookFalso(this.chaveWebhook, tenantId, corpo);
+  }
+
+  /**
+   * O "comprador paga" a cobrança (só o falso, fora da interface; fatia 4b). Numa transação da loja
+   * do contexto marca a cobrança como paga e grava o pedido de envio do webhook no outbox. Já paga:
+   * nada muda e nenhum evento novo é gravado (idempotente). false se a cobrança não existe na loja
+   * ou não está pendente.
+   */
+  simularPagamento(idExterno: string): Promise<boolean> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    return this.banco.transacao(async (tx) => {
+      const [paga] = await tx
+        .update(cobrancasFalsas)
+        .set({ status: 'pago', pagoEm: sql`now()` })
+        .where(
+          and(
+            eq(cobrancasFalsas.tenantId, tenantId),
+            eq(cobrancasFalsas.idExterno, idExterno),
+            eq(cobrancasFalsas.status, 'pendente'),
+          ),
+        )
+        .returning({ id: cobrancasFalsas.id });
+      if (!paga) return false;
+      const corpo: CorpoWebhookFalso = { idExterno, eventoId: randomUUID() };
+      await gravarEventoOutbox(tx, {
+        tenantId,
+        tipo: EVENTO_WEBHOOK_FALSO_PENDENTE,
+        agregadoId: paga.id,
+        dados: corpo,
+        chaveIdempotencia: `${EVENTO_WEBHOOK_FALSO_PENDENTE}:${idExterno}`,
+      });
+      return true;
+    });
   }
 
   estornar(): Promise<void> {
