@@ -99,5 +99,7 @@ export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
   z.object({ motivo: z.literal('ja_finalizado'), pedidoId: z.uuid() }),
   /** Forma de pagamento que a plataforma ainda não oferece (cartão, até o gateway real). */
   z.object({ motivo: z.literal('metodo_indisponivel') }),
+  /** A loja não tem integração de pagamento ativa (etapa 5; decisão 0008). */
+  z.object({ motivo: z.literal('pagamento_indisponivel') }),
 ]);
 export type CheckoutConflito = z.infer<typeof checkoutConflitoSchema>;

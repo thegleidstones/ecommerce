@@ -27,10 +27,10 @@ x-ambiente-api: &ambiente-api
   DOMINIO_LOJAS: lojas.localhost
   CHAVE_VITRINE: ${CHAVE_VITRINE:?defina CHAVE_VITRINE em infra/.env}
   # Frete falso (valor fixo), verificador humano falso (lugar do Turnstile) e pagamento falso (Pix
-  # fictício) até os adaptadores reais. A produção os recusa sem esta liberação, que só vale para este compose local.
+  # fictício, que cada loja liga em Integrações; a semente liga nas lojas de exemplo) até os
+  # adaptadores reais. A produção os recusa sem esta liberação, que só vale para este compose local.
   PROVEDOR_FRETE: fixo-falso
   VERIFICADOR_HUMANO: falso
-  PROVEDOR_PAGAMENTO: falso
   PERMITIR_ADAPTADORES_FALSOS: sim
   # Botão "Simular pagamento (teste)": liberação própria em produção (qualquer comprador paga o
   # próprio pedido com ele). Só neste compose local.
@@ -59,6 +59,8 @@ x-ambiente-worker: &ambiente-worker
   # API pela rede interna. O nome "api" chega a qualquer réplica.
   API_URL_INTERNA: http://api:3000
   CHAVE_HMAC: ${CHAVE_HMAC:?defina CHAVE_HMAC em infra/.env}
+  # Credenciais das integrações das lojas: o worker as decifra para montar o adaptador de pagamento.
+  CHAVE_SEGREDOS: ${CHAVE_SEGREDOS:?defina CHAVE_SEGREDOS em infra/.env}
   # Expiração dos pedidos (scheduler do BullMQ, uma varredura por intervalo com N workers).
   EXPIRACAO_LIGADA: ${EXPIRACAO_LIGADA:-sim}
   EXPIRACAO_INTERVALO_MS: ${EXPIRACAO_INTERVALO_MS:-60000}

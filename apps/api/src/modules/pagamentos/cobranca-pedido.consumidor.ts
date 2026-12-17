@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { pixCopiaColaSchema } from '@ecommerce/contratos';
 import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
@@ -10,12 +10,8 @@ import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
 import { validarBrCode } from './br-code.js';
 import { chaveCobranca } from './chave-cobranca.js';
-import {
-  type CobrancaCriada,
-  ErroProvedorPagamento,
-  PROVEDOR_PAGAMENTO,
-  type ProvedorPagamento,
-} from './provedor-pagamento.js';
+import { type CobrancaCriada, ErroProvedorPagamento } from './provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /** Status de pagamento que ocupam o lugar da cobrança viva (índice pagamentos_pedido_vivo_key). */
 export const STATUS_PAGAMENTO_VIVO = ['pendente', 'aprovado'] as const;
@@ -29,6 +25,8 @@ export const FOLGA_PIX_MS = 3 * 60_000;
 /** Cobrança a pedir ao provedor: a linha `pendente` já gravada, ainda sem id externo. */
 interface CobrancaAPedir {
   pagamentoId: string;
+  /** Provedor gravado no pagamento: o ativo da loja quando a linha nasceu. */
+  provedor: string;
   pedidoId: string;
   chaveIdempotencia: string;
   valorCentavos: number;
@@ -39,7 +37,8 @@ interface CobrancaAPedir {
  * Cria a cobrança Pix de um pedido novo (`pedido.criado`; fatia 4a, decisão 0006). Idempotente e
  * guardado pelo estado: o mesmo evento em dois workers gera uma única cobrança (chave determinística
  * no provedor e índice de uma cobrança viva por pedido no banco).
- *   1. Numa transação, relê o pedido sob RLS e grava (ou reaproveita) o pagamento `pendente`.
+ *   1. Numa transação, relê o pedido sob RLS e grava (ou reaproveita) o pagamento `pendente`, com o
+ *      provedor da integração ativa da loja (decisão 0008). Sem integração ativa: não cobra.
  *   2. Fora de transação, pede a cobrança ao provedor (timeout e repetições com a fila `eventos`).
  *   3. Noutra transação, grava id externo, código Pix e prazo, e o evento `pagamento.criado`.
  * Erro não repetível do provedor vira UnrecoverableError (vai para `eventos-problema`).
@@ -53,7 +52,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
-    @Inject(PROVEDOR_PAGAMENTO) private readonly provedor: ProvedorPagamento,
+    private readonly provedores: ResolvedorProvedorPagamento,
   ) {}
 
   async tratar(evento: DadosJobEvento): Promise<void> {
@@ -61,14 +60,32 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
     const pedidoId = evento.agregadoId;
     const tenantId = this.contexto.tenantIdObrigatorio();
 
+    // Leitura da integração antes da transação do pedido (cada uma na sua transação curta).
+    const ativo = await this.provedores.daLoja(tenantId);
     const aPedir = await this.banco.transacao((tx) =>
-      this.prepararCobranca(tx, tenantId, pedidoId),
+      this.prepararCobranca(tx, tenantId, pedidoId, ativo?.nome ?? null),
     );
+    if (aPedir === 'sem_provedor') {
+      // A loja desligou a integração entre o checkout e a cobrança: o pedido expira sozinho.
+      this.logger.warn({ pedidoId }, 'loja sem integração de pagamento ativa: pedido sem cobrança');
+      throw new UnrecoverableError('provedor_pagamento:sem_integracao');
+    }
     if (!aPedir) return;
+
+    // Pagamento gravado numa tentativa anterior, com outro provedor: segue com o dele.
+    const provedor =
+      ativo && ativo.nome === aPedir.provedor
+        ? ativo
+        : await this.provedores.daLoja(tenantId, aPedir.provedor);
+    if (!provedor) {
+      await this.banco.transacao((tx) => this.cancelarCobranca(tx, tenantId, aPedir));
+      this.logger.warn({ pedidoId }, 'provedor do pagamento indisponível na loja');
+      throw new UnrecoverableError('provedor_pagamento:sem_integracao');
+    }
 
     let criada: CobrancaCriada;
     try {
-      criada = await this.provedor.criarCobranca({
+      criada = await provedor.criarCobranca({
         chaveIdempotencia: aPedir.chaveIdempotencia,
         valorCentavos: aPedir.valorCentavos,
         metodo: 'pix',
@@ -80,7 +97,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       }
       // Provedor real: o código precisa ser um BR Code válido (CRC e campos). Só o falso devolve o
       // código fictício PIX-DE-TESTE-NAO-PAGAR.
-      if (this.provedor.nome !== 'falso' && !validarBrCode(criada.pixCopiaCola!)) {
+      if (provedor.nome !== 'falso' && !validarBrCode(criada.pixCopiaCola!)) {
         throw new ErroProvedorPagamento(
           'pix_invalido',
           'Código Pix não é um BR Code válido.',
@@ -101,12 +118,16 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
     await this.banco.transacao((tx) => this.gravarCobranca(tx, tenantId, aPedir, criada));
   }
 
-  /** Passo 1. null quando não há nada a fazer (pedido encerrado, vencido ou já cobrado). */
+  /**
+   * Passo 1. null quando não há nada a fazer (pedido encerrado, vencido ou já cobrado);
+   * `sem_provedor` quando falta criar o pagamento e a loja não tem integração ativa.
+   */
   private async prepararCobranca(
     tx: Transacao,
     tenantId: string,
     pedidoId: string,
-  ): Promise<CobrancaAPedir | null> {
+    provedorAtivo: string | null,
+  ): Promise<CobrancaAPedir | 'sem_provedor' | null> {
     const [pedido] = await tx
       .select({
         status: pedidos.status,
@@ -134,13 +155,14 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
 
     const existente = await this.cobrancaViva(tx, tenantId, pedidoId);
     if (existente) return existente.idExterno ? null : paraPedir(existente, pedidoId, pedido);
+    if (!provedorAtivo) return 'sem_provedor';
 
     const [inserido] = await tx
       .insert(pagamentos)
       .values({
         tenantId,
         pedidoId,
-        provedor: this.provedor.nome,
+        provedor: provedorAtivo,
         chaveIdempotencia: chaveCobranca(pedidoId),
         metodo: 'pix',
         valorCentavos: pedido.totalCentavos,
@@ -227,12 +249,13 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
 }
 
 function paraPedir(
-  pagamento: { id: string; chaveIdempotencia: string; valorCentavos: number },
+  pagamento: { id: string; provedor: string; chaveIdempotencia: string; valorCentavos: number },
   pedidoId: string,
   pedido: { expiraEm: Date },
 ): CobrancaAPedir {
   return {
     pagamentoId: pagamento.id,
+    provedor: pagamento.provedor,
     pedidoId,
     chaveIdempotencia: pagamento.chaveIdempotencia,
     valorCentavos: pagamento.valorCentavos,

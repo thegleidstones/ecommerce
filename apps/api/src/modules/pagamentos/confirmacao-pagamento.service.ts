@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
@@ -8,11 +8,8 @@ import {
   SemSaldoError,
   TransicaoInvalidaError,
 } from '../pedidos/pedidos.service.js';
-import {
-  type CobrancaConsultada,
-  PROVEDOR_PAGAMENTO,
-  type ProvedorPagamento,
-} from './provedor-pagamento.js';
+import type { CobrancaConsultada } from './provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /**
  * Motivos de `pagamento.divergente`: valor diferente, pago depois de o pedido ser cancelado, ou
@@ -22,6 +19,8 @@ export type MotivoDivergencia = 'valor' | 'pedido_encerrado' | 'sem_saldo';
 
 export type DesfechoConfirmacao =
   | 'ignorado'
+  /** A loja não tem (mais) integração com o provedor da cobrança, ou ele não vale aqui. */
+  | 'sem_provedor'
   | 'ja_aprovado'
   | 'aprovado'
   | 'divergente_valor'
@@ -31,7 +30,8 @@ export type DesfechoConfirmacao =
 /**
  * Núcleo da confirmação de pagamento (fatias 4b e 5; decisão 0006), usado pelo consumidor de
  * `pagamento.notificado` e pela expiração (reconsulta de webhook perdido). Nada de fora é confiado:
- *   1. Fora de transação, consulta o estado real no provedor, na loja do contexto.
+ *   1. Fora de transação, consulta o estado real no provedor da cobrança (a integração da loja com
+ *      ele, ativa ou não: decisão 0008), na loja do contexto.
  *   2. Numa transação, trava o pagamento, confere o valor contra o pagamento e o pedido e, se tudo
  *      bate, aprova o pagamento, passa o pedido a `pago` e grava `pagamento.aprovado`. Divergência
  *      grava `pagamento.divergente` (só ids e motivo).
@@ -45,16 +45,24 @@ export class ConfirmacaoPagamentoService {
   constructor(
     private readonly banco: BancoLoja,
     private readonly pedidos: PedidosService,
-    @Inject(PROVEDOR_PAGAMENTO) private readonly provedor: ProvedorPagamento,
+    private readonly provedores: ResolvedorProvedorPagamento,
   ) {}
 
-  get nomeProvedor(): string {
-    return this.provedor.nome;
-  }
-
-  /** `tenantId` é a loja do contexto do job (nunca de dados externos). */
-  async confirmarCobranca(tenantId: string, idExterno: string): Promise<DesfechoConfirmacao> {
-    const consultada = await this.provedor.consultarCobranca(idExterno);
+  /**
+   * `tenantId` é a loja do contexto do job (nunca de dados externos); `nomeProvedor`, o gravado no
+   * pagamento ou no webhook aceito.
+   */
+  async confirmarCobranca(
+    tenantId: string,
+    nomeProvedor: string,
+    idExterno: string,
+  ): Promise<DesfechoConfirmacao> {
+    const provedor = await this.provedores.daLoja(tenantId, nomeProvedor);
+    if (!provedor) {
+      this.logger.warn({ idExterno }, 'cobrança de provedor sem integração na loja');
+      return 'sem_provedor';
+    }
+    const consultada = await provedor.consultarCobranca(idExterno);
     if (!consultada) {
       this.logger.warn({ idExterno }, 'cobrança desconhecida na loja');
       return 'ignorado';
@@ -64,12 +72,13 @@ export class ConfirmacaoPagamentoService {
       this.logger.warn({ idExterno }, 'cobrança consultada é de outra loja');
       return 'ignorado';
     }
-    return this.banco.transacao((tx) => this.aplicar(tx, tenantId, consultada));
+    return this.banco.transacao((tx) => this.aplicar(tx, tenantId, provedor.nome, consultada));
   }
 
   private async aplicar(
     tx: Transacao,
     tenantId: string,
+    nomeProvedor: string,
     consultada: CobrancaConsultada,
   ): Promise<DesfechoConfirmacao> {
     const [pagamento] = await tx
@@ -83,7 +92,7 @@ export class ConfirmacaoPagamentoService {
       .where(
         and(
           eq(pagamentos.tenantId, tenantId),
-          eq(pagamentos.provedor, this.provedor.nome),
+          eq(pagamentos.provedor, nomeProvedor),
           eq(pagamentos.idExterno, consultada.idExterno),
         ),
       )

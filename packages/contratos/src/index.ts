@@ -12,3 +12,4 @@ export * from './tema/imagens-aparencia.js';
 export * from './pedidos/pedidos.js';
 export * from './pedidos/checkout.js';
 export * from './pedidos/painel.js';
+export * from './integracoes/integracoes.js';

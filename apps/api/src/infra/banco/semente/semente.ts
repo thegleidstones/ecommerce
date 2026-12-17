@@ -15,6 +15,7 @@ import {
 import { executarTransacao } from '../transacao.js';
 import { semearCatalogo } from './catalogo.js';
 import { SEMENTE } from './dados.js';
+import { semearIntegracoes } from './integracoes.js';
 import { semearTemas } from './tema.js';
 
 /** Hosts onde a semente pode rodar: compose local, rede do compose e Testcontainers. */
@@ -152,6 +153,7 @@ export async function semear(opcoes: OpcoesSemente): Promise<void> {
 
     await semearCatalogo(poolApp);
     await semearTemas(poolApp);
+    await semearIntegracoes(poolApp);
   } finally {
     await Promise.all([poolPlataforma.end(), poolApp.end(), poolLogin.end()]);
   }

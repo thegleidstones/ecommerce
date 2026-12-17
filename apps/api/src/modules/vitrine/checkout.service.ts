@@ -18,6 +18,7 @@ import type {
 } from '@ecommerce/contratos';
 import type { Redis } from 'ioredis';
 import {
+  adaptadoresFalsosPermitidos,
   CONFIGURACAO,
   type Configuracao,
   simulacaoPagamentoLiberada,
@@ -30,7 +31,7 @@ import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import { PROVEDOR_FRETE, type ProvedorFrete } from '../frete/provedor-frete.js';
 import { ProvedorPagamentoFalso } from '../pagamentos/provedor-pagamento-falso.js';
-import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from '../pagamentos/provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from '../pagamentos/resolvedor-provedor-pagamento.js';
 import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
 import {
   VERIFICADOR_HUMANO,
@@ -70,6 +71,7 @@ const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
   em_andamento: 'Este pedido ainda está sendo processado. Aguarde um instante.',
   ja_finalizado: 'Este carrinho já virou um pedido que aguarda pagamento.',
   metodo_indisponivel: 'Esta forma de pagamento ainda não está disponível.',
+  pagamento_indisponivel: 'Esta loja não está recebendo pagamentos no momento.',
 };
 
 const conflito = (dados: CheckoutConflito) =>
@@ -87,7 +89,8 @@ export class CheckoutService {
     @Inject(PROVEDOR_FRETE) private readonly frete: ProvedorFrete,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(VERIFICADOR_HUMANO) private readonly verificador: VerificadorHumano,
-    @Inject(PROVEDOR_PAGAMENTO) private readonly pagamento: ProvedorPagamento,
+    private readonly provedores: ResolvedorProvedorPagamento,
+    private readonly falso: ProvedorPagamentoFalso,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly limites: LimitesService,
@@ -96,7 +99,9 @@ export class CheckoutService {
   ) {
     if (!config.CHAVE_HMAC) throw new Error('CHAVE_HMAC não configurada.');
     this.resumos = criarResumosCheckout(Buffer.from(config.CHAVE_HMAC, 'base64'));
-    this.simulacaoLiberada = simulacaoPagamentoLiberada(config);
+    // A simulação é do pagamento falso: só onde ele vale.
+    this.simulacaoLiberada =
+      simulacaoPagamentoLiberada(config) && adaptadoresFalsosPermitidos(config);
     if (this.simulacaoLiberada && config.NODE_ENV === 'production') {
       this.logger.warn(
         'simulação de pagamento liberada em produção (PERMITIR_SIMULAR_PAGAMENTO=sim): nunca com lojas reais',
@@ -140,6 +145,11 @@ export class CheckoutService {
     await tetos.porValor('vitrine-checkout-envio', valido, MAX_ENVIOS_POR_CARRINHO);
     const anterior = await repetir();
     if (anterior) return anterior;
+    // Sem integração de pagamento ativa não há como cobrar: recusa antes de gastar os tetos e da
+    // trava (decisão 0008). A repetição de um pedido já criado passou acima.
+    if (!(await this.provedores.temAtivo(this.contexto.tenantIdObrigatorio()))) {
+      throw conflito({ motivo: 'pagamento_indisponivel' });
+    }
     await tetos.porValor('vitrine-checkout-carrinho', valido, MAX_POR_CARRINHO);
     // O teto do CPF só conta pedidos criados: tentativas com o CPF de outra pessoa não a
     // bloqueiam.
@@ -234,8 +244,9 @@ export class CheckoutService {
    * carrinho; 409 nao_simulavel fora das condições (as mesmas de `simulavel` na resposta).
    */
   async simularPagamento(token: string | null, pedidoId: string): Promise<PedidoResposta> {
-    // Só existe com o falso e, em produção, só com PERMITIR_SIMULAR_PAGAMENTO=sim.
-    if (!this.simulacaoLiberada || !(this.pagamento instanceof ProvedorPagamentoFalso)) {
+    // Só existe onde o falso vale e, em produção, só com PERMITIR_SIMULAR_PAGAMENTO=sim. A cobrança
+    // precisa ser do falso (cobrancaSimulavel).
+    if (!this.simulacaoLiberada) {
       throw new NotFoundException('Pedido não encontrado.');
     }
     const valido = this.exigirToken(token);
@@ -255,7 +266,7 @@ export class CheckoutService {
       } satisfies SimulacaoPagamentoConflito & Record<string, unknown>);
     if (!cobranca.idExterno) throw naoSimulavel();
     // Chamada ao "provedor", fora de transação (como uma chamada externa).
-    if (!(await this.pagamento.simularPagamento(cobranca.idExterno))) throw naoSimulavel();
+    if (!(await this.falso.simularPagamento(cobranca.idExterno))) throw naoSimulavel();
     return this.pedido(valido, pedidoId);
   }
 

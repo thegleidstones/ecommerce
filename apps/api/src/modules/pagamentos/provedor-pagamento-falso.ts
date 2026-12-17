@@ -107,8 +107,8 @@ export function cobrancaFalsaDaChave(
 /**
  * Provedor de pagamento de teste (docs/integracoes/pagamento-falso.md). O "provedor" é a tabela
  * cobrancas_falsas, lida e gravada numa transação própria da loja do contexto, como se fosse uma
- * chamada externa (quem chama nunca está com transação aberta). A produção recusa este adaptador
- * sem PERMITIR_ADAPTADORES_FALSOS=sim.
+ * chamada externa (quem chama nunca está com transação aberta). Cada loja o liga em Integrações
+ * (sem credencial); a FabricaPagamentoFalso o recusa em produção sem PERMITIR_ADAPTADORES_FALSOS=sim.
  */
 @Injectable()
 export class ProvedorPagamentoFalso implements ProvedorPagamento {
@@ -121,6 +121,11 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     @Inject(CONFIGURACAO) config: Pick<Configuracao, 'CHAVE_HMAC'>,
   ) {
     this.chaveWebhook = config.CHAVE_HMAC ? chaveWebhookFalso(config.CHAVE_HMAC) : null;
+  }
+
+  /** Sem credencial: a conexão sempre funciona. */
+  testarConexao(): Promise<void> {
+    return Promise.resolve();
   }
 
   async criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada> {

@@ -35,8 +35,9 @@ export class ExpiracaoPedidosService {
   /**
    * Expira um pedido vencido:
    *   1. Relê o pedido e a cobrança viva. Não aguarda mais pagamento, ou ainda no prazo: nada.
-   *   2. Com cobrança `pendente` com id externo do provedor ativo, confirma fora de transação
-   *      (consulta o provedor). Erro sobe e a fila repete: não expira sem saber, até
+   *   2. Com cobrança `pendente` com id externo, confirma fora de transação (consulta o provedor
+   *      dela, ativo ou não; sem integração com ele, expira sem consulta). Erro sobe e a fila
+   *      repete: não expira sem saber, até
    *      LIMITE_SEM_CONSULTA_MS depois do prazo (aí expira, e a reconsulta cuida do resto).
    *   3. Numa transação, trava o pedido e, se ainda aguarda e venceu, passa a `expirado` (libera as
    *      reservas, grava `pedido.expirado`). O pagamento fica `pendente`: o Pix ainda pode ser pago,
@@ -72,24 +73,16 @@ export class ExpiracaoPedidosService {
 
     const { pagamento } = estado;
     if (pagamento?.status === 'pendente' && pagamento.idExterno) {
-      if (pagamento.provedor === this.confirmacao.nomeProvedor) {
-        try {
-          await this.confirmacao.confirmarCobranca(tenantId, pagamento.idExterno);
-        } catch (erro) {
-          // Até 1 h depois do prazo, erro na confirmação sobe e a fila repete. Depois disso, expira
-          // assim mesmo: um pedido que falha sempre não prende a reserva nem a varredura, e o
-          // pagamento continua `pendente` para a reconsulta e o pagamento tardio.
-          if (estado.pedido.expiraEm.getTime() + LIMITE_SEM_CONSULTA_MS > Date.now()) throw erro;
-          this.logger.warn(
-            { pedidoId, erro: erro instanceof Error ? erro.name : 'desconhecido' },
-            'confirmação falhou por mais de 1 h depois do prazo: expira sem consulta',
-          );
-        }
-      } else {
-        // Troca de provedor com pedidos em aberto: o ativo não conhece a cobrança.
+      try {
+        await this.confirmacao.confirmarCobranca(tenantId, pagamento.provedor, pagamento.idExterno);
+      } catch (erro) {
+        // Até 1 h depois do prazo, erro na confirmação sobe e a fila repete. Depois disso, expira
+        // assim mesmo: um pedido que falha sempre não prende a reserva nem a varredura, e o
+        // pagamento continua `pendente` para a reconsulta e o pagamento tardio.
+        if (estado.pedido.expiraEm.getTime() + LIMITE_SEM_CONSULTA_MS > Date.now()) throw erro;
         this.logger.warn(
-          { pedidoId },
-          'cobrança de provedor que não é o ativo: expira sem consulta',
+          { pedidoId, erro: erro instanceof Error ? erro.name : 'desconhecido' },
+          'confirmação falhou por mais de 1 h depois do prazo: expira sem consulta',
         );
       }
     }
@@ -124,15 +117,15 @@ export class ExpiracaoPedidosService {
         .from(pagamentos)
         .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.id, pagamentoId))),
     );
-    if (
-      !pagamento ||
-      pagamento.status !== 'pendente' ||
-      !pagamento.idExterno ||
-      pagamento.provedor !== this.confirmacao.nomeProvedor
-    ) {
+    if (!pagamento || pagamento.status !== 'pendente' || !pagamento.idExterno) {
       return 'ignorado';
     }
-    return this.confirmacao.confirmarCobranca(tenantId, pagamento.idExterno);
+    const desfecho = await this.confirmacao.confirmarCobranca(
+      tenantId,
+      pagamento.provedor,
+      pagamento.idExterno,
+    );
+    return desfecho === 'sem_provedor' ? 'ignorado' : desfecho;
   }
 }
 

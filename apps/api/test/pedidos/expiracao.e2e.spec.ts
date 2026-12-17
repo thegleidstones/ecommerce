@@ -38,6 +38,7 @@ import { idJobExpirar, TarefasExpiracao } from '../../src/modules/pagamentos/tar
 import { type NovoPedido, PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { naLoja } from '../apoio/banco.js';
+import { resolvedorCom } from '../apoio/pagamentos.js';
 
 // Expiração das reservas, reconsulta e pagamento tardio (etapa 4b, fatia 5; decisão 0006).
 const A = SEMENTE.lojas.aurora.id;
@@ -60,7 +61,7 @@ beforeAll(() => {
   banco = new BancoLoja(poolApp, contexto);
   pedidosService = new PedidosService(new EstoqueService(banco, contexto));
   provedor = new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC });
-  confirmacao = new ConfirmacaoPagamentoService(banco, pedidosService, provedor);
+  confirmacao = new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor));
   expiracao = new ExpiracaoPedidosService(banco, contexto, pedidosService, confirmacao);
   varredor = new VarredorPedidos(poolApp);
 });
@@ -285,13 +286,14 @@ describe('expiração de pedidos', () => {
       consultarCobranca: () =>
         Promise.reject(new ErroProvedorPagamento('indisponivel', 'Fora do ar.', true)),
       validarWebhook: () => null,
+      testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
-      new ConfirmacaoPagamentoService(banco, pedidosService, foraDoAr),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
     );
 
     await expect(expirar(A, pedido.id, semProvedor)).rejects.toBeInstanceOf(ErroProvedorPagamento);
@@ -309,13 +311,14 @@ describe('expiração de pedidos', () => {
       consultarCobranca: () =>
         Promise.reject(new ErroProvedorPagamento('indisponivel', 'Fora do ar.', true)),
       validarWebhook: () => null,
+      testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
-      new ConfirmacaoPagamentoService(banco, pedidosService, foraDoAr),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
     );
 
     expect(await expirar(A, pedido.id, semProvedor)).toBe('expirado');
@@ -347,7 +350,7 @@ describe('expiração de pedidos', () => {
 
     await Promise.all([
       expirar(A, pedido.id),
-      comoJob(A, () => confirmacao.confirmarCobranca(A, idExterno)),
+      comoJob(A, () => confirmacao.confirmarCobranca(A, 'falso', idExterno)),
     ]);
 
     expect(await statusPedido(A, pedido.id)).toBe('pago');
@@ -394,7 +397,9 @@ describe('pagamento tardio (reconsulta depois da expiração)', () => {
 
     await pagarNoProvedor(A, idExterno);
     expect(await reconsultar(A, pagamentoId)).toBe('divergente_sem_saldo');
-    expect(await comoJob(A, () => confirmacao.confirmarCobranca(A, idExterno))).toBe('ja_aprovado');
+    expect(await comoJob(A, () => confirmacao.confirmarCobranca(A, 'falso', idExterno))).toBe(
+      'ja_aprovado',
+    );
 
     expect(await statusPedido(A, pedido.id)).toBe('expirado');
     expect(await statusPagamento(A, pagamentoId)).toBe('aprovado');

@@ -43,9 +43,14 @@ export class CofreSegredosLocal implements CofreSegredos {
     if (versao !== this.versao || !iv || !tag || cifrado === undefined) {
       throw new Error('Segredo cifrado com chave desconhecida ou formato inválido.');
     }
-    const decifra = createDecipheriv('aes-256-gcm', this.chave, Buffer.from(iv, 'base64url'));
+    const etiqueta = Buffer.from(tag, 'base64url');
+    // Tag do GCM sempre inteira (16 bytes): tag truncada enfraquece a autenticação.
+    if (etiqueta.length !== 16) throw new Error('Segredo cifrado em formato inválido.');
+    const decifra = createDecipheriv('aes-256-gcm', this.chave, Buffer.from(iv, 'base64url'), {
+      authTagLength: 16,
+    });
     decifra.setAAD(Buffer.from(contexto, 'utf8'));
-    decifra.setAuthTag(Buffer.from(tag, 'base64url'));
+    decifra.setAuthTag(etiqueta);
     return Buffer.concat([
       decifra.update(Buffer.from(cifrado, 'base64url')),
       decifra.final(),

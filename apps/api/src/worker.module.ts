@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfiguracaoModule } from './config/configuracao.module.js';
 import type { Configuracao } from './config/configuracao.js';
+import { CofreModule } from './infra/auth/cofre.module.js';
 import { GuardSomentePublica } from './infra/auth/guard-somente-publica.js';
 import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
@@ -10,6 +11,8 @@ import { EventosWorkerModule } from './infra/eventos/eventos-worker.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
+import { IntegracoesModule } from './modules/integracoes/integracoes.module.js';
+import { TesteConexaoConsumidor } from './modules/integracoes/teste-conexao.consumidor.js';
 import { CobrancaPedidoConsumidor } from './modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoConsumidor } from './modules/pagamentos/confirmacao-pagamento.consumidor.js';
 import { PagamentosModule } from './modules/pagamentos/pagamentos.module.js';
@@ -36,6 +39,7 @@ export class WorkerModule {
         BancoModule.registrar('worker'),
         RedisModule,
         FilasModule,
+        CofreModule,
         SaudeModule.registrar('worker'),
         CatalogoWorkerModule,
         // Expiração dos pedidos (fila `tarefas`, scheduler com lock) e confirmação reaproveitável.
@@ -46,8 +50,9 @@ export class WorkerModule {
             CobrancaPedidoConsumidor,
             WebhookFalsoConsumidor,
             ConfirmacaoPagamentoConsumidor,
+            TesteConexaoConsumidor,
           ],
-          [PagamentosModule, PagamentosWorkerModule],
+          [PagamentosModule, PagamentosWorkerModule, IntegracoesModule],
         ),
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],

@@ -1,6 +1,7 @@
 import { request } from 'node:http';
 import { saudeProntoRespostaSchema } from '@ecommerce/contratos';
 import { describe, expect, it } from 'vitest';
+import { SEMENTE } from '../../../infra/banco/semente/dados.js';
 
 // Fumaça contra uma API já rodando (ex.: 2 réplicas atrás do proxy).
 // Rode com API_URL_EXTERNA=http://api.localhost:8080 pnpm --filter @ecommerce/api test:e2e
@@ -59,11 +60,12 @@ describe.skipIf(!base)('saúde contra API em execução', () => {
     }
   });
 
+  // Loja da semente (com o pagamento falso ligado): loja sem a integração responde 404 (decisão 0008).
   it('webhook de pagamento chega pelo endereço público, sem Origin, e sem assinatura dá 401', async () => {
     const corpo = JSON.stringify({ eventoId: crypto.randomUUID(), idExterno: 'falso_x' });
     for (let i = 0; i < 4; i++) {
       const { status } = await obter(
-        new URL('/webhooks/pagamentos/falso/00000000-0000-4000-8000-000000000000', base),
+        new URL(`/webhooks/pagamentos/falso/${SEMENTE.lojas.aurora.id}`, base),
         { metodo: 'POST', corpo, cabecalhos: { 'x-pagamento-falso-assinatura': 't=1,v1=00' } },
       );
       expect(status).toBe(401);

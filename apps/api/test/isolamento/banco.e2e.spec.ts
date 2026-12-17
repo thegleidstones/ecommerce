@@ -71,6 +71,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   webhooks_recebidos: { app: ['SELECT', 'INSERT'] },
   // Provedor de pagamento falso (fatia 4a): só o app, UPDATE só de status e pago_em.
   cobrancas_falsas: { app: ['SELECT', 'INSERT'] },
+  // Integrações por loja (etapa 5, decisão 0008): só o app, sem DELETE, UPDATE só de coluna.
+  integracoes_loja: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -96,6 +98,7 @@ const TABELAS_CATALOGO = [
   'pagamentos',
   'webhooks_recebidos',
   'cobrancas_falsas',
+  'integracoes_loja',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -247,6 +250,15 @@ describe('isolamento: estrutura do banco', () => {
       pedido_itens: [],
       webhooks_recebidos: [],
       cobrancas_falsas: ['pago_em', 'status'],
+      integracoes_loja: [
+        'ambiente',
+        'ativa',
+        'credenciais_cifradas',
+        'credencial_dica',
+        'erro_codigo',
+        'status_conexao',
+        'testada_em',
+      ],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
       const { rows } = await poolApp.query<{ coluna: string }>(
@@ -733,6 +745,48 @@ describe('isolamento: provedor de pagamento falso entre as lojas A e B (papel ap
       `update cobrancas_falsas set tenant_id = '${B}'`,
       'update cobrancas_falsas set valor_centavos = 1',
       'delete from cobrancas_falsas',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+});
+
+describe('isolamento: integrações por loja entre as lojas A e B (papel app)', () => {
+  async function integracaoDaLoja(tenantId: string): Promise<string> {
+    return naLoja(poolApp, tenantId, async (c) => {
+      // Um provedor por loja e categoria: reaproveita a linha se a semente ou outro teste gravou.
+      const { rows } = await c.query<{ id: string }>(
+        `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)
+         values ($1, 'pagamento', 'falso', 'sandbox')
+         on conflict (tenant_id, categoria, provedor) do update set ambiente = excluded.ambiente
+         returning id`,
+        [tenantId],
+      );
+      return rows[0]!.id;
+    });
+  }
+
+  it('com a loja A, ler e alterar a integração da B afeta zero linhas', async () => {
+    const integracaoB = await integracaoDaLoja(B);
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lida: (await c.query('select 1 from integracoes_loja where id = $1', [integracaoB])).rowCount,
+      alterada: (
+        await c.query("update integracoes_loja set credencial_dica = 'x' where id = $1", [
+          integracaoB,
+        ])
+      ).rowCount,
+    }));
+    expect(resultado).toEqual({ lida: 0, alterada: 0 });
+  });
+
+  it('com a loja A, gravar com tenant_id da B, trocar o provedor ou apagar é rejeitado', async () => {
+    await integracaoDaLoja(A);
+    for (const sql of [
+      `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)
+       values ('${B}', 'pagamento', 'falso', 'sandbox')`,
+      `update integracoes_loja set tenant_id = '${B}'`,
+      "update integracoes_loja set provedor = 'falso'",
+      'delete from integracoes_loja',
     ]) {
       expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
     }

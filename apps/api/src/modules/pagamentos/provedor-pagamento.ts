@@ -47,8 +47,13 @@ export interface EstornoPagamento {
 }
 
 export interface ProvedorPagamento {
-  /** Nome gravado em pagamentos.provedor (o mesmo valor de PROVEDOR_PAGAMENTO). */
+  /** Nome gravado em pagamentos.provedor e em integracoes_loja.provedor. */
   readonly nome: string;
+  /**
+   * Confere as credenciais da loja no provedor (botão "Testar" do painel; etapa 5). Roda no worker,
+   * fora de transação. Falha: ErroProvedorPagamento com o código normalizado.
+   */
+  testarConexao(): Promise<void>;
   criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada>;
   /** null se o provedor não conhece a cobrança (na loja do contexto). */
   consultarCobranca(idExterno: string): Promise<CobrancaConsultada | null>;
@@ -64,8 +69,6 @@ export interface ProvedorPagamento {
   /** Declarado para a interface; sem uso até a conciliação e o pagamento tardio. */
   estornar(dados: EstornoPagamento): Promise<void>;
 }
-
-export const PROVEDOR_PAGAMENTO = Symbol('PROVEDOR_PAGAMENTO');
 
 /**
  * Erro normalizado de qualquer provedor. A mensagem é em português e nunca traz dado pessoal nem

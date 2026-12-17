@@ -75,7 +75,8 @@ export const configuracaoSchema = z.object({
   EXPIRACAO_LOTE: z.coerce.number().int().min(1).max(1_000).default(200),
   /**
    * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
-   * Cifra o segredo do TOTP da equipe. Obrigatória na API. Troca pelo KMS quando a nuvem for decidida.
+   * Cifra o segredo do TOTP da equipe e as credenciais das integrações das lojas. Obrigatória na API
+   * e no worker (que monta os adaptadores de pagamento). Troca pelo KMS quando a nuvem for decidida.
    */
   CHAVE_SEGREDOS: z
     .string()
@@ -114,19 +115,15 @@ export const configuracaoSchema = z.object({
   /** Desafio anti-robô do checkout. Por enquanto só o falso (aprova tudo), que a produção recusa. */
   VERIFICADOR_HUMANO: z.enum(['falso']).default('falso'),
   /**
-   * Provedor de pagamento (fatia 4a). Por enquanto só o falso (cobranças numa tabela do banco, Pix
-   * fictício), que a produção recusa. O gateway real entra com o cartão.
-   */
-  PROVEDOR_PAGAMENTO: z.enum(['falso']).default('falso'),
-  /**
    * Endereço interno da API (rede privada; ex.: http://api:3000 no compose). Só o worker usa, para
-   * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker com
-   * PROVEDOR_PAGAMENTO=falso (validarConfiguracaoDoServico).
+   * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker onde os
+   * adaptadores falsos valem (validarConfiguracaoDoServico).
    */
   API_URL_INTERNA: z.url({ protocol: /^https?$/ }).optional(),
   /**
-   * "sim" libera os adaptadores falsos com NODE_ENV=production. Só para o compose local de
-   * réplicas; nunca num ambiente com lojas de verdade.
+   * "sim" libera os adaptadores falsos com NODE_ENV=production (frete, verificação humana e o
+   * pagamento falso, que cada loja liga em Integrações). Só para o compose local de réplicas; nunca
+   * num ambiente com lojas de verdade.
    */
   PERMITIR_ADAPTADORES_FALSOS: z.enum(['sim', 'nao']).default('nao'),
   /**
@@ -185,10 +182,6 @@ const CHAVES_DE_EXEMPLO = [
   'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=',
 ];
 
-/**
- * Exigências que dependem do serviço (API ou worker), conferidas na subida. Só nomes de variáveis
- * na mensagem.
- */
 /** A rota de simulação do pagamento falso pode responder (fora de produção, ou com a liberação). */
 export function simulacaoPagamentoLiberada(
   config: Pick<Configuracao, 'NODE_ENV' | 'PERMITIR_SIMULAR_PAGAMENTO'>,
@@ -196,12 +189,28 @@ export function simulacaoPagamentoLiberada(
   return config.NODE_ENV !== 'production' || config.PERMITIR_SIMULAR_PAGAMENTO === 'sim';
 }
 
+/**
+ * Os adaptadores de teste (pagamento falso, frete fixo, verificação humana falsa) valem: fora de
+ * produção, ou com PERMITIR_ADAPTADORES_FALSOS=sim (compose local de réplicas).
+ */
+export function adaptadoresFalsosPermitidos(
+  config: Pick<Configuracao, 'NODE_ENV' | 'PERMITIR_ADAPTADORES_FALSOS'>,
+): boolean {
+  return config.NODE_ENV !== 'production' || config.PERMITIR_ADAPTADORES_FALSOS === 'sim';
+}
+
+/**
+ * Exigências que dependem do serviço (API ou worker), conferidas na subida. Só nomes de variáveis
+ * na mensagem.
+ */
 export function validarConfiguracaoDoServico(
   config: Configuracao,
   servico: 'api' | 'worker',
 ): Configuracao {
   const faltando: string[] = [];
-  if (servico === 'worker' && config.PROVEDOR_PAGAMENTO === 'falso') {
+  // As credenciais das integrações são decifradas na API e no worker.
+  if (!config.CHAVE_SEGREDOS) faltando.push('CHAVE_SEGREDOS');
+  if (servico === 'worker' && adaptadoresFalsosPermitidos(config)) {
     // O worker assina e envia o webhook do pagamento falso para a API.
     if (!config.API_URL_INTERNA) faltando.push('API_URL_INTERNA');
     if (!config.CHAVE_HMAC) faltando.push('CHAVE_HMAC');
@@ -236,13 +245,6 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         ctx.addIssue({
           code: 'custom',
           path: ['PROVEDOR_FRETE'],
-          message: 'adaptador de teste em produção',
-        });
-      }
-      if (config.PROVEDOR_PAGAMENTO === 'falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['PROVEDOR_PAGAMENTO'],
           message: 'adaptador de teste em produção',
         });
       }

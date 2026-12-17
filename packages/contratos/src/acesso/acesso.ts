@@ -34,6 +34,8 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * `aparencia.editar`: salvar o rascunho do tema e publicá-lo (ler o tema vem com `loja.ler`).
  * `pedidos.ler`: lista e detalhe dos pedidos, com nome, contato e endereço do cliente (CPF sempre
  * mascarado). Todos os papéis: o operador precisa do endereço para enviar (decisão 0007).
+ * `integracoes.gerir`: conectar, testar, ativar e desativar integrações (gateway de pagamento) e
+ * ver o estado delas. Só o dono: define para onde vai o dinheiro da loja (decisão 0008).
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -43,6 +45,7 @@ export const permissoesLojista = [
   'estoque.ajustar',
   'aparencia.editar',
   'pedidos.ler',
+  'integracoes.gerir',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -73,6 +76,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'estoque.ajustar',
     'aparencia.editar',
     'pedidos.ler',
+    'integracoes.gerir',
   ],
   gerente: [
     'loja.ler',

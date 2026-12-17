@@ -1,10 +1,11 @@
 # Provedor de pagamento falso
 
-Adaptador de teste de `ProvedorPagamento` (`apps/api/src/modules/pagamentos/provedor-pagamento-falso.ts`), usado até o gateway real. Decisões em `docs/decisoes/0006-checkout-pedidos.md` (fatias 4a e 4b).
+Adaptador de teste de `ProvedorPagamento` (`apps/api/src/modules/pagamentos/provedor-pagamento-falso.ts`), usado até o gateway real. Decisões em `docs/decisoes/0006-checkout-pedidos.md` (fatias 4a e 4b) e `docs/decisoes/0008-integracoes-pagamentos.md` (provedor por loja).
 
 ## Como ligar
-- `PROVEDOR_PAGAMENTO=falso` (o padrão). Com `NODE_ENV=production`, a API e o worker não sobem com ele sem `PERMITIR_ADAPTADORES_FALSOS=sim`, que só o compose local de réplicas usa. Nunca num ambiente com lojas reais.
-- Sem credencial, custo ou limite de requisições: não há terceiro.
+- Por loja, em Integrações (etapa 5): `PUT /painel/integracoes/pagamento/falso` (corpo vazio), `POST .../falso/testar` (o worker grava `ok`) e `POST .../falso/ativar`. Só o dono. A semente já deixa o falso ativo nas lojas Aurora e Brisa.
+- Só existe fora de produção, ou com `PERMITIR_ADAPTADORES_FALSOS=sim` (que só o compose local de réplicas usa). Em produção sem a liberação ele não aparece entre os provedores disponíveis, não conecta, e uma integração antiga com ele fica sem efeito (checkout 409 `pagamento_indisponivel`). Nunca num ambiente com lojas reais. A variável `PROVEDOR_PAGAMENTO` não existe mais.
+- Sem credencial, custo ou limite de requisições: não há terceiro. `testarConexao` sempre funciona.
 
 ## Como funciona
 - O "provedor" é a tabela `cobrancas_falsas` (migração `0016_pagamentos_pix`), com RLS forçado e acesso só do papel `app`. Fica no banco, e não na memória, porque a API e o worker rodam em réplicas.
@@ -24,7 +25,7 @@ Adaptador de teste de `ProvedorPagamento` (`apps/api/src/modules/pagamentos/prov
 
 ## Fluxo da confirmação (fatia 4b)
 1. Na página do pedido, o botão "Simular pagamento (teste)" (só quando a resposta traz `simulavel: true`) chama `POST /vitrine/pedidos/:id/simular-pagamento`, que responde 202. Em produção (compose de réplicas), só com `PERMITIR_SIMULAR_PAGAMENTO=sim`.
-2. O worker (`WebhookFalsoConsumidor`) envia o webhook assinado para `${API_URL_INTERNA}/webhooks/pagamentos/falso/<loja>`. `API_URL_INTERNA` é obrigatória no worker com o falso (`http://api:3000` no compose; `http://localhost:3000` no `.env.example`).
+2. O worker (`WebhookFalsoConsumidor`) envia o webhook assinado para `${API_URL_INTERNA}/webhooks/pagamentos/falso/<loja>`. `API_URL_INTERNA` é obrigatória no worker onde o falso vale (`http://api:3000` no compose; `http://localhost:3000` no `.env.example`).
 3. A API confere a assinatura e grava `webhooks_recebidos` e `pagamento.notificado` na mesma transação (repetido: 200 sem novo evento).
 4. `ConfirmacaoPagamentoConsumidor` consulta a cobrança, confere o valor e deixa o pedido `pago` (reservas baixadas, `pedido.pago` e `pagamento.aprovado`). Valor diferente ou pedido já encerrado gravam `pagamento.divergente`.
 

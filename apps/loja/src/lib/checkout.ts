@@ -42,6 +42,8 @@ export const AVISOS_CHECKOUT = {
   chave_usada: 'Os dados mudaram desde a última tentativa. Confira e envie de novo.',
   verificacao: 'Não foi possível confirmar que você não é um robô. Tente de novo.',
   metodo_indisponivel: 'Esta forma de pagamento ainda não está disponível. Escolha o Pix.',
+  pagamento_indisponivel:
+    'Esta loja não está recebendo pagamentos no momento. Tente de novo mais tarde.',
   invalido: 'Confira os campos destacados.',
   sem_cep: 'Informe o CEP para calcular o frete antes de finalizar.',
   falha: 'Não foi possível finalizar agora. Tente de novo em instantes.',
@@ -112,6 +114,8 @@ export function interpretarCheckout(status: number, corpo: unknown): DestinoChec
         return aviso('em_andamento');
       case 'metodo_indisponivel':
         return aviso('metodo_indisponivel');
+      case 'pagamento_indisponivel':
+        return aviso('pagamento_indisponivel');
     }
   }
   if (status === 429) return aviso('limite');

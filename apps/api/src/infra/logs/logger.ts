@@ -19,6 +19,9 @@ const CAMPOS_CLIENTE = [
   'verificacaoHumana',
 ];
 
+/** Credenciais das integrações das lojas (decisão 0008), decifradas ou não. */
+const CAMPOS_CREDENCIAIS = ['credenciais', 'credenciaisCifradas', 'credenciais_cifradas'];
+
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
 export function criarLogger(
   configuracao: Pick<Configuracao, 'LOG_LEVEL' | 'APP_VERSION'>,
@@ -56,6 +59,7 @@ export function criarLogger(
         '*.documento',
         // Cliente do pedido (LGPD): na raiz e até dois níveis de objeto.
         ...CAMPOS_CLIENTE.flatMap((campo) => [campo, `*.${campo}`, `*.*.${campo}`]),
+        ...CAMPOS_CREDENCIAIS.flatMap((campo) => [campo, `*.${campo}`, `*.*.${campo}`]),
         '*.DATABASE_URL',
         '*.PLATAFORMA_DATABASE_URL',
         '*.LOGIN_DATABASE_URL',

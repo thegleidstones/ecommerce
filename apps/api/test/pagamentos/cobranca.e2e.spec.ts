@@ -35,6 +35,7 @@ import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
+import { resolvedorCom } from '../apoio/pagamentos.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Cobrança Pix com o provedor falso (etapa 4b, fatia 4a; decisão 0006).
@@ -198,7 +199,7 @@ beforeAll(async () => {
   banco = app.get(BancoLoja);
   contexto = app.get(ContextoRequisicao);
   provedor = new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC });
-  consumidor = new CobrancaPedidoConsumidor(banco, contexto, provedor);
+  consumidor = new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(provedor));
 });
 
 afterAll(async () => {
@@ -255,7 +256,9 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     const outroConsumidor = new CobrancaPedidoConsumidor(
       banco,
       contexto,
-      new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC }),
+      resolvedorCom(
+        new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC }),
+      ),
     );
     await Promise.all([
       entregar(eventoCriado(aurora.id, pedido.id)),
@@ -286,6 +289,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     criarCobranca,
     consultarCobranca: () => Promise.resolve(null),
     validarWebhook: () => null,
+    testarConexao: () => Promise.resolve(),
     estornar: () => Promise.resolve(),
   });
 
@@ -297,7 +301,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     await expect(
       entregar(
         eventoCriado(aurora.id, pedido.id),
-        new CobrancaPedidoConsumidor(banco, contexto, recusa),
+        new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(recusa)),
       ),
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
@@ -330,7 +334,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     await expect(
       entregar(
         eventoCriado(aurora.id, pedido.id),
-        new CobrancaPedidoConsumidor(banco, contexto, fora),
+        new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(fora)),
       ),
     ).rejects.toBeInstanceOf(ErroProvedorPagamento);
     expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
@@ -351,7 +355,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     await expect(
       entregar(
         eventoCriado(aurora.id, pedido.id),
-        new CobrancaPedidoConsumidor(banco, contexto, invalido),
+        new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(invalido)),
       ),
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
@@ -375,7 +379,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     await expect(
       entregar(
         eventoCriado(aurora.id, pedido.id),
-        new CobrancaPedidoConsumidor(banco, contexto, real),
+        new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(real)),
       ),
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([

@@ -81,6 +81,14 @@ describe('interpretarCheckout: resposta da API → o que a página faz', () => {
     });
   });
 
+  it('409 pagamento_indisponivel (loja sem integração ativa) mostra o aviso, com a mesma chave', () => {
+    expect(interpretarCheckout(409, { motivo: 'pagamento_indisponivel' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'pagamento_indisponivel',
+      novaChave: false,
+    });
+  });
+
   it('409 fora do contrato vira aviso de falha', () => {
     expect(interpretarCheckout(409, { motivo: 'outro' })).toMatchObject({ aviso: 'falha' });
     expect(interpretarCheckout(409, { motivo: 'ja_finalizado', pedidoId: '../x' })).toMatchObject({

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   carregarConfiguracao,
+  adaptadoresFalsosPermitidos,
   simulacaoPagamentoLiberada,
   validarConfiguracaoDoServico,
 } from './configuracao.js';
@@ -101,23 +102,19 @@ describe('carregarConfiguracao: adaptadores falsos', () => {
     );
   });
 
-  it('recusa o pagamento falso em produção, a não ser com a liberação explícita', () => {
-    expect(() => carregarConfiguracao({ ...BASE, NODE_ENV: 'production' })).toThrow(
-      /PROVEDOR_PAGAMENTO: adaptador de teste em produção/,
-    );
-    let mensagem = '';
-    try {
-      carregarConfiguracao({ ...BASE, NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' });
-    } catch (erro) {
-      mensagem = (erro as Error).message;
-    }
-    expect(mensagem).not.toContain('PROVEDOR_PAGAMENTO');
-    expect(carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).PROVEDOR_PAGAMENTO).toBe(
-      'falso',
-    );
-    expect(() =>
-      carregarConfiguracao({ ...BASE, NODE_ENV: 'development', PROVEDOR_PAGAMENTO: 'real' }),
-    ).toThrow(/PROVEDOR_PAGAMENTO/);
+  it('adaptadores falsos (o pagamento falso das integrações) só fora de produção ou com a liberação', () => {
+    expect(
+      adaptadoresFalsosPermitidos({ NODE_ENV: 'development', PERMITIR_ADAPTADORES_FALSOS: 'nao' }),
+    ).toBe(true);
+    expect(
+      adaptadoresFalsosPermitidos({ NODE_ENV: 'test', PERMITIR_ADAPTADORES_FALSOS: 'nao' }),
+    ).toBe(true);
+    expect(
+      adaptadoresFalsosPermitidos({ NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'nao' }),
+    ).toBe(false);
+    expect(
+      adaptadoresFalsosPermitidos({ NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' }),
+    ).toBe(true);
   });
 
   it('fora de produção, o frete falso é o padrão', () => {
@@ -156,7 +153,31 @@ describe('carregarConfiguracao: armazenamento', () => {
 
 describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
   const dev = (extra: Record<string, string> = {}) =>
-    carregarConfiguracao({ ...BASE, NODE_ENV: 'development', ...extra });
+    carregarConfiguracao({
+      ...BASE,
+      NODE_ENV: 'development',
+      CHAVE_SEGREDOS: CHAVE_SEGREDOS_EXEMPLO,
+      ...extra,
+    });
+
+  it('API e worker exigem CHAVE_SEGREDOS (credenciais das integrações)', () => {
+    const semChave = carregarConfiguracao({ ...BASE, NODE_ENV: 'development' });
+    expect(() => validarConfiguracaoDoServico(semChave, 'api')).toThrow(
+      /CHAVE_SEGREDOS: obrigatória no api/,
+    );
+    expect(() => validarConfiguracaoDoServico(semChave, 'worker')).toThrow(
+      /CHAVE_SEGREDOS: obrigatória no worker/,
+    );
+  });
+
+  it('em produção, sem os falsos, o worker não exige o endereço da API', () => {
+    const producao = {
+      NODE_ENV: 'production',
+      PERMITIR_ADAPTADORES_FALSOS: 'nao',
+    } as const;
+    const config = { ...dev(), ...producao };
+    expect(() => validarConfiguracaoDoServico(config, 'worker')).not.toThrow();
+  });
 
   it('o worker com o falso exige API_URL_INTERNA e CHAVE_HMAC, sem mostrar valores', () => {
     expect(() => validarConfiguracaoDoServico(dev(), 'worker')).toThrow(

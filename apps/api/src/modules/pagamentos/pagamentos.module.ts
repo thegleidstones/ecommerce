@@ -1,34 +1,33 @@
-import { Logger, Module } from '@nestjs/common';
-import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { Module } from '@nestjs/common';
+import { IntegracoesModule } from '../integracoes/integracoes.module.js';
+import { FabricaPagamentoFalso } from './fabrica-pagamento-falso.js';
+import {
+  FABRICAS_PAGAMENTO,
+  type FabricaProvedorPagamento,
+  FabricasPagamento,
+} from './fabricas-pagamento.js';
 import { ProvedorPagamentoFalso } from './provedor-pagamento-falso.js';
-import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from './provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /**
- * Pagamentos (etapa 4b, fatia 4; decisão 0006). Adaptador escolhido por PROVEDOR_PAGAMENTO; a
- * configuração recusa o falso em produção sem PERMITIR_ADAPTADORES_FALSOS=sim.
+ * Pagamentos (etapa 4b; etapa 5, decisão 0008). O provedor é o da integração de cada loja
+ * (ResolvedorProvedorPagamento), montado pela fábrica registrada com o nome dele. Um provedor novo
+ * entra como mais uma fábrica em FABRICAS_PAGAMENTO.
  */
 @Module({
+  imports: [IntegracoesModule],
   providers: [
     ProvedorPagamentoFalso,
+    FabricaPagamentoFalso,
     {
-      provide: PROVEDOR_PAGAMENTO,
-      inject: [CONFIGURACAO, ProvedorPagamentoFalso],
-      useFactory: (config: Configuracao, falso: ProvedorPagamentoFalso): ProvedorPagamento => {
-        switch (config.PROVEDOR_PAGAMENTO) {
-          case 'falso':
-            if (config.NODE_ENV === 'production') {
-              // Só chega aqui com PERMITIR_ADAPTADORES_FALSOS=sim (compose local de réplicas).
-              new Logger(PagamentosModule.name).warn(
-                'pagamento falso em produção (PERMITIR_ADAPTADORES_FALSOS=sim): nunca com lojas reais',
-              );
-            }
-            return falso;
-        }
-      },
+      provide: FABRICAS_PAGAMENTO,
+      inject: [FabricaPagamentoFalso],
+      useFactory: (...fabricas: FabricaProvedorPagamento[]) => fabricas,
     },
+    FabricasPagamento,
+    ResolvedorProvedorPagamento,
   ],
-  // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker), que só
-  // existem com ele.
-  exports: [PROVEDOR_PAGAMENTO, ProvedorPagamentoFalso],
+  // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker).
+  exports: [ResolvedorProvedorPagamento, FabricasPagamento, ProvedorPagamentoFalso],
 })
 export class PagamentosModule {}

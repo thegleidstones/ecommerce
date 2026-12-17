@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,7 +10,8 @@ import { violouChaveEstrangeira } from '../../infra/banco/erros.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { webhooksRecebidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
-import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from './provedor-pagamento.js';
+import type { ProvedorPagamento } from './provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /** Evento do outbox gravado junto com o webhook aceito; a confirmação é o consumidor dele. */
 export const EVENTO_PAGAMENTO_NOTIFICADO = 'pagamento.notificado';
@@ -19,8 +19,9 @@ export const EVENTO_PAGAMENTO_NOTIFICADO = 'pagamento.notificado';
 type Cabecalhos = Readonly<Record<string, string | string[] | undefined>>;
 
 /**
- * Recebe webhooks de pagamento (fatia 4b; decisão 0006). Confere a assinatura do provedor ativo e,
- * na loja do caminho, grava o webhook (deduplicado pelo id do evento no provedor) e o evento
+ * Recebe webhooks de pagamento (fatia 4b; decisões 0006 e 0008). Confere a assinatura com o
+ * adaptador da integração DAQUELA loja com o provedor do caminho (ativa ou não: cobranças antigas
+ * depois de trocar de provedor) e, na loja do caminho, grava o webhook (deduplicado pelo id do evento no provedor) e o evento
  * `pagamento.notificado` na mesma transação. Nada do corpo é confiado: a confirmação consulta o
  * provedor antes de mudar o pedido. Nunca loga o corpo nem os cabeçalhos.
  */
@@ -29,7 +30,7 @@ export class WebhooksPagamentoService {
   private readonly logger = new Logger(WebhooksPagamentoService.name);
 
   constructor(
-    @Inject(PROVEDOR_PAGAMENTO) private readonly provedor: ProvedorPagamento,
+    private readonly provedores: ResolvedorProvedorPagamento,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
   ) {}
@@ -41,17 +42,9 @@ export class WebhooksPagamentoService {
     cabecalhos: Cabecalhos,
     corpoBruto: Buffer | undefined,
   ): Promise<boolean> {
-    // Rota de um provedor que não é o ativo: como se não existisse.
-    if (nomeProvedor !== this.provedor.nome) throw new NotFoundException();
     if (!corpoBruto || corpoBruto.length === 0) {
       throw new BadRequestException('Corpo do webhook ausente.');
     }
-    const evento = this.provedor.validarWebhook(cabecalhos, corpoBruto, tenantId);
-    if (!evento) {
-      this.logger.warn({ provedor: nomeProvedor }, 'webhook de pagamento com assinatura inválida');
-      throw new UnauthorizedException('Assinatura inválida.');
-    }
-
     const atual = this.contexto.atual();
     try {
       return await this.contexto.executar(
@@ -61,38 +54,56 @@ export class WebhooksPagamentoService {
           ator: { tipo: 'sistema', id: null },
           ip: atual?.ip ?? null,
         },
-        () =>
-          this.banco.transacao(async (tx) => {
-            const [inserido] = await tx
-              .insert(webhooksRecebidos)
-              .values({
-                tenantId,
-                provedor: this.provedor.nome,
-                eventoExternoId: evento.eventoExternoId,
-                // Só o evento normalizado, nunca o corpo bruto do provedor.
-                corpo: { eventoExternoId: evento.eventoExternoId, idExterno: evento.idExterno },
-              })
-              .onConflictDoNothing()
-              .returning({ id: webhooksRecebidos.id });
-            if (!inserido) return false;
-            await gravarEventoOutbox(tx, {
-              tenantId,
-              tipo: EVENTO_PAGAMENTO_NOTIFICADO,
-              agregadoId: inserido.id,
-              dados: {
-                provedor: this.provedor.nome,
-                idExterno: evento.idExterno,
-                webhookId: inserido.id,
-              },
-              chaveIdempotencia: `${EVENTO_PAGAMENTO_NOTIFICADO}:${this.provedor.nome}:${evento.eventoExternoId}`,
-            });
-            return true;
-          }),
+        async () => {
+          // Loja inexistente ou sem integração com o provedor: como se a rota não existisse.
+          const provedor = await this.provedores.daLoja(tenantId, nomeProvedor);
+          if (!provedor) throw new NotFoundException();
+          return this.gravar(provedor, tenantId, cabecalhos, corpoBruto);
+        },
       );
     } catch (erro) {
       // Loja do caminho inexistente (FK de tenant_id).
       if (violouChaveEstrangeira(erro)) throw new NotFoundException();
       throw erro;
     }
+  }
+
+  private async gravar(
+    provedor: ProvedorPagamento,
+    tenantId: string,
+    cabecalhos: Cabecalhos,
+    corpoBruto: Buffer,
+  ): Promise<boolean> {
+    const evento = provedor.validarWebhook(cabecalhos, corpoBruto, tenantId);
+    if (!evento) {
+      this.logger.warn({ provedor: provedor.nome }, 'webhook de pagamento com assinatura inválida');
+      throw new UnauthorizedException('Assinatura inválida.');
+    }
+    return this.banco.transacao(async (tx) => {
+      const [inserido] = await tx
+        .insert(webhooksRecebidos)
+        .values({
+          tenantId,
+          provedor: provedor.nome,
+          eventoExternoId: evento.eventoExternoId,
+          // Só o evento normalizado, nunca o corpo bruto do provedor.
+          corpo: { eventoExternoId: evento.eventoExternoId, idExterno: evento.idExterno },
+        })
+        .onConflictDoNothing()
+        .returning({ id: webhooksRecebidos.id });
+      if (!inserido) return false;
+      await gravarEventoOutbox(tx, {
+        tenantId,
+        tipo: EVENTO_PAGAMENTO_NOTIFICADO,
+        agregadoId: inserido.id,
+        dados: {
+          provedor: provedor.nome,
+          idExterno: evento.idExterno,
+          webhookId: inserido.id,
+        },
+        chaveIdempotencia: `${EVENTO_PAGAMENTO_NOTIFICADO}:${provedor.nome}:${evento.eventoExternoId}`,
+      });
+      return true;
+    });
   }
 }

@@ -20,6 +20,10 @@ const CHAVES_PERMITIDAS = new Set([
   'revisao',
   'logo_removido',
   'banners_removidos',
+  // Integrações (decisão 0008): nunca credencial nem dica, só o que identifica a integração.
+  'categoria',
+  'provedor',
+  'ambiente',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

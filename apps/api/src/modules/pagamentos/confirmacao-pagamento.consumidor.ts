@@ -45,14 +45,7 @@ export class ConfirmacaoPagamentoConsumidor implements ConsumidorEvento {
       this.logger.warn({ eventoId: evento.eventoId }, 'notificação de pagamento malformada');
       return 'ignorado';
     }
-    // Webhook de outro provedor (troca de provedor com eventos na fila): o ativo não o conhece.
-    if (dados.data.provedor !== this.confirmacao.nomeProvedor) {
-      this.logger.warn(
-        { webhookId: dados.data.webhookId },
-        'notificação de provedor que não é o ativo',
-      );
-      return 'ignorado';
-    }
-    return this.confirmacao.confirmarCobranca(tenantId, dados.data.idExterno);
+    // O provedor do webhook aceito (o da loja, ativo ou não: troca de provedor com eventos na fila).
+    return this.confirmacao.confirmarCobranca(tenantId, dados.data.provedor, dados.data.idExterno);
   }
 }

@@ -1,6 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { UnrecoverableError } from 'bullmq';
-import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import {
+  adaptadoresFalsosPermitidos,
+  CONFIGURACAO,
+  type Configuracao,
+} from '../../config/configuracao.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
@@ -10,7 +14,6 @@ import {
   EVENTO_WEBHOOK_FALSO_PENDENTE,
   ProvedorPagamentoFalso,
 } from './provedor-pagamento-falso.js';
-import { PROVEDOR_PAGAMENTO, type ProvedorPagamento } from './provedor-pagamento.js';
 
 /** Tempo máximo da chamada à API; passou disso, a fila tenta de novo. */
 export const TIMEOUT_WEBHOOK_FALSO_MS = 5_000;
@@ -18,7 +21,8 @@ export const TIMEOUT_WEBHOOK_FALSO_MS = 5_000;
 /**
  * Faz o papel do provedor falso depois de uma simulação (`pagamento_falso.webhook_pendente`; fatia
  * 4b): envia o webhook assinado por HTTP para a API, pelo mesmo caminho que um provedor real usaria.
- * Não 2xx: a fila repete. 401 (assinatura recusada): não adianta repetir. Só existe com o falso.
+ * Não 2xx: a fila repete. 401 (assinatura recusada): não adianta repetir. Só existe onde o falso
+ * vale (fora de produção, ou com PERMITIR_ADAPTADORES_FALSOS=sim).
  */
 @Injectable()
 export class WebhookFalsoConsumidor implements ConsumidorEvento {
@@ -29,12 +33,11 @@ export class WebhookFalsoConsumidor implements ConsumidorEvento {
 
   constructor(
     @Inject(CONFIGURACAO) config: Configuracao,
-    @Inject(PROVEDOR_PAGAMENTO) provedor: ProvedorPagamento,
     private readonly falso: ProvedorPagamentoFalso,
     private readonly contexto: ContextoRequisicao,
   ) {
-    const ativo = provedor.nome === 'falso';
-    // Com outro provedor não há simulação: o consumidor não atende nada.
+    const ativo = adaptadoresFalsosPermitidos(config);
+    // Sem o falso não há simulação: o consumidor não atende nada.
     this.tipos = ativo ? [EVENTO_WEBHOOK_FALSO_PENDENTE] : [];
     if (ativo && (!config.API_URL_INTERNA || !config.CHAVE_HMAC)) {
       throw new Error(
@@ -66,6 +69,8 @@ export class WebhookFalsoConsumidor implements ConsumidorEvento {
     if (resposta.ok) return;
     this.logger.warn({ status: resposta.status }, 'webhook falso recusado pela API');
     if (resposta.status === 401) throw new UnrecoverableError('webhook_falso:assinatura_recusada');
+    // A loja não tem (mais) a integração com o falso: repetir não muda nada.
+    if (resposta.status === 404) throw new UnrecoverableError('webhook_falso:sem_integracao');
     throw new Error(`webhook_falso:status_${resposta.status}`);
   }
 }

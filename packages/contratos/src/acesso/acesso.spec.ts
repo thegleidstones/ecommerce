@@ -49,3 +49,12 @@ describe('papéis e permissões', () => {
     }
   });
 });
+
+describe('integrações', () => {
+  it('só o dono gere as integrações (define para onde vai o dinheiro)', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'integracoes.gerir'),
+    );
+    expect(comPermissao).toEqual(['dono']);
+  });
+});

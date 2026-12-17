@@ -134,6 +134,13 @@
       "when": 1797514291489,
       "tag": "0018_pedidos_painel_indice",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797536572540,
+      "tag": "0019_integracoes_loja",
+      "breakpoints": true
     }
   ]
 }

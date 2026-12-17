@@ -1,6 +1,6 @@
 # Plano da Etapa 4: loja, carrinho, checkout, pedidos e outbox
 
-Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c feita** (fatias 1, pedidos, 2, imagens da loja, 3, histórico do tema, 4a, tela Aparência, e 4b, histórico na tela, feitas em 17/12/2026). Etapa 4 concluída; próxima: **etapa 5** (pagamentos, frete e fiscal, ARQUITETURA). As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
+Data: 16/12/2026. Situação: **4a e 4b feitas** (17/12/2026); **4c feita** (fatias 1, pedidos, 2, imagens da loja, 3, histórico do tema, 4a, tela Aparência, e 4b, histórico na tela, feitas em 17/12/2026). Etapa 4 concluída; próxima: **etapa 5** (pagamentos, frete e fiscal, ARQUITETURA), em `docs/planos/etapa-5-pagamentos-frete-fiscal.md`. As decisões vão para `docs/decisoes/0005-*.md` (4a), `0006-*.md` (4b) e `0007-*.md` (4c).
 
 Base: CLAUDE.md, ARQUITETURA seções 6 (Loja), 7 (domínios), 8.2 (regras de pagamento), 8.9 (personalização, fase 1), 9 (outbox e estoque), 13 (Fase 1), decisões 0002 e 0004.
 

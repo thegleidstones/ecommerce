@@ -29,15 +29,14 @@ import {
   JANELA_WEBHOOK_FALSO_S,
   ProvedorPagamentoFalso,
 } from '../../src/modules/pagamentos/provedor-pagamento-falso.js';
-import {
-  PROVEDOR_PAGAMENTO,
-  type ProvedorPagamento,
-} from '../../src/modules/pagamentos/provedor-pagamento.js';
+import { FabricaPagamentoFalso } from '../../src/modules/pagamentos/fabrica-pagamento-falso.js';
+import type { ProvedorPagamento } from '../../src/modules/pagamentos/provedor-pagamento.js';
 import { WebhookFalsoConsumidor } from '../../src/modules/pagamentos/webhook-falso.consumidor.js';
 import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
+import { resolvedorCom } from '../apoio/pagamentos.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Simulação, webhook e confirmação do pagamento Pix (etapa 4b, fatia 4b; decisão 0006).
@@ -293,10 +292,10 @@ beforeAll(async () => {
   contexto = app.get(ContextoRequisicao);
   pedidosService = app.get(PedidosService, { strict: false });
   provedor = app.get(ProvedorPagamentoFalso, { strict: false });
-  cobranca = new CobrancaPedidoConsumidor(banco, contexto, provedor);
+  cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(provedor));
   confirmacao = new ConfirmacaoPagamentoConsumidor(
     contexto,
-    new ConfirmacaoPagamentoService(banco, pedidosService, provedor),
+    new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor)),
   );
 });
 
@@ -410,11 +409,12 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
         return real && { ...real, valorCentavos: real.valorCentavos - 1 };
       },
       validarWebhook: () => null,
+      testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
     };
     const consumidor = new ConfirmacaoPagamentoConsumidor(
       contexto,
-      new ConfirmacaoPagamentoService(banco, pedidosService, divergente),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(divergente)),
     );
     expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
     expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
@@ -524,21 +524,21 @@ describe('POST /vitrine/pedidos/:id/simular-pagamento', () => {
     expect(bloqueada.statusCode).toBe(429);
   });
 
-  it('com outro provedor ativo, a rota responde 404', async () => {
-    const real: ProvedorPagamento = {
-      nome: 'outro',
-      criarCobranca: () => Promise.reject(new Error('não usado')),
-      consultarCobranca: () => Promise.resolve(null),
-      validarWebhook: () => null,
-      estornar: () => Promise.resolve(),
-    };
+  it('com o falso indisponível no ambiente (produção), o webhook do falso responde 404', async () => {
     const outraApp = await criarApp({
-      ajustar: (construtor) => construtor.overrideProvider(PROVEDOR_PAGAMENTO).useValue(real),
+      ajustar: (construtor) =>
+        construtor.overrideProvider(FabricaPagamentoFalso).useFactory({
+          inject: [ProvedorPagamentoFalso],
+          factory: (falso: ProvedorPagamentoFalso) => ({
+            nome: 'falso',
+            disponivel: false,
+            semCredenciais: true,
+            montar: () => falso,
+          }),
+        }),
     });
     try {
-      const { pedido, token, loja } = await pedidoCobrado();
-      expect((await simular(loja, pedido.id, token, outraApp)).statusCode).toBe(404);
-      // O webhook do falso também não existe com outro provedor.
+      // A loja tem a integração com o falso, mas ele não vale aqui: como se a rota não existisse.
       const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };
       const bruto = JSON.stringify(dados);
       const webhook = await outraApp.inject({
@@ -621,7 +621,7 @@ describe('worker: envio do webhook falso por HTTP e confirmação', () => {
 
     const outraChave = { ...configuracao, CHAVE_HMAC: randomBytes(32).toString('base64') };
     const falsoErrado = new ProvedorPagamentoFalso(banco, contexto, outraChave);
-    const envio = new WebhookFalsoConsumidor(outraChave, falsoErrado, falsoErrado, contexto);
+    const envio = new WebhookFalsoConsumidor(outraChave, falsoErrado, contexto);
     await expect(
       executarJobDaLoja(contexto, job, job.eventoId, () => envio.tratar(job)),
     ).rejects.toBeInstanceOf(UnrecoverableError);

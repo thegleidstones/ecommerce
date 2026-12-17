@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { ConfiguracaoModule } from './config/configuracao.module.js';
 import type { Configuracao } from './config/configuracao.js';
 import { AuthModule } from './infra/auth/auth.module.js';
+import { CofreModule } from './infra/auth/cofre.module.js';
 import { BancoModule } from './infra/banco/banco.module.js';
 import { ContextoModule } from './infra/contexto/contexto.module.js';
 import { ErrosModule } from './infra/erros/erros.module.js';
@@ -12,6 +13,7 @@ import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
 import { AparenciaModule } from './modules/aparencia/aparencia.module.js';
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
+import { IntegracoesApiModule } from './modules/integracoes/integracoes-api.module.js';
 import { PagamentosApiModule } from './modules/pagamentos/pagamentos-api.module.js';
 import { PedidosModule } from './modules/pedidos/pedidos.module.js';
 import { PedidosPainelModule } from './modules/pedidos-painel/pedidos-painel.module.js';
@@ -32,6 +34,7 @@ export class AppModule {
         BancoModule.registrar('api'),
         RedisModule,
         FilasModule,
+        CofreModule,
         AuthModule,
         SaudeModule.registrar('api'),
         AuthLojistaModule,
@@ -44,6 +47,7 @@ export class AppModule {
         PedidosModule,
         PedidosPainelModule,
         PagamentosApiModule,
+        IntegracoesApiModule,
       ],
     };
   }
