@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { slugSchema } from '../catalogo/comum.js';
+import { listaPaginadaSchema, paginacaoConsultaSchema, slugSchema } from '../catalogo/comum.js';
 import { versaoImagemSchema } from '../catalogo/imagens.js';
 
 /*
@@ -176,6 +176,29 @@ export function imagensDoTema(tema: Tema): string[] {
   return [...new Set(ids.filter((id): id is string => id !== null))];
 }
 
+/** Imagens que saíram do tema por não estarem mais disponíveis. */
+export const imagensRemovidasTemaSchema = z.object({
+  logo: z.boolean(),
+  banners: z.int().min(0),
+});
+export type ImagensRemovidasTema = z.infer<typeof imagensRemovidasTemaSchema>;
+
+/**
+ * Tira do tema as imagens fora de `idsDisponiveis` (excluídas ou inexistentes): o logo vira null e o
+ * banner sai. Usado ao restaurar uma versão antiga do histórico.
+ */
+export function removerImagens(
+  tema: Tema,
+  idsDisponiveis: ReadonlySet<string>,
+): { tema: Tema; removidas: ImagensRemovidasTema } {
+  const tirarLogo = tema.logoImagemId !== null && !idsDisponiveis.has(tema.logoImagemId);
+  const banners = tema.banners.filter((b) => idsDisponiveis.has(b.imagemId));
+  return {
+    tema: { ...tema, logoImagemId: tirarLogo ? null : tema.logoImagemId, banners },
+    removidas: { logo: tirarLogo, banners: tema.banners.length - banners.length },
+  };
+}
+
 // ------------------------------------------------------------------- variáveis CSS
 
 /** Nomes estáveis das variáveis (packages/ui usa os mesmos). */
@@ -285,6 +308,54 @@ export const publicarTemaEntradaSchema = z.strictObject({
   revisao: z.int().min(1),
 });
 export type PublicarTemaEntrada = z.infer<typeof publicarTemaEntradaSchema>;
+
+// ------------------------------------------------------------------- histórico (4c, fatia 3)
+
+/** Uma publicação do histórico (temas_loja_versoes), sem o conteúdo. */
+export const versaoTemaResumoSchema = z.object({
+  versao: z.int().min(1),
+  publicadoEm: z.iso.datetime(),
+  /** É a versão publicada agora. */
+  atual: z.boolean(),
+  /** Imagens que a versão cita e que foram excluídas: saem se ela for restaurada. */
+  imagensIndisponiveis: z.int().min(0),
+  /** O JSON gravado passa no temaSchema atual (senão não pode ser lido nem restaurado). */
+  valida: z.boolean(),
+});
+export type VersaoTemaResumo = z.infer<typeof versaoTemaResumoSchema>;
+
+/** GET /painel/tema/versoes: da mais nova para a mais antiga. */
+export const listarVersoesTemaConsultaSchema = paginacaoConsultaSchema;
+export type ListarVersoesTemaConsulta = z.infer<typeof listarVersoesTemaConsultaSchema>;
+
+export const listaVersoesTemaRespostaSchema = listaPaginadaSchema(versaoTemaResumoSchema);
+export type ListaVersoesTemaResposta = z.infer<typeof listaVersoesTemaRespostaSchema>;
+
+/** `:versao` nas rotas do histórico: inteiro positivo dentro do `integer` do Postgres. */
+export const versaoTemaParametroSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,9}$/, { message: 'Versão inválida.' })
+  .transform(Number)
+  .pipe(z.int().min(1).max(2_147_483_647));
+
+/** GET /painel/tema/versoes/:versao: o resumo e o tema, para pré-visualizar. */
+export const versaoTemaRespostaSchema = versaoTemaResumoSchema.extend({ tema: temaSchema });
+export type VersaoTemaResposta = z.infer<typeof versaoTemaRespostaSchema>;
+
+/**
+ * POST /painel/tema/versoes/:versao/restaurar: copia a versão para o rascunho (nova revisão). A
+ * vitrine só muda quando o rascunho for publicado.
+ */
+export const restaurarVersaoTemaEntradaSchema = z.strictObject({
+  /** A revisão do rascunho que a pessoa viu (409 se outra pessoa salvou antes). */
+  revisao: z.int().min(0),
+});
+export type RestaurarVersaoTemaEntrada = z.infer<typeof restaurarVersaoTemaEntradaSchema>;
+
+export const restaurarVersaoTemaRespostaSchema = temaPainelRespostaSchema.extend({
+  imagensRemovidas: imagensRemovidasTemaSchema,
+});
+export type RestaurarVersaoTemaResposta = z.infer<typeof restaurarVersaoTemaRespostaSchema>;
 
 // ------------------------------------------------------------------- vitrine
 

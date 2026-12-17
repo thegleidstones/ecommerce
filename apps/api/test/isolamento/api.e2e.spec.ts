@@ -48,6 +48,8 @@ interface Rota {
 let app: NestFastifyApplication;
 let poolPlataforma: pg.Pool;
 let idAuditoriaDeB: string;
+/** Versão do tema gravada só na loja B (os parâmetros `:versao` são números, não ids). */
+const VERSAO_TEMA_DE_B = 1_900_000_000;
 
 /** Lista as rotas a partir dos controllers registrados: rota nova entra sozinha nos testes. */
 function rotasRegistradas(): Rota[] {
@@ -112,7 +114,9 @@ function novoRequestId(): string {
 }
 
 function preencher(caminho: string, id: string): string {
-  return caminho.replace(/:[a-zA-Z]+/g, id);
+  return caminho.replace(/:([a-zA-Z]+)/g, (_, nome: string) =>
+    nome === 'versao' ? String(VERSAO_TEMA_DE_B) : id,
+  );
 }
 
 beforeAll(async () => {
@@ -129,6 +133,19 @@ beforeAll(async () => {
     const { rows } = await c.query<{ id: string }>('select id from auditoria_loja limit 1');
     return rows[0]!.id;
   });
+  // Só o papel da API grava no histórico do tema (a semente já publicou o tema da B).
+  const poolApp = new pg.Pool({ connectionString: inject('bancoE2E').urlApp, max: 1 });
+  try {
+    await naLoja(poolApp, B, (c) =>
+      c.query(
+        `insert into temas_loja_versoes (tenant_id, versao, tema)
+         select tenant_id, $2, publicado from temas_loja where tenant_id = $1`,
+        [B, VERSAO_TEMA_DE_B],
+      ),
+    );
+  } finally {
+    await poolApp.end();
+  }
 });
 
 afterAll(async () => {
