@@ -25,6 +25,8 @@ declare module 'fastify' {
     rawBody?: Buffer;
     /** Token do carrinho conferido na assinatura (rotas /vitrine/carrinho). */
     carrinhoVitrine?: string | null;
+    /** Idempotency-Key conferida na assinatura (v3; checkout). */
+    idempotenciaVitrine?: string | null;
   }
 }
 
@@ -117,6 +119,7 @@ export class GuardVitrine implements CanActivate {
       ip: origem.ip,
     };
     requisicao.carrinhoVitrine = origem.carrinho;
+    requisicao.idempotenciaVitrine = origem.idempotencia;
     return true;
   }
 }

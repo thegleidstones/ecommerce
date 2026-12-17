@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { campoDoErro, estadoInicial, interpretarCheckout } from './checkout';
+
+const PEDIDO_ID = '7d3c5a8e-1b2f-4c6d-9e0a-1f2b3c4d5e6f';
+const VARIACAO_ID = '0b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a';
+
+const pedido = {
+  id: PEDIDO_ID,
+  numero: 1,
+  status: 'aguardando_pagamento',
+  metodoPagamento: 'pix',
+  itens: [
+    {
+      variacaoId: VARIACAO_ID,
+      produtoNome: 'Calça',
+      variacaoDescricao: 'M',
+      sku: null,
+      precoUnitarioCentavos: 5000,
+      quantidade: 1,
+      totalCentavos: 5000,
+    },
+  ],
+  subtotalCentavos: 5000,
+  freteCentavos: 2000,
+  totalCentavos: 7000,
+  expiraEm: '2026-12-16T12:30:00.000Z',
+  criadoEm: '2026-12-16T12:00:00.000Z',
+};
+
+describe('interpretarCheckout: resposta da API → o que a página faz', () => {
+  it('201 e 200 (repetição) levam ao pedido', () => {
+    expect(interpretarCheckout(201, pedido)).toEqual({ tipo: 'pedido', pedidoId: PEDIDO_ID });
+    expect(interpretarCheckout(200, pedido)).toEqual({ tipo: 'pedido', pedidoId: PEDIDO_ID });
+  });
+
+  it('sucesso com corpo fora do contrato nunca redireciona', () => {
+    expect(interpretarCheckout(201, { id: 'x' })).toMatchObject({ tipo: 'aviso', aviso: 'falha' });
+  });
+
+  it('409 ja_finalizado leva ao pedido existente', () => {
+    expect(interpretarCheckout(409, { motivo: 'ja_finalizado', pedidoId: PEDIDO_ID })).toEqual({
+      tipo: 'pedido',
+      pedidoId: PEDIDO_ID,
+    });
+  });
+
+  it('409 total_alterado mostra o novo total, com a mesma chave', () => {
+    expect(interpretarCheckout(409, { motivo: 'total_alterado', totalCentavos: 9000 })).toEqual({
+      tipo: 'aviso',
+      aviso: 'total_alterado',
+      novaChave: false,
+      totalCentavos: 9000,
+    });
+  });
+
+  it('409 sem_saldo volta ao carrinho com aviso; carrinho_vazio, sem aviso', () => {
+    expect(interpretarCheckout(409, { motivo: 'sem_saldo', variacaoIds: [VARIACAO_ID] })).toEqual({
+      tipo: 'carrinho',
+      erro: 'sem_saldo',
+    });
+    expect(interpretarCheckout(409, { motivo: 'carrinho_vazio' })).toEqual({
+      tipo: 'carrinho',
+      erro: null,
+    });
+  });
+
+  it('409 em_andamento pede para aguardar, com a mesma chave', () => {
+    expect(interpretarCheckout(409, { motivo: 'em_andamento' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'em_andamento',
+      novaChave: false,
+    });
+  });
+
+  it('409 fora do contrato vira aviso de falha', () => {
+    expect(interpretarCheckout(409, { motivo: 'outro' })).toMatchObject({ aviso: 'falha' });
+    expect(interpretarCheckout(409, { motivo: 'ja_finalizado', pedidoId: '../x' })).toMatchObject({
+      tipo: 'aviso',
+    });
+  });
+
+  it('429 mostra o limite; 422 gera nova chave', () => {
+    expect(interpretarCheckout(429, null)).toEqual({
+      tipo: 'aviso',
+      aviso: 'limite',
+      novaChave: false,
+    });
+    expect(interpretarCheckout(422, {})).toEqual({
+      tipo: 'aviso',
+      aviso: 'chave_usada',
+      novaChave: true,
+    });
+  });
+
+  it('400: verificação humana recusada ou dados inválidos', () => {
+    expect(interpretarCheckout(400, { motivo: 'verificacao_humana' })).toMatchObject({
+      aviso: 'verificacao',
+    });
+    expect(interpretarCheckout(400, { message: 'x' })).toMatchObject({ aviso: 'invalido' });
+    expect(interpretarCheckout(400, null)).toMatchObject({ aviso: 'invalido' });
+  });
+
+  it('5xx e outros: falha, mantendo a chave (repetir é seguro)', () => {
+    for (const status of [500, 502, 503, 404, 401]) {
+      expect(interpretarCheckout(status, null)).toEqual({
+        tipo: 'aviso',
+        aviso: 'falha',
+        novaChave: false,
+      });
+    }
+  });
+});
+
+describe('estado do formulário', () => {
+  it('começa vazio, com Pix e a chave e o total do servidor', () => {
+    const estado = estadoInicial(PEDIDO_ID, 7000);
+    expect(estado).toMatchObject({ chave: PEDIDO_ID, totalCentavos: 7000, aviso: null });
+    expect(estado.valores.metodoPagamento).toBe('pix');
+    expect(estado.valores.email).toBe('');
+  });
+
+  it('erro do Zod vira o campo do formulário pelo fim do caminho', () => {
+    expect(campoDoErro(['cliente', 'cpf'])).toBe('cpf');
+    expect(campoDoErro(['endereco', 'uf'])).toBe('uf');
+    expect(campoDoErro(['totalEsperadoCentavos'])).toBeNull();
+    expect(campoDoErro([])).toBeNull();
+  });
+});

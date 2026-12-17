@@ -25,6 +25,10 @@ import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import { PROVEDOR_FRETE, type ProvedorFrete } from '../frete/provedor-frete.js';
 import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
+import {
+  VERIFICADOR_HUMANO,
+  type VerificadorHumano,
+} from '../verificacao-humana/verificador-humano.js';
 import { CarrinhoService, type ItemCheckout, type LinhaCarrinho } from './carrinho.service.js';
 import { criarResumosCheckout } from './checkout-resumos.js';
 import { ipDesconhecido, redeDoIp } from './rede-ip.js';
@@ -71,6 +75,7 @@ export class CheckoutService {
     @Inject(CONFIGURACAO) config: Configuracao,
     @Inject(PROVEDOR_FRETE) private readonly frete: ProvedorFrete,
     @Inject(REDIS) private readonly redis: Redis,
+    @Inject(VERIFICADOR_HUMANO) private readonly verificador: VerificadorHumano,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly limites: LimitesService,
@@ -104,7 +109,10 @@ export class CheckoutService {
     await this.limitarPorIp('vitrine-checkout', MAX_POR_IP);
 
     const carrinhoResumo = this.resumos.carrinho(valido);
-    const hashCorpo = this.resumos.corpo(entrada, carrinhoResumo);
+    // O token anti-robô muda a cada tentativa: fora do resumo, a repetição com a mesma chave
+    // devolve o mesmo pedido em vez de 422.
+    const { verificacaoHumana, ...conteudo } = entrada;
+    const hashCorpo = this.resumos.corpo(conteudo, carrinhoResumo);
     const repetir = () => this.repetido(chaveIdempotencia, hashCorpo);
     // Reenviar um pedido já criado (rede caiu) não gasta o teto do carrinho nem o do CPF; só um
     // teto alto, que vale também sem o IP do cliente.
@@ -116,6 +124,19 @@ export class CheckoutService {
     // bloqueiam.
     const acaoCpf = 'vitrine-checkout-cpf';
     await tetos.conferirValor(acaoCpf, entrada.cliente.cpf, MAX_POR_CPF);
+    // Depois dos tetos (não gasta chamada ao provedor com quem já passou do limite) e antes da
+    // trava. A repetição de um pedido criado não chega aqui: o token vale uma vez só.
+    const humano = await this.verificador.verificar(
+      verificacaoHumana ?? null,
+      this.contexto.atual()?.ip ?? null,
+    );
+    if (!humano) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Não foi possível confirmar a verificação. Tente de novo.',
+        motivo: 'verificacao_humana',
+      });
+    }
 
     // Uma finalização por carrinho de cada vez: duas chaves em paralelo não viram dois pedidos.
     const trava = chaveRedisDaLoja(

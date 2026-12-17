@@ -53,6 +53,16 @@ describe('contrato do checkout', () => {
     }
   });
 
+  it('verificação humana: opcional, texto de 1 a 2048 caracteres', () => {
+    expect(checkoutEntradaSchema.safeParse(valido).success).toBe(true);
+    const com = (verificacaoHumana: unknown) =>
+      checkoutEntradaSchema.safeParse({ ...valido, verificacaoHumana }).success;
+    expect(com('token-do-desafio')).toBe(true);
+    expect(com('')).toBe(false);
+    expect(com('x'.repeat(2049))).toBe(false);
+    expect(com(123)).toBe(false);
+  });
+
   it('conflito: cada motivo com os seus dados', () => {
     expect(checkoutConflitoSchema.safeParse({ motivo: 'carrinho_vazio' }).success).toBe(true);
     expect(checkoutConflitoSchema.safeParse({ motivo: 'sem_saldo' }).success).toBe(false);

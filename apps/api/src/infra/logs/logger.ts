@@ -15,6 +15,8 @@ const CAMPOS_CLIENTE = [
   'clienteNome',
   'clienteTelefone',
   'enderecoEntrega',
+  // Token do desafio anti-robô (vale uma vez, mas nunca vai para o log).
+  'verificacaoHumana',
 ];
 
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
@@ -42,6 +44,7 @@ export function criarLogger(
         'req.headers["x-vitrine-carrinho"]',
         'req.headers["x-vitrine-ip"]',
         'req.headers["x-vitrine-assinatura"]',
+        'req.headers["idempotency-key"]',
         'res.headers["set-cookie"]',
         '*.senha',
         '*.password',

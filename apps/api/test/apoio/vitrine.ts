@@ -32,6 +32,8 @@ export function comoVitrine(
     /** Corpo exato que vai na requisição (assinado como bytes). */
     corpo?: string;
     carrinho?: string;
+    /** Idempotency-Key: vai no cabeçalho e na assinatura (v3). */
+    idempotencia?: string;
   } = {},
 ): Record<string, string> {
   const chave = opcoes.chave ?? Buffer.from(process.env.CHAVE_VITRINE!, 'base64');
@@ -43,9 +45,11 @@ export function comoVitrine(
     ip: opcoes.ip ?? IP_CLIENTE_TESTE,
     corpo: resumoCorpo(opcoes.corpo === undefined ? undefined : Buffer.from(opcoes.corpo)),
     carrinho: opcoes.carrinho ?? '',
+    idempotencia: opcoes.idempotencia ?? '',
   };
   return {
     ...(opcoes.carrinho ? { [CABECALHOS_VITRINE.carrinho]: opcoes.carrinho } : {}),
+    ...(opcoes.idempotencia ? { [CABECALHOS_VITRINE.idempotencia]: opcoes.idempotencia } : {}),
     [CABECALHOS_VITRINE.host]: partes.host,
     [CABECALHOS_VITRINE.ip]: partes.ip,
     [CABECALHOS_VITRINE.momento]: partes.momento,

@@ -63,10 +63,22 @@ describe('logger', () => {
     const { linhas, logger } = capturar();
     logger.info({
       pedido: { clienteCpf: '52998224725', clienteTelefone: '11987654321', clienteNome: 'Ana' },
-      entrada: { cliente: { nome: 'Ana Souza' }, endereco: { logradouro: 'Av. Paulista' } },
+      entrada: {
+        cliente: { nome: 'Ana Souza' },
+        endereco: { logradouro: 'Av. Paulista' },
+        verificacaoHumana: 'token-turnstile',
+      },
+      req: { headers: { 'idempotency-key': '0b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a' } },
     });
     const texto = JSON.stringify(linhas[0]);
-    for (const dado of ['52998224725', '11987654321', 'Ana', 'Paulista']) {
+    for (const dado of [
+      '52998224725',
+      '11987654321',
+      'Ana',
+      'Paulista',
+      'token-turnstile',
+      '0b8f6c1e',
+    ]) {
       expect(texto).not.toContain(dado);
     }
   });

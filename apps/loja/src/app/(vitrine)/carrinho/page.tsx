@@ -2,8 +2,8 @@ import { MAX_UNIDADES_LINHA, type ItemCarrinho } from '@ecommerce/contratos';
 import { Botao, formatarCentavos, Imagem, Preco } from '@ecommerce/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { exigirLoja, lerCarrinho } from '../../lib/api-vitrine';
-import { tokenDoCarrinho } from '../../lib/carrinho';
+import { exigirLoja, lerCarrinho } from '../../../lib/api-vitrine';
+import { tokenDoCarrinho } from '../../../lib/carrinho';
 import { alterarNoCarrinhoAcao, removerDoCarrinhoAcao } from './acoes';
 import { mensagemDoErro } from './erros';
 
@@ -106,10 +106,9 @@ export default async function Carrinho({ searchParams }: Props) {
               <strong>{formatarCentavos(carrinho.subtotalCentavos)}</strong>
             </p>
             <p className="aviso">Frete calculado no checkout.</p>
-            {/* O checkout chega na etapa 4b. */}
-            <Botao largo disabled>
+            <Link href="/checkout" className="ui-botao ui-botao--primario ui-botao--largo">
               Finalizar compra
-            </Botao>
+            </Link>
             <Link href="/">Continuar comprando</Link>
           </div>
         </>

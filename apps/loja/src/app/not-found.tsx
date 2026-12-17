@@ -1,22 +1,10 @@
-import Link from 'next/link';
-import { obterLoja } from '../lib/api-vitrine';
+import { NaoEncontrada } from '../componentes/nao-encontrada';
 
-/**
- * 404 único: página, produto ou categoria inexistente, e também loja inexistente, pendente ou
- * suspensa. Não diz o motivo.
- */
-export default async function NaoEncontrada() {
-  const contexto = await obterLoja();
+/** Endereço que não existe em nenhum grupo: a raiz não tem `<main>`, então ele vem aqui. */
+export default function NaoEncontradaRaiz() {
   return (
-    <section className="vazio">
-      <h1>Página não encontrada</h1>
-      {contexto ? (
-        <p>
-          <Link href="/">Voltar ao início</Link>
-        </p>
-      ) : (
-        <p>Confira o endereço digitado.</p>
-      )}
-    </section>
+    <main id="conteudo" className="conteudo">
+      <NaoEncontrada />
+    </main>
   );
 }

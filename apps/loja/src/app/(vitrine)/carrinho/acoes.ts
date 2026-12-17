@@ -12,9 +12,9 @@ import {
   exigirLoja,
   obterProduto,
   removerDoCarrinho,
-} from '../../lib/api-vitrine';
-import { garantirTokenDoCarrinho, tokenDoCarrinho } from '../../lib/carrinho';
-import { variacaoDaSelecao } from '../../lib/grade';
+} from '../../../lib/api-vitrine';
+import { garantirTokenDoCarrinho, tokenDoCarrinho } from '../../../lib/carrinho';
+import { variacaoDaSelecao } from '../../../lib/grade';
 import type { ErroCarrinho } from './erros';
 
 /*

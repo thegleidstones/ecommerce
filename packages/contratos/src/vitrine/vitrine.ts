@@ -15,6 +15,8 @@ export const CABECALHOS_VITRINE = {
   assinatura: 'x-vitrine-assinatura',
   /** Token do carrinho do visitante (cookie da loja), quando houver. Entra na assinatura. */
   carrinho: 'x-vitrine-carrinho',
+  /** Chave de idempotência do checkout (o cabeçalho padrão). Entra na assinatura (v3). */
+  idempotencia: 'idempotency-key',
 } as const;
 
 /** Tolerância entre o relógio da loja e o da API ao conferir a assinatura. */
@@ -36,6 +38,8 @@ export interface PartesAssinaturaVitrine {
   corpo: string;
   /** Token do carrinho enviado em `x-vitrine-carrinho`; texto vazio quando não há. */
   carrinho: string;
+  /** Valor do cabeçalho `Idempotency-Key` (checkout); texto vazio quando não há. */
+  idempotencia: string;
 }
 
 /**
@@ -43,6 +47,8 @@ export interface PartesAssinaturaVitrine {
  * de linha (quem monta recusa), então duas combinações diferentes nunca geram o mesmo texto.
  * v2 (fatia 5): o corpo e o token do carrinho entram, para que uma escrita interceptada não possa
  * ter o corpo trocado nem ser aplicada a outro carrinho.
+ * v3 (4b, fatia 3b): a `Idempotency-Key` também entra, para a chave de uma tentativa de checkout
+ * não poder ser trocada no caminho.
  */
 export function textoAssinaturaVitrine(partes: PartesAssinaturaVitrine): string {
   const lista = [
@@ -53,11 +59,12 @@ export function textoAssinaturaVitrine(partes: PartesAssinaturaVitrine): string 
     partes.ip,
     partes.corpo,
     partes.carrinho,
+    partes.idempotencia,
   ];
   if (lista.some((parte) => /[\r\n]/.test(parte))) {
     throw new Error('Parte da assinatura da vitrine com quebra de linha.');
   }
-  return ['vitrine-v2', ...lista].join('\n');
+  return ['vitrine-v3', ...lista].join('\n');
 }
 
 /**

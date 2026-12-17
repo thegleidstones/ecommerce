@@ -199,7 +199,16 @@ describe('pedidos: criação', () => {
       ),
     ).then((ps) => ps.map((p) => p.numero).sort((a, b) => a - b));
     expect(new Set(numeros).size).toBe(8);
-    expect(numeros.at(-1)! - numeros[0]!).toBe(7);
+    // Sem buraco nem repetição no intervalo. Outros arquivos (o checkout) criam pedidos da mesma
+    // loja ao mesmo tempo, então o intervalo pode ter números além destes 8.
+    const noIntervalo = await naLoja(poolApp, A, (cliente) =>
+      cliente.query<{ total: string; distintos: string }>(
+        'select count(*) as total, count(distinct numero) as distintos from pedidos where numero between $1 and $2',
+        [numeros[0], numeros.at(-1)],
+      ),
+    );
+    const esperado = String(numeros.at(-1)! - numeros[0]! + 1);
+    expect(noIntervalo.rows[0]).toEqual({ total: esperado, distintos: esperado });
 
     // A numeração da B é independente da A.
     const vb = await variacaoComSaldo(B, 1);

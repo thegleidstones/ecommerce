@@ -2,10 +2,10 @@ import { slugSchema } from '@ecommerce/contratos';
 import { Botao, Imagem, Preco, SeletorGrade, SeloEsgotado } from '@ecommerce/ui';
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { exigirLoja, obterProduto } from '../../../lib/api-vitrine';
+import { exigirLoja, obterProduto } from '../../../../lib/api-vitrine';
 import { adicionarAoCarrinhoAcao } from '../../carrinho/acoes';
 import { mensagemDoErro } from '../../carrinho/erros';
-import { opcoesDaGrade, variacaoEmDestaque } from '../../../lib/grade';
+import { opcoesDaGrade, variacaoEmDestaque } from '../../../../lib/grade';
 
 interface Props {
   params: Promise<{ slug: string }>;

@@ -1,8 +1,8 @@
 import { caminhoDoLink } from '@ecommerce/contratos';
 import { Imagem } from '@ecommerce/ui';
 import Link from 'next/link';
-import { GradeProdutos } from '../componentes/cartao-produto';
-import { exigirLoja, listarProdutos } from '../lib/api-vitrine';
+import { GradeProdutos } from '../../componentes/cartao-produto';
+import { exigirLoja, listarProdutos } from '../../lib/api-vitrine';
 
 export default async function Inicio() {
   const contexto = await exigirLoja();

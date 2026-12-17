@@ -26,9 +26,10 @@ x-ambiente-api: &ambiente-api
   # loja para a API (obrigatória; gere como as demais em infra/.env).
   DOMINIO_LOJAS: lojas.localhost
   CHAVE_VITRINE: ${CHAVE_VITRINE:?defina CHAVE_VITRINE em infra/.env}
-  # Frete falso (valor fixo) até o adaptador real. A produção o recusa sem esta liberação, que só
-  # vale para este compose local.
+  # Frete falso (valor fixo) e verificador humano falso (lugar do Turnstile) até os adaptadores
+  # reais. A produção os recusa sem esta liberação, que só vale para este compose local.
   PROVEDOR_FRETE: fixo-falso
+  VERIFICADOR_HUMANO: falso
   PERMITIR_ADAPTADORES_FALSOS: sim
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.

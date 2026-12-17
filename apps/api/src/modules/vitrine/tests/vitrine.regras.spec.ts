@@ -51,6 +51,7 @@ describe('assinatura da vitrine', () => {
     ip: '203.0.113.7',
     corpo: RESUMO_CORPO_VAZIO,
     carrinho: '',
+    idempotencia: '',
   };
 
   it('confere o vetor fixo que a loja também testa (apps/loja/src/lib/assinatura.spec.ts)', () => {
@@ -63,9 +64,10 @@ describe('assinatura da vitrine', () => {
       ip: '0.0.0.0',
       corpo: RESUMO_CORPO_VAZIO,
       carrinho: '',
+      idempotencia: '',
     };
     expect(assinarVitrine(chaveDev, partes)).toBe(
-      'd3cf6cd96b3bb955631c86e722c836a5b8f83d1198d86f9ab2d3688f51ce6a1b',
+      'b43ca6f9021d0a17b0a809c7b8e49380cebf67f50d1ebfaeee91df829bc8eaee',
     );
   });
 
@@ -77,6 +79,7 @@ describe('assinatura da vitrine', () => {
       [CABECALHOS_VITRINE.assinatura]: assinatura,
     };
     if (partes.carrinho) c[CABECALHOS_VITRINE.carrinho] = partes.carrinho;
+    if (partes.idempotencia) c[CABECALHOS_VITRINE.idempotencia] = partes.idempotencia;
     return c;
   }
 
@@ -89,7 +92,12 @@ describe('assinatura da vitrine', () => {
   ) => conferirAssinaturaVitrine(chave, c, { metodo, caminho, corpo }, em);
 
   it('aceita a assinatura certa e devolve Host e IP', () => {
-    expect(conferir(cabecalhos())).toEqual({ host: base.host, ip: base.ip, carrinho: null });
+    expect(conferir(cabecalhos())).toEqual({
+      host: base.host,
+      ip: base.ip,
+      carrinho: null,
+      idempotencia: null,
+    });
   });
 
   it('confere o corpo exato e o token do carrinho', () => {
@@ -101,6 +109,7 @@ describe('assinatura da vitrine', () => {
       host: base.host,
       ip: base.ip,
       carrinho: token,
+      idempotencia: null,
     });
     // Corpo trocado, sem corpo, ou outro carrinho: recusado.
     const outroCorpo = Buffer.from('{"variacaoId":"x","quantidade":9}');
@@ -118,6 +127,36 @@ describe('assinatura da vitrine', () => {
     const semCarrinho = { ...c };
     delete semCarrinho[CABECALHOS_VITRINE.carrinho];
     expect(conferir(semCarrinho, base.caminho, 'POST', agora, corpo)).toBeNull();
+  });
+
+  it('confere a chave de idempotência (v3): fora da assinatura, trocada ou malformada, recusa', () => {
+    const chaveIdem = '0b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a';
+    const partes = { ...base, metodo: 'POST', idempotencia: chaveIdem };
+    const c = cabecalhos(partes);
+    expect(conferir(c, base.caminho, 'POST')).toEqual({
+      host: base.host,
+      ip: base.ip,
+      carrinho: null,
+      idempotencia: chaveIdem,
+    });
+    // Assinado sem a chave e enviado com ela (ou o contrário): recusado.
+    const semChave = cabecalhos({ ...base, metodo: 'POST' });
+    expect(
+      conferir({ ...semChave, [CABECALHOS_VITRINE.idempotencia]: chaveIdem }, base.caminho, 'POST'),
+    ).toBeNull();
+    const semCabecalho = { ...c };
+    delete semCabecalho[CABECALHOS_VITRINE.idempotencia];
+    expect(conferir(semCabecalho, base.caminho, 'POST')).toBeNull();
+    expect(
+      conferir(
+        { ...c, [CABECALHOS_VITRINE.idempotencia]: '1b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a' },
+        base.caminho,
+        'POST',
+      ),
+    ).toBeNull();
+    expect(
+      conferir(cabecalhos({ ...partes, idempotencia: 'nao-e-uuid' }), base.caminho, 'POST'),
+    ).toBeNull();
   });
 
   it('recusa token de carrinho fora do formato, mesmo assinado', () => {

@@ -2,9 +2,15 @@ import { slugSchema } from '@ecommerce/contratos';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { GradeProdutos } from '../../../componentes/cartao-produto';
-import { exigirLoja, listarCategorias, listarProdutos } from '../../../lib/api-vitrine';
-import { consultaDaUrl, linkDaLista, ORDENS, POR_PAGINA, ROTULOS_ORDEM } from '../../../lib/lista';
+import { GradeProdutos } from '../../../../componentes/cartao-produto';
+import { exigirLoja, listarCategorias, listarProdutos } from '../../../../lib/api-vitrine';
+import {
+  consultaDaUrl,
+  linkDaLista,
+  ORDENS,
+  POR_PAGINA,
+  ROTULOS_ORDEM,
+} from '../../../../lib/lista';
 
 interface Props {
   params: Promise<{ slug: string }>;

@@ -4,15 +4,12 @@ import {
   Controller,
   Get,
   Header,
-  Headers,
   HttpCode,
   Param,
   Post,
   Res,
 } from '@nestjs/common';
 import {
-  CABECALHO_IDEMPOTENCIA,
-  chaveIdempotenciaSchema,
   checkoutEntradaSchema,
   cotacaoFreteEntradaSchema,
   type CheckoutEntrada,
@@ -24,6 +21,7 @@ import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
 import { AcessoVitrine } from './acesso-vitrine.js';
+import { ChaveIdempotencia } from './chave-idempotencia.js';
 import { CheckoutService } from './checkout.service.js';
 import { TokenCarrinho } from './token-carrinho.js';
 
@@ -47,14 +45,14 @@ export class CheckoutController {
   @Header('Cache-Control', 'no-store')
   async finalizar(
     @TokenCarrinho() token: string | null,
-    @Headers(CABECALHO_IDEMPOTENCIA) cabecalho: string | undefined,
+    @ChaveIdempotencia() chave: string | null,
     @Body(new ValidacaoZod(checkoutEntradaSchema)) entrada: CheckoutEntrada,
     @Res({ passthrough: true }) resposta: FastifyReply,
   ): Promise<PedidoResposta> {
-    const chave = chaveIdempotenciaSchema.safeParse(cabecalho);
-    if (!chave.success) throw new BadRequestException('Chave de idempotência ausente ou inválida.');
+    // A chave vem da assinatura (v3), com o formato já conferido: nunca do cabeçalho cru.
+    if (!chave) throw new BadRequestException('Chave de idempotência ausente.');
     // Em minúsculas, para o mesmo UUID não mudar de forma entre a gravação e a repetição.
-    const resultado = await this.checkout.finalizar(token, chave.data.toLowerCase(), entrada);
+    const resultado = await this.checkout.finalizar(token, chave.toLowerCase(), entrada);
     resposta.status(resultado.repetido ? 200 : 201);
     return resultado.pedido;
   }

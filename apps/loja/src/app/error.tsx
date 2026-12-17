@@ -1,14 +1,12 @@
 'use client';
 
-/** Falha ao falar com a API (fora do ar, resposta fora do contrato). Sem detalhes técnicos. */
+import { ErroPagina } from '../componentes/erro-pagina';
+
+/** Falha fora dos grupos (ou no layout de um deles): a raiz não tem `<main>`. */
 export default function Erro({ reset }: { error: Error; reset: () => void }) {
   return (
-    <section className="vazio">
-      <h1>Não foi possível carregar a página</h1>
-      <p>Tente de novo em instantes.</p>
-      <button type="button" className="ui-botao ui-botao--secundario" onClick={reset}>
-        Tentar de novo
-      </button>
-    </section>
+    <main id="conteudo" className="conteudo">
+      <ErroPagina reset={reset} />
+    </main>
   );
 }

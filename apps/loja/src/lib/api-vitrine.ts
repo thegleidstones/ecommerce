@@ -1,6 +1,11 @@
 import {
   CARRINHO_VAZIO,
   carrinhoVitrineSchema,
+  cotacaoFreteRespostaSchema,
+  pedidoRespostaSchema,
+  type CheckoutEntrada,
+  type CotacaoFreteResposta,
+  type PedidoResposta,
   listaCategoriasVitrineRespostaSchema,
   listaProdutosVitrineRespostaSchema,
   lojaVitrineSchema,
@@ -61,6 +66,7 @@ async function lerDaApi(host: string, caminhoComConsulta: string): Promise<unkno
     ip: IP_LEITURA_EM_CACHE,
     corpo: resumoCorpo(undefined),
     carrinho: '',
+    idempotencia: '',
   });
 
   let resposta: Response;
@@ -197,17 +203,25 @@ export const listarCategorias = cache(
 export type ResultadoCarrinho =
   { ok: true; carrinho: CarrinhoVitrine } | { ok: false; status: number };
 
+/** Resposta crua de uma chamada do comprador: o status e o corpo (JSON ou null). */
+export interface RespostaComprador {
+  status: number;
+  corpo: unknown;
+}
+
 /**
- * Chamada ao carrinho, nunca em cache: leva o IP real do cliente (limite de escrita por IP), o
- * token do carrinho e o corpo exato, tudo na assinatura.
+ * Chamada do comprador (carrinho, frete, checkout, pedido), nunca em cache: leva o IP real do
+ * cliente (limites por IP), o token do carrinho, o corpo exato e, no checkout, a Idempotency-Key,
+ * tudo na assinatura. Só a falha de rede vira exceção; o status fica para quem chamou.
  */
-async function chamarCarrinho(
+async function chamarComprador(
   contexto: ContextoLoja,
   metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   caminho: string,
   token: string | null,
   dados?: unknown,
-): Promise<ResultadoCarrinho> {
+  idempotencia?: string,
+): Promise<RespostaComprador> {
   const { API_URL_INTERNA, CHAVE_VITRINE, SALTOS_PROXY } = configuracao();
   const url = new URL(caminho, API_URL_INTERNA);
   const corpo = dados === undefined ? undefined : JSON.stringify(dados);
@@ -220,6 +234,7 @@ async function chamarCarrinho(
     ip,
     corpo: resumoCorpo(corpo),
     carrinho: token ?? '',
+    idempotencia: idempotencia ?? '',
   });
 
   let resposta: Response;
@@ -239,11 +254,29 @@ async function chamarCarrinho(
   } catch (erro) {
     throw new ErroVitrine(null, 'API da vitrine inacessível.', { cause: erro });
   }
-  if (resposta.ok)
-    return { ok: true, carrinho: carrinhoVitrineSchema.parse(await resposta.json()) };
-  // Erros esperados de quem compra (item esgotado, removido, limite): a página mostra o aviso.
-  if ([400, 404, 409, 429].includes(resposta.status)) return { ok: false, status: resposta.status };
-  throw new ErroVitrine(resposta.status, `API da vitrine respondeu ${resposta.status}.`);
+  const tipo = resposta.headers.get('content-type') ?? '';
+  const json: unknown = tipo.includes('application/json')
+    ? await resposta.json().catch(() => null)
+    : null;
+  return { status: resposta.status, corpo: json };
+}
+
+/** Erros esperados de quem compra (item esgotado, removido, limite): a página mostra o aviso. */
+const STATUS_ESPERADOS_CARRINHO = [400, 404, 409, 429];
+
+async function chamarCarrinho(
+  contexto: ContextoLoja,
+  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  caminho: string,
+  token: string | null,
+  dados?: unknown,
+): Promise<ResultadoCarrinho> {
+  const { status, corpo } = await chamarComprador(contexto, metodo, caminho, token, dados);
+  if (status >= 200 && status < 300) {
+    return { ok: true, carrinho: carrinhoVitrineSchema.parse(corpo) };
+  }
+  if (STATUS_ESPERADOS_CARRINHO.includes(status)) return { ok: false, status };
+  throw new ErroVitrine(status, `API da vitrine respondeu ${status}.`);
 }
 
 export async function lerCarrinho(
@@ -294,4 +327,53 @@ export function removerDoCarrinho(
     `/vitrine/carrinho/itens/${encodeURIComponent(variacaoId)}`,
     token,
   );
+}
+
+/** Cotação do frete do carrinho para um CEP (8 dígitos). null: carrinho vazio, limite ou recusa. */
+export async function cotarFrete(
+  contexto: ContextoLoja,
+  token: string,
+  cep: string,
+): Promise<CotacaoFreteResposta | null> {
+  const { status, corpo } = await chamarComprador(
+    contexto,
+    'POST',
+    '/vitrine/frete/cotacao',
+    token,
+    { cep },
+  );
+  if (status === 200) return cotacaoFreteRespostaSchema.parse(corpo);
+  if (STATUS_ESPERADOS_CARRINHO.includes(status)) return null;
+  throw new ErroVitrine(status, `API da vitrine respondeu ${status}.`);
+}
+
+/**
+ * POST /vitrine/checkout com a Idempotency-Key assinada. Devolve a resposta crua: quem chama a
+ * interpreta (`interpretarCheckout`). Falha de rede vira ErroVitrine (repetir com a mesma chave é
+ * seguro).
+ */
+export function finalizarCompra(
+  contexto: ContextoLoja,
+  token: string,
+  chaveIdempotencia: string,
+  entrada: CheckoutEntrada,
+): Promise<RespostaComprador> {
+  return chamarComprador(contexto, 'POST', '/vitrine/checkout', token, entrada, chaveIdempotencia);
+}
+
+/** Pedido do comprador, lido com o token do carrinho que o criou. 404: null. */
+export async function lerPedido(
+  contexto: ContextoLoja,
+  token: string,
+  pedidoId: string,
+): Promise<PedidoResposta | null> {
+  const { status, corpo } = await chamarComprador(
+    contexto,
+    'GET',
+    `/vitrine/pedidos/${encodeURIComponent(pedidoId)}`,
+    token,
+  );
+  if (status === 200) return pedidoRespostaSchema.parse(corpo);
+  if (status === 404 || status === 400) return null;
+  throw new ErroVitrine(status, `API da vitrine respondeu ${status}.`);
 }

@@ -295,7 +295,8 @@ describe('vitrine: carrinho', () => {
     }
     expect(ultimo).toBe(429);
     expect((await ler({ token: tokens[0]!, ip })).statusCode).toBe(200);
-  });
+    // Até 130 chamadas seguidas: com a suíte inteira em paralelo, passa dos 30 s padrão.
+  }, 90_000);
 
   it('limite de escritas por carrinho, mesmo trocando de IP: 429', async () => {
     const token = novoToken();

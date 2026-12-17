@@ -15,7 +15,8 @@ export function resumoCorpo(corpo: string | undefined): string {
 /**
  * Cabeçalhos assinados de uma chamada /vitrine (decisão 0005). Mesmo texto e mesmo HMAC-SHA256
  * que a API confere em assinatura-vitrine.ts. O caminho tem de ser exatamente o enviado, com a
- * query já codificada; o corpo, os bytes exatos enviados; o carrinho, o token do cabeçalho.
+ * query já codificada; o corpo, os bytes exatos enviados; o carrinho, o token do cabeçalho; a
+ * idempotência, a Idempotency-Key do checkout (v3).
  */
 export function cabecalhosAssinados(
   chave: Buffer,
@@ -30,5 +31,6 @@ export function cabecalhosAssinados(
     [CABECALHOS_VITRINE.momento]: partes.momento,
     [CABECALHOS_VITRINE.assinatura]: assinatura,
     ...(partes.carrinho ? { [CABECALHOS_VITRINE.carrinho]: partes.carrinho } : {}),
+    ...(partes.idempotencia ? { [CABECALHOS_VITRINE.idempotencia]: partes.idempotencia } : {}),
   };
 }

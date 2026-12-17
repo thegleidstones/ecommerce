@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CatalogoModule } from '../catalogo/catalogo.module.js';
 import { FreteModule } from '../frete/frete.module.js';
 import { PedidosModule } from '../pedidos/pedidos.module.js';
+import { VerificacaoHumanaModule } from '../verificacao-humana/verificacao-humana.module.js';
 import { CarrinhoController } from './carrinho.controller.js';
 import { CarrinhoService } from './carrinho.service.js';
 import { CheckoutController } from './checkout.controller.js';
@@ -18,7 +19,7 @@ import { VitrineService } from './vitrine.service.js';
  * Exporta a resolução para quem muda o status da loja (Master) invalidar o cache.
  */
 @Module({
-  imports: [CatalogoModule, PedidosModule, FreteModule],
+  imports: [CatalogoModule, PedidosModule, FreteModule, VerificacaoHumanaModule],
   controllers: [VitrineController, CarrinhoController, CheckoutController],
   providers: [
     ResolucaoLojaService,

@@ -43,6 +43,18 @@ Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbo
 | Um por carrinho | Trava no Redis (`tenant:<id>:checkout-trava:<resumo>`, 30 s) durante a criação; quem espera recebe o pedido da própria chave ou, depois de 5 s, 409 `em_andamento`. Depois saem do carrinho só as linhas compradas (duas tentativas). | Duas chaves em paralelo não viram dois pedidos, e um item posto em outra aba não some. |
 | Carrinho não limpo | Se o carrinho tem exatamente as linhas (variações e quantidades) do pedido mais recente dele que aguarda pagamento, **todas postas antes do pedido**, outra chave recebe 409 `ja_finalizado` com o `pedidoId`, e a limpeza é tentada de novo. Com outros itens, ou o mesmo item posto de novo depois da limpeza (linha nova), segue como compra nova. Todo envio, repetições incluídas, conta num teto alto por carrinho (100). | Uma falha do Redis depois do COMMIT não vira um segundo pedido com reservas em dobro. |
 
+### Fatia 3b: página de checkout na loja
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Assinatura v3 | O texto assinado pela loja (`vitrine-v3`) ganha a `Idempotency-Key` (vazia fora do checkout). A API confere o formato (UUID) e o checkout usa só a chave conferida (`@ChaveIdempotencia()`), nunca o cabeçalho cru. Vetor fixo no contrato, na loja e na API. | Fecha o achado baixo da 3a: a chave de uma tentativa não pode ser trocada no caminho. |
+| Verificador humano | Interface `VerificadorHumano` (`verificar(token, ip)`), escolhida por `VERIFICADOR_HUMANO`; por ora só `falso` (aprova tudo), recusado em produção sem `PERMITIR_ADAPTADORES_FALSOS=sim`. O checkout chama depois dos tetos e antes da trava; recusa dá 400 `motivo: verificacao_humana`. `verificacaoHumana` (opcional na entrada) fica **fora** do `hash_corpo`. | Lugar do Turnstile reservado sem script novo nem exceção na CSP. O token vale uma vez: dentro do hash, toda repetição com a mesma chave daria 422. |
+| Layout | Route groups: a raiz só tem o documento e as variáveis de `cssDoTema`; `(vitrine)` tem cabeçalho, rodapé e categorias; `(checkout)` (`/checkout` e `/pedido/[id]`) só a marca da loja. A CSP continua a mesma, sem exceções. | Nada além do necessário onde o comprador digita dados. |
+| Formulário | Server Actions com `useActionState`, funcionando sem JS; os campos voltam preenchidos quando há erro. A `Idempotency-Key` é um UUID gerado no servidor ao renderizar, num campo oculto com o `totalEsperadoCentavos`; nova chave só no 422. A loja vem do Host, o carrinho do cookie e o CEP do cookie: nada disso vem do formulário. | Duplo clique ou rede caída repetem a mesma chave e recebem o mesmo pedido. |
+| CEP | Cookie `HttpOnly` de 1 h (`__Host-checkout-cep` em produção), gravado por Server Action; nunca na URL. | URL vai para logs e para o `Referer`. |
+| Respostas | `interpretarCheckout` (`apps/loja/src/lib/checkout.ts`): 201/200 e 409 `ja_finalizado` → `/pedido/<id>` (id conferido pelo schema); `total_alterado` → novo total para confirmar; `sem_saldo` → `/carrinho?erro=sem_saldo`; `carrinho_vazio` → `/carrinho`; `em_andamento`, 429, 400 e 5xx → aviso com a mesma chave; 422 → nova chave. Corpo fora do contrato nunca redireciona. | Uma tabela só, testada. |
+| Cache | `Cache-Control: private, no-store` em `/carrinho`, `/checkout` e `/pedido` (`cachePrivado` no `proxy.ts`). | Páginas do comprador nunca em cache compartilhado. |
+
 ## Riscos aceitos
 
 - **Reserva sem expiração até a fatia 5:** quem troca de IP, carrinho e CPF consegue prender o estoque de uma loja. O checkout **não abre ao público** (3b em produção) antes da expiração das reservas e do Turnstile. Um teto de pedidos por loja fica para decidir com o teste de carga.
@@ -57,14 +69,22 @@ Data: 16/12/2026. Situação: **Em andamento**. As fatias 1 (publicador do outbo
 
 ## Pendências
 
-- **Fatia 3b:** incluir a `Idempotency-Key` no texto assinado pela loja (assinatura v3; hoje a chave viaja fora da assinatura, achado baixo). Também: página `/checkout` com CSP estrita e Turnstile. A loja mantém o cookie do carrinho depois da compra (é o que abre o pedido) e gera uma `Idempotency-Key` por tentativa.
+- **Turnstile real** (antes de abrir o checkout ao público): adaptador que confere o token na API da Cloudflare, o widget na página (exige liberar `challenges.cloudflare.com` em `script-src` e `frame-src` só no grupo `(checkout)`, decisão a registrar) e a troca de `PERMITIR_ADAPTADORES_FALSOS` por uma liberação por adaptador. A conferência do token é síncrona por natureza (não dá para enfileirar): registrar como exceção à regra de terceiros em fila, com tempo limite curto. O adaptador real **recusa token ausente** (`null`), com teste: hoje o campo é opcional só por causa do falso. Ele envia o IP do comprador à Cloudflare (`remoteip`): tratamento por terceiro a registrar com o jurídico (LGPD).
 - **Antes do pagamento real — abuso de reserva:** com várias redes /64 e CPFs gerados, um robô prende o estoque pelo prazo do pagamento. Decidir entre desafio anti-robô (Turnstile, previsto na 3b), teto de reservas ativas por loja e rede, ou reserva curta até o Pix ser gerado.
 - **Fatia de pagamento:** pagamento que chega com o pedido expirado ou cancelado (`TransicaoInvalidaError`) é desfecho, não falha para repetir: reabrir com nova reserva se houver saldo, ou estornar.
+- **Página do pedido sem dado pessoal:** enquanto o acesso for só pelo token do carrinho (cookie de 7 dias), `/pedido/[id]` não mostra e-mail, CPF, telefone nem endereço (num aparelho compartilhado, a próxima pessoa abre pelo histórico). Instruções de Pix ou endereço na página exigem antes um segundo fator (link por e-mail) ou cookie de pedido curto.
+- **Aviso de privacidade no checkout (jurídico):** o formulário coleta CPF, telefone e endereço; antes do lançamento, texto curto com a finalidade e link para a política de privacidade da loja (o lojista é o controlador). Texto e responsabilidade a definir com o jurídico.
+- **Adaptadores falsos fora de produção:** a recusa vale só com `NODE_ENV=production`, e o compose de réplicas fixa `PERMITIR_ADAPTADORES_FALSOS: sim`. Antes do primeiro ambiente com lojas reais: liberação por adaptador, e recusar os falsos quando `DOMINIO_LOJAS` não for local, qualquer que seja o `NODE_ENV`.
+- **`server-only` na loja:** marcar `lib/api-vitrine.ts`, `configuracao.ts`, `assinatura.ts`, `carrinho.ts` e `cep-checkout.ts` com `import 'server-only'` (precisa de um alias no Vitest), agora que há componente de cliente importando de `lib/`.
 - Retenção de `webhooks_recebidos` (partição ou limpeza por data, mantendo a deduplicação por outro meio; guardar só os campos necessários ou o hash do corpo) antes do volume real dos gateways.
 - Prazo de guarda e exclusão dos dados do cliente no pedido (LGPD, convivendo com a guarda fiscal): registrar com o jurídico. O atendimento a um pedido de eliminação exige rotina própria (grant específico e auditoria): o papel `app` não altera os dados do cliente.
 - Tela de problemas do outbox no Master, com prazo de limpeza de `eventos-problema` e conciliação com os `failed` de `eventos`.
 - Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (fatia 5, com a rota de suspensão).
 - `LoggerPino` descarta o texto da mensagem quando o primeiro argumento é um objeto (padrão antigo, achado baixo da revisão da fatia 1).
+
+## Revisão de segurança da fatia 3b (16/12/2026)
+
+`seguranca-revisor`: nada crítico, alto ou médio. Dos baixos, corrigidos: `idempotency-key` e `verificacaoHumana` no `redact` do logger (com teste), o comentário do formulário (a chave volta pelo navegador e é protegida pelo hash com o carrinho, não por ser do servidor) e o teste de que a repetição não chama o verificador. Registrados nas pendências: página do pedido sem dado pessoal, aviso de privacidade, adaptadores falsos fora de produção, `server-only` e, no item do Turnstile real, a recusa do token ausente (`null`) e o envio do IP à Cloudflare (LGPD).
 
 ## Revisão de segurança da fatia 3a (16/12/2026)
 

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { configuracao, origemImagens } from './lib/configuracao';
-import { gerarNonce, montarCsp } from './lib/csp';
+import { cachePrivado, gerarNonce, montarCsp } from './lib/csp';
 
 /**
  * Antes de cada página: nonce novo e CSP estrita (decisão 0005). O nonce torna toda página
@@ -34,7 +34,7 @@ export function proxy(requisicao: NextRequest) {
     // lojas é compartilhado com outros serviços, e isso fica decidido na borda.
     resposta.headers.set('Strict-Transport-Security', 'max-age=31536000');
   }
-  if (requisicao.nextUrl.pathname.startsWith('/carrinho')) {
+  if (cachePrivado(requisicao.nextUrl.pathname)) {
     resposta.headers.set('Cache-Control', 'private, no-store');
   }
   return resposta;

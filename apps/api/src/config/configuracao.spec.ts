@@ -81,6 +81,22 @@ describe('carregarConfiguracao: adaptadores falsos', () => {
     expect(mensagem).not.toContain('PROVEDOR_FRETE');
   });
 
+  it('recusa o verificador humano falso em produção, a não ser com a liberação explícita', () => {
+    expect(() => carregarConfiguracao({ ...BASE, NODE_ENV: 'production' })).toThrow(
+      /VERIFICADOR_HUMANO: adaptador de teste em produção/,
+    );
+    let mensagem = '';
+    try {
+      carregarConfiguracao({ ...BASE, NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' });
+    } catch (erro) {
+      mensagem = (erro as Error).message;
+    }
+    expect(mensagem).not.toContain('VERIFICADOR_HUMANO');
+    expect(carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).VERIFICADOR_HUMANO).toBe(
+      'falso',
+    );
+  });
+
   it('fora de produção, o frete falso é o padrão', () => {
     expect(carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).PROVEDOR_FRETE).toBe(
       'fixo-falso',

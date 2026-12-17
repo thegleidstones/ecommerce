@@ -104,6 +104,8 @@ export const configuracaoSchema = z.object({
   FRETE_FIXO_CENTAVOS: z.coerce.number().int().min(0).max(1_000_000).default(2_000),
   /** Adaptador de frete. Por enquanto só o falso, que a produção recusa (ver abaixo). */
   PROVEDOR_FRETE: z.enum(['fixo-falso']).default('fixo-falso'),
+  /** Desafio anti-robô do checkout. Por enquanto só o falso (aprova tudo), que a produção recusa. */
+  VERIFICADOR_HUMANO: z.enum(['falso']).default('falso'),
   /**
    * "sim" libera os adaptadores falsos com NODE_ENV=production. Só para o compose local de
    * réplicas; nunca num ambiente com lojas de verdade.
@@ -181,6 +183,13 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         ctx.addIssue({
           code: 'custom',
           path: ['PROVEDOR_FRETE'],
+          message: 'adaptador de teste em produção',
+        });
+      }
+      if (config.VERIFICADOR_HUMANO === 'falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['VERIFICADOR_HUMANO'],
           message: 'adaptador de teste em produção',
         });
       }

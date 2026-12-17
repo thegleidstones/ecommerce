@@ -1,3 +1,10 @@
+/** Páginas do comprador (carrinho, checkout e pedido): nunca em cache compartilhado. */
+const PRIVADAS = /^\/(?:carrinho|checkout|pedido)(?:\/|$)/;
+
+export function cachePrivado(caminho: string): boolean {
+  return PRIVADAS.test(caminho);
+}
+
 /** Nonce novo por requisição: 16 bytes aleatórios em base64. */
 export function gerarNonce(): string {
   const bytes = new Uint8Array(16);

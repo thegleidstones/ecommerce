@@ -10,13 +10,21 @@ const partes = {
   ip: '203.0.113.7',
   corpo: RESUMO_CORPO_VAZIO,
   carrinho: '',
+  idempotencia: '',
 };
 
 describe('contrato da vitrine', () => {
   it('monta o texto assinado com versão e método em maiúsculas', () => {
     expect(textoAssinaturaVitrine(partes)).toBe(
-      `vitrine-v2\n1797400000000\nGET\n/vitrine/loja\naurora.lojas.teste\n203.0.113.7\n${RESUMO_CORPO_VAZIO}\n`,
+      `vitrine-v3\n1797400000000\nGET\n/vitrine/loja\naurora.lojas.teste\n203.0.113.7\n${RESUMO_CORPO_VAZIO}\n\n`,
     );
+  });
+
+  it('a chave de idempotência entra no texto (v3)', () => {
+    const base = textoAssinaturaVitrine(partes);
+    const chave = '0b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a';
+    expect(textoAssinaturaVitrine({ ...partes, idempotencia: chave })).toBe(`${base}${chave}`);
+    expect(() => textoAssinaturaVitrine({ ...partes, idempotencia: 'a\nb' })).toThrow();
   });
 
   it('corpo e carrinho entram no texto (trocar um deles muda a assinatura)', () => {

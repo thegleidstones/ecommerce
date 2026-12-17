@@ -12,6 +12,10 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
+import {
+  VERIFICADOR_HUMANO,
+  type VerificadorHumano,
+} from '../../src/modules/verificacao-humana/verificador-humano.js';
 import { CarrinhoService } from '../../src/modules/vitrine/carrinho.service.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
@@ -79,9 +83,14 @@ function chamar(
     method: metodo,
     url: caminho,
     headers: {
-      ...comoVitrine(host, metodo, caminho, { corpo: texto, carrinho: token, ip, momento }),
+      ...comoVitrine(host, metodo, caminho, {
+        corpo: texto,
+        carrinho: token,
+        ip,
+        momento,
+        idempotencia: chave,
+      }),
       ...(texto ? { 'content-type': 'application/json' } : {}),
-      ...(chave ? { [CABECALHO_IDEMPOTENCIA]: chave } : {}),
     },
     ...(texto ? { payload: texto } : {}),
   });
@@ -231,6 +240,81 @@ describe('vitrine: frete e checkout', () => {
     const outro = await carrinhoCom(variacaoId);
     expect((await finalizar(corpo, { token: outro, chave })).statusCode).toBe(422);
     expect(await pedidosDaVariacao(variacaoId)).toHaveLength(1);
+  });
+
+  it('chave de idempotência fora da assinatura ou trocada depois de assinar: 401', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const texto = JSON.stringify(corpoCheckout(PRECO + FRETE));
+    const caminho = '/vitrine/checkout';
+    const enviar = (cabecalhos: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: caminho,
+        headers: { ...cabecalhos, 'content-type': 'application/json' },
+        payload: texto,
+        remoteAddress: ipAleatorio(),
+      });
+    // Assinada sem a chave (como a v2) e enviada com ela.
+    const semChave = comoVitrine(AURORA, 'POST', caminho, { corpo: texto, carrinho: token });
+    expect((await enviar({ ...semChave, [CABECALHO_IDEMPOTENCIA]: randomUUID() })).statusCode).toBe(
+      401,
+    );
+    // Assinada com uma chave e enviada com outra.
+    const assinada = comoVitrine(AURORA, 'POST', caminho, {
+      corpo: texto,
+      carrinho: token,
+      idempotencia: randomUUID(),
+      momento: Date.now() + 1,
+    });
+    expect((await enviar({ ...assinada, [CABECALHO_IDEMPOTENCIA]: randomUUID() })).statusCode).toBe(
+      401,
+    );
+    expect(await pedidosDaVariacao(variacaoId)).toEqual([]);
+  });
+
+  it('a repetição com outro token de verificação devolve o mesmo pedido (não 422)', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const corpo = corpoCheckout(PRECO + FRETE);
+    const chave = randomUUID();
+    const primeiro = pedidoDe(
+      await finalizar({ ...corpo, verificacaoHumana: 'token-1' }, { token, chave }),
+    );
+    // A repetição devolve o pedido sem pedir outro desafio (o token vale uma vez só).
+    const verificador = app.get<VerificadorHumano>(VERIFICADOR_HUMANO);
+    const espiao = vi.spyOn(verificador, 'verificar');
+    try {
+      const repetido = await finalizar(
+        { ...corpo, verificacaoHumana: 'token-2' },
+        { token, chave },
+      );
+      expect(pedidoDe(repetido, 200).id).toBe(primeiro.id);
+      expect(espiao).not.toHaveBeenCalled();
+    } finally {
+      espiao.mockRestore();
+    }
+    expect(await pedidosDaVariacao(variacaoId)).toHaveLength(1);
+  });
+
+  it('verificação humana recusada: 400 e nada é criado', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const verificador = app.get<VerificadorHumano>(VERIFICADOR_HUMANO);
+    const espiao = vi.spyOn(verificador, 'verificar').mockResolvedValueOnce(false);
+    try {
+      const resposta = await finalizar(
+        { ...corpoCheckout(PRECO + FRETE), verificacaoHumana: 'token-recusado' },
+        { token },
+      );
+      expect(resposta.statusCode).toBe(400);
+      expect(resposta.json()).toMatchObject({ motivo: 'verificacao_humana' });
+      expect(espiao).toHaveBeenCalledWith('token-recusado', expect.any(String));
+    } finally {
+      espiao.mockRestore();
+    }
+    expect(await pedidosDaVariacao(variacaoId)).toEqual([]);
+    expect(await itensNoCarrinho(token)).toBe(1);
   });
 
   it('saldo 1 e 10 compras simultâneas: exatamente 1 pedido, as outras sem saldo', async () => {

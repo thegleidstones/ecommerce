@@ -6,6 +6,7 @@ export const ERROS_CARRINHO = {
   indisponivel: 'Este produto não está mais disponível.',
   limite: 'Muitas alterações seguidas. Aguarde alguns minutos e tente de novo.',
   invalido: 'Não foi possível atualizar o carrinho.',
+  sem_saldo: 'Parte dos itens esgotou antes de finalizar. Ajuste o carrinho e tente de novo.',
 } as const;
 
 export type ErroCarrinho = keyof typeof ERROS_CARRINHO;

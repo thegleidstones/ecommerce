@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gerarNonce, montarCsp } from './csp';
+import { cachePrivado, gerarNonce, montarCsp } from './csp';
 
 describe('CSP da vitrine', () => {
   it('gera nonce novo a cada chamada, com 16 bytes', () => {
@@ -21,6 +21,15 @@ describe('CSP da vitrine', () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).not.toContain('unsafe-inline');
     expect(csp).not.toContain('unsafe-eval');
+  });
+
+  it('carrinho, checkout e pedido ficam fora de cache compartilhado; o resto não', () => {
+    for (const caminho of ['/carrinho', '/checkout', '/checkout/', '/pedido/abc', '/pedido']) {
+      expect(cachePrivado(caminho)).toBe(true);
+    }
+    for (const caminho of ['/', '/p/checkout', '/c/pedido', '/checkouts', '/pedidos']) {
+      expect(cachePrivado(caminho)).toBe(false);
+    }
   });
 
   it('em desenvolvimento libera só o eval do React', () => {

@@ -72,8 +72,84 @@ function multipart(campos: [string, string][]): { corpo: Buffer; tipo: string } 
   };
 }
 
-const atributo = (tag: string, nome: string) =>
-  new RegExp(`\\s${nome}="([^"]*)"`).exec(tag)?.[1] ?? null;
+/** Desfaz o escape de atributo do React (os campos ocultos das actions levam JSON). */
+const semEscape = (valor: string) =>
+  valor
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
+const atributo = (tag: string, nome: string) => {
+  const valor = new RegExp(`\\s${nome}="([^"]*)"`).exec(tag)?.[1];
+  return valor === undefined ? null : semEscape(valor);
+};
+
+/** Campos de um formulário da página (inputs com nome), como o navegador os enviaria. */
+function camposDoFormulario(html: string, classe: string): [string, string][] {
+  const formulario = new RegExp(`<form[^>]*${classe}[\\s\\S]*?</form>`).exec(html)?.[0] ?? '';
+  const campos: [string, string][] = [];
+  for (const entrada of formulario.match(/<input[^>]*>/g) ?? []) {
+    const nome = atributo(entrada, 'name');
+    if (!nome) continue;
+    const tipo = atributo(entrada, 'type');
+    if ((tipo === 'radio' || tipo === 'checkbox') && !/\schecked=?/.test(entrada)) continue;
+    campos.push([nome, atributo(entrada, 'value') ?? '']);
+  }
+  return campos;
+}
+
+/** CPF válido ao acaso: o teto por CPF da API sobrevive entre execuções. */
+function novoCpf(): string {
+  const d = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
+  for (const n of [9, 10]) {
+    const soma = d.reduce((s, x, i) => s + x * (n + 1 - i), 0);
+    d.push(((soma * 10) % 11) % 10);
+  }
+  return d.join('');
+}
+
+const primeiroCookie = (cabecalho: string | string[] | undefined) =>
+  String(Array.isArray(cabecalho) ? cabecalho[0] : (cabecalho ?? ''));
+
+/** CSP estrita: só o nonce, sem inline, eval ou origem de terceiros nos scripts. */
+function conferirCspEstrita(cabecalhos: Resposta['cabecalhos']) {
+  const csp = String(cabecalhos['content-security-policy']);
+  expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic';/);
+  expect(csp).toMatch(/style-src 'self' 'nonce-[A-Za-z0-9+/=]+';/);
+  expect(csp).toContain("form-action 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("connect-src 'self';");
+  expect(csp).not.toContain('unsafe-inline');
+  expect(csp).not.toContain('unsafe-eval');
+}
+
+/** Adiciona a calça da semente pelo formulário (sem JS) e devolve o cookie do carrinho. */
+async function adicionarCalca(): Promise<string> {
+  const pagina = await obter('aurora', '/p/calca-jeans-reta');
+  expect(pagina.status).toBe(200);
+  const formulario = /<form[^>]*produto__compra[\s\S]*?<\/form>/.exec(pagina.corpo)?.[0] ?? '';
+  const campos: [string, string][] = [];
+  let opcaoEscolhida = false;
+  for (const entrada of formulario.match(/<input[^>]*>/g) ?? []) {
+    const nome = atributo(entrada, 'name');
+    if (!nome) continue;
+    if (atributo(entrada, 'type') === 'radio') {
+      if (opcaoEscolhida || entrada.includes('disabled')) continue;
+      opcaoEscolhida = true;
+    }
+    campos.push([nome, atributo(entrada, 'value') ?? '']);
+  }
+  const { corpo, tipo } = multipart(campos);
+  const enviado = await obter('aurora', '/p/calca-jeans-reta', {
+    metodo: 'POST',
+    cabecalhos: { 'content-type': tipo, origin: `http://aurora.${new URL(base!).host}` },
+    corpo,
+  });
+  expect(enviado.status).toBe(303);
+  return primeiroCookie(enviado.cabecalhos['set-cookie']).split(';')[0]!;
+}
 
 describe.skipIf(!base)('loja em execução (réplicas atrás do proxy)', () => {
   it('saúde: pronto com o Redis ok em 10 requisições', async () => {
@@ -166,6 +242,81 @@ describe.skipIf(!base)('loja em execução (réplicas atrás do proxy)', () => {
     expect(outraLoja.corpo).toContain('Seu carrinho está vazio');
     // Várias idas à loja e à API (página, ação, 7 leituras): mais que o tempo padrão do teste.
   }, 30_000);
+
+  it('checkout sem JS: CEP em cookie, formulário cria o pedido, e a página do pedido abre nas réplicas', async () => {
+    const origem = `http://aurora.${new URL(base!).host}`;
+    const carrinho = await adicionarCalca();
+
+    const inicio = await obter('aurora', '/checkout', { cabecalhos: { cookie: carrinho } });
+    expect(inicio.status).toBe(200);
+    expect(inicio.cabecalhos['cache-control']).toBe('private, no-store');
+    conferirCspEstrita(inicio.cabecalhos);
+    // Layout mínimo: sem o menu de categorias da vitrine.
+    expect(inicio.corpo).not.toContain('cabecalho__nav');
+
+    // CEP: vai num cookie HttpOnly, nunca na URL.
+    const camposCep = camposDoFormulario(inicio.corpo, 'checkout__cep').map(
+      ([nome, valor]): [string, string] => [nome, nome === 'cep' ? '01310-100' : valor],
+    );
+    expect(camposCep.some(([nome]) => nome.startsWith('$ACTION_'))).toBe(true);
+    const cep = multipart(camposCep);
+    const comCep = await obter('aurora', '/checkout', {
+      metodo: 'POST',
+      cabecalhos: { 'content-type': cep.tipo, origin: origem, cookie: carrinho },
+      corpo: cep.corpo,
+    });
+    expect(comCep.status).toBe(303);
+    expect(comCep.cabecalhos.location).toBe('/checkout');
+    const cookieCep = primeiroCookie(comCep.cabecalhos['set-cookie']);
+    expect(cookieCep).toMatch(/^__Host-checkout-cep=01310100;/);
+    expect(cookieCep).toMatch(/HttpOnly/i);
+    expect(cookieCep).toMatch(/Secure/i);
+    const cookies = `${carrinho}; ${cookieCep.split(';')[0]}`;
+
+    const pagina = await obter('aurora', '/checkout', { cabecalhos: { cookie: cookies } });
+    expect(pagina.status).toBe(200);
+    expect(pagina.corpo).toContain('Calça Jeans Reta');
+    const dados: Record<string, string> = {
+      email: 'fumaca@exemplo.com',
+      nome: 'Teste Fumaça',
+      cpf: novoCpf(),
+      telefone: '11987654321',
+      logradouro: 'Av. Paulista',
+      numero: '1000',
+      bairro: 'Bela Vista',
+      cidade: 'São Paulo',
+    };
+    const campos = camposDoFormulario(pagina.corpo, 'checkout__formulario').map(
+      ([nome, valor]): [string, string] => [nome, dados[nome] ?? valor],
+    );
+    expect(campos.find(([nome]) => nome === 'chave')?.[1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(campos.find(([nome]) => nome === 'metodoPagamento')?.[1]).toBe('pix');
+    campos.push(['uf', 'SP']);
+    const compra = multipart(campos);
+    const enviado = await obter('aurora', '/checkout', {
+      metodo: 'POST',
+      cabecalhos: { 'content-type': compra.tipo, origin: origem, cookie: cookies },
+      corpo: compra.corpo,
+    });
+    // Em caso de falha, mostra só o aviso da página.
+    const avisos = enviado.corpo.match(/checkout__alerta[^<]*<[^<]*/g) ?? [];
+    expect(enviado.status, avisos.join(' | ')).toBe(303);
+    const destino = String(enviado.cabecalhos.location);
+    expect(destino).toMatch(/^\/pedido\/[0-9a-f-]{36}$/);
+
+    for (let i = 0; i < 4; i++) {
+      const pedido = await obter('aurora', destino, { cabecalhos: { cookie: carrinho } });
+      expect(pedido.status).toBe(200);
+      expect(pedido.cabecalhos['cache-control']).toBe('private, no-store');
+      conferirCspEstrita(pedido.cabecalhos);
+      expect(pedido.corpo).toContain('Aguardando pagamento');
+      expect(pedido.corpo).toContain('Calça Jeans Reta');
+      expect(pedido.corpo).not.toContain('fumaca@exemplo.com');
+    }
+    // Sem o cookie do carrinho, ou na outra loja: a mesma 404.
+    expect((await obter('aurora', destino)).status).toBe(404);
+    expect((await obter('brisa', destino, { cabecalhos: { cookie: carrinho } })).status).toBe(404);
+  }, 60_000);
 
   it('Server Action com Origin de outro endereço é recusada', async () => {
     const pagina = await obter('aurora', '/p/calca-jeans-reta');
