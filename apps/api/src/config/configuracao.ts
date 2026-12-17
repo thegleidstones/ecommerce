@@ -67,6 +67,13 @@ export const configuracaoSchema = z.object({
   OUTBOX_LOTE: z.coerce.number().int().min(1).max(1_000).default(100),
   OUTBOX_INTERVALO_MS: z.coerce.number().int().min(50).max(60_000).default(1_000),
   /**
+   * Expiração dos pedidos no worker (fatia 5): "desligado" só para testes e manutenção (os e2e
+   * chamam a varredura e os jobs direto). Intervalo da varredura e pedidos (ou cobranças) por lote.
+   */
+  EXPIRACAO_LIGADA: z.enum(['sim', 'nao']).default('sim'),
+  EXPIRACAO_INTERVALO_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  EXPIRACAO_LOTE: z.coerce.number().int().min(1).max(1_000).default(200),
+  /**
    * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
    * Cifra o segredo do TOTP da equipe. Obrigatória na API. Troca pelo KMS quando a nuvem for decidida.
    */

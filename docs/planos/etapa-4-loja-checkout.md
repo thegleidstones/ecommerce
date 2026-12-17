@@ -233,6 +233,7 @@ Decisão 0005, semente com tema para Aurora e Brisa, `seguranca-revisor` e fuma�
 - Tarefa agendada no worker (repetível no BullMQ, com lock) a cada minuto: pega as reservas vencidas, **consulta o provedor antes de liberar** e então libera (pedido → `expirado`, evento `pedido.expirado`).
 - Pagamento que chega depois da expiração: tenta reservar de novo. Sem saldo, marca divergência para estorno manual (registrar em `docs/` como pendência de conciliação).
 - ~~Consumidor de `produto.*`, `estoque.alterado` e `tema.publicado` → apaga `tenant:<id>:vitrine`~~ (feito na fatia 1; a revalidação por rota HMAC e tags saiu na 4.2). Falta: suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` dos endereços envolvidos.
+- **Feito (17/12/2026), só expiração, pagamento tardio e reconsulta:** plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. Migração `0017_expiracao_pedidos` (papel `varredor_pedidos` e funções que listam só loja e id), fila `tarefas` com job scheduler do BullMQ no worker, expiração que consulta o provedor antes, `expirado → pago` com nova reserva e `pagamento.divergente` `sem_saldo`, e reconsulta das cobranças pendentes de pedidos expirados nas últimas 24 h. A invalidação de `host:*` ficou para a rota de suspensão do Master. Detalhes na decisão 0006.
 
 ### Testes-chave da 4b
 - Concorrência: saldo 1 e 10 checkouts simultâneos → exatamente 1 pedido. Repetir com 2 réplicas da API.

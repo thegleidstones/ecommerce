@@ -15,6 +15,7 @@ import { POOL_LOGIN } from './pool-login.js';
 import { POOL_PLATAFORMA } from './pool-plataforma.js';
 import { POOL_SISTEMA } from './pool-sistema.js';
 import { ResolvedorAcesso } from './resolvedor-acesso.service.js';
+import { VarredorPedidos } from './varredor-pedidos.service.js';
 
 export { POOL_PG };
 
@@ -89,6 +90,7 @@ function provedores(servico: Servico): Provider[] {
     },
     BancoLoja,
     ResolvedorAcesso,
+    VarredorPedidos,
   ];
 }
 
@@ -99,7 +101,15 @@ export class BancoModule implements OnApplicationShutdown {
       module: BancoModule,
       global: true,
       providers: provedores(servico),
-      exports: [POOL_PG, POOL_PLATAFORMA, POOL_LOGIN, POOL_SISTEMA, BancoLoja, ResolvedorAcesso],
+      exports: [
+        POOL_PG,
+        POOL_PLATAFORMA,
+        POOL_LOGIN,
+        POOL_SISTEMA,
+        BancoLoja,
+        ResolvedorAcesso,
+        VarredorPedidos,
+      ],
     };
   }
 

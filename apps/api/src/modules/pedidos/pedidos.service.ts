@@ -308,19 +308,32 @@ export class PedidosService {
   }
 
   /**
-   * Muda o status (único caminho, regras em transicoes-pedido.ts). Trava o pedido, baixa ou libera
-   * as reservas e grava `pedido.<status>`. Mesmo status de novo devolve false (consumidor repetido);
-   * transição proibida lança TransicaoInvalidaError; pedido inexistente devolve null.
+   * Muda o status (único caminho, regras em transicoes-pedido.ts). Trava o pedido, baixa, libera ou
+   * refaz as reservas e grava `pedido.<status>`. Mesmo status de novo devolve false (consumidor
+   * repetido); transição proibida lança TransicaoInvalidaError (antes de escrever); pedido
+   * inexistente na loja devolve null. Pagamento tardio sem saldo lança SemSaldoError depois de
+   * escrever: quem chama desfaz (transação ou savepoint).
    */
-  async transicionar(tx: Transacao, pedidoId: string, para: StatusPedido): Promise<boolean | null> {
-    const [pedido] = await tx.select().from(pedidos).where(eq(pedidos.id, pedidoId)).for('update');
+  async transicionar(
+    tx: Transacao,
+    tenantId: string,
+    pedidoId: string,
+    para: StatusPedido,
+  ): Promise<boolean | null> {
+    const [pedido] = await tx
+      .select()
+      .from(pedidos)
+      .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId)))
+      .for('update');
     if (!pedido) return null;
     const de = statusPedidoSchema.parse(pedido.status);
     if (de === para) return false;
     if (!transicaoPermitida(de, para)) throw new TransicaoInvalidaError(de, para);
 
-    const efeito = efeitoNasReservas(para);
-    if (efeito) {
+    const efeito = efeitoNasReservas(de, para);
+    if (efeito === 'reservar_e_baixar') {
+      await this.reservarEBaixar(tx, pedido);
+    } else if (efeito) {
       const reservas = await this.estoque.reservasDoPedido(tx, pedidoId);
       let mudaram = 0;
       for (const reserva of reservas) {
@@ -344,10 +357,44 @@ export class PedidosService {
         pagoEm: para === 'pago' ? sql`now()` : null,
         encerradoEm: para === 'expirado' || para === 'cancelado' ? sql`now()` : null,
       })
-      .where(eq(pedidos.id, pedidoId))
+      .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId)))
       .returning();
     await this.evento(tx, atualizado!, para);
     return true;
+  }
+
+  /**
+   * Pagamento tardio (fatia 5): as reservas do pedido expirado já foram liberadas. Reserva de novo
+   * cada item, em ordem de variação (a mesma trava da criação), e baixa na hora. Faltou saldo:
+   * SemSaldoError com as variações em falta (as reservas feitas até ali são desfeitas por quem chama).
+   */
+  private async reservarEBaixar(tx: Transacao, pedido: LinhaPedido): Promise<void> {
+    const itens = await tx
+      .select({ variacaoId: pedidoItens.variacaoId, quantidade: pedidoItens.quantidade })
+      .from(pedidoItens)
+      .where(and(eq(pedidoItens.tenantId, pedido.tenantId), eq(pedidoItens.pedidoId, pedido.id)))
+      .orderBy(asc(pedidoItens.variacaoId));
+    if (itens.length === 0) throw new ReservasInconsistentesError(pedido.id);
+
+    // A reserva nasce e é baixada na mesma transação: o prazo só cumpre o NOT NULL.
+    const expiraEm = new Date();
+    const novas: string[] = [];
+    const faltando: string[] = [];
+    for (const item of itens) {
+      const reserva = await this.estoque.criarReserva(tx, {
+        tenantId: pedido.tenantId,
+        pedidoId: pedido.id,
+        variacaoId: item.variacaoId,
+        quantidade: item.quantidade,
+        expiraEm,
+      });
+      if (reserva) novas.push(reserva.id);
+      else faltando.push(item.variacaoId);
+    }
+    if (faltando.length > 0) throw new SemSaldoError(faltando);
+    for (const id of novas) {
+      if (!(await this.estoque.baixar(tx, id))) throw new ReservasInconsistentesError(pedido.id);
+    }
   }
 
   /** Próximo número da loja. A linha do contador fica travada até o fim da transação. */

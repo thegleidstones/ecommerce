@@ -59,6 +59,9 @@ x-ambiente-worker: &ambiente-worker
   # API pela rede interna. O nome "api" chega a qualquer réplica.
   API_URL_INTERNA: http://api:3000
   CHAVE_HMAC: ${CHAVE_HMAC:?defina CHAVE_HMAC em infra/.env}
+  # Expiração dos pedidos (scheduler do BullMQ, uma varredura por intervalo com N workers).
+  EXPIRACAO_LIGADA: ${EXPIRACAO_LIGADA:-sim}
+  EXPIRACAO_INTERVALO_MS: ${EXPIRACAO_INTERVALO_MS:-60000}
 
 x-saude: &saude
   interval: 5s

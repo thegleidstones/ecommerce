@@ -193,3 +193,23 @@ describe('simulacaoPagamentoLiberada', () => {
     expect(carregarConfiguracao({ ...BASE }).PERMITIR_SIMULAR_PAGAMENTO).toBe('nao');
   });
 });
+
+describe('expiração dos pedidos', () => {
+  it('ligada por padrão, a cada 60 s, em lotes de 200; intervalo e lote com limites', () => {
+    const config = carregarConfiguracao({ ...BASE });
+    expect(config).toMatchObject({
+      EXPIRACAO_LIGADA: 'sim',
+      EXPIRACAO_INTERVALO_MS: 60_000,
+      EXPIRACAO_LOTE: 200,
+    });
+    expect(() => carregarConfiguracao({ ...BASE, EXPIRACAO_INTERVALO_MS: '10' })).toThrow(
+      /EXPIRACAO_INTERVALO_MS/,
+    );
+    expect(() => carregarConfiguracao({ ...BASE, EXPIRACAO_LOTE: '5000' })).toThrow(
+      /EXPIRACAO_LOTE/,
+    );
+    expect(() => carregarConfiguracao({ ...BASE, EXPIRACAO_LIGADA: 'talvez' })).toThrow(
+      /EXPIRACAO_LIGADA/,
+    );
+  });
+});

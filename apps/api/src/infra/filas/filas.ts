@@ -47,3 +47,25 @@ export type TipoJobImagem = 'processar' | 'expirar' | 'apagar';
 export function idJobImagem(tipo: TipoJobImagem, dados: DadosJobImagem): string {
   return `${tipo}_${dados.tenantId}_${dados.imagemId}_v${dados.versao}`;
 }
+
+/*
+ * Fila `tarefas` (fatia 5 da 4b): tarefas agendadas do worker. Um job scheduler do BullMQ
+ * (`varrer-expirados`) garante uma ocorrência por intervalo com N workers (é o lock); a varredura
+ * enfileira um job por pedido ou cobrança, com a loja nos dados e id determinístico. Mesma exceção
+ * das outras filas: as chaves são da plataforma, a loja vai nos dados de cada job.
+ */
+export const FILA_TAREFAS = Symbol('FILA_TAREFAS');
+export const NOME_FILA_TAREFAS = 'tarefas';
+
+export const TAREFA_VARRER_EXPIRADOS = 'varrer-expirados';
+export const TAREFA_EXPIRAR_PEDIDO = 'expirar-pedido';
+export const TAREFA_RECONSULTAR_COBRANCA = 'reconsultar-cobranca';
+
+export const dadosJobExpirarPedidoSchema = z.object({ tenantId: z.uuid(), pedidoId: z.uuid() });
+export type DadosJobExpirarPedido = z.infer<typeof dadosJobExpirarPedidoSchema>;
+
+export const dadosJobReconsultarCobrancaSchema = z.object({
+  tenantId: z.uuid(),
+  pagamentoId: z.uuid(),
+});
+export type DadosJobReconsultarCobranca = z.infer<typeof dadosJobReconsultarCobrancaSchema>;

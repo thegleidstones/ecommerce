@@ -10,16 +10,23 @@ describe('transições do pedido', () => {
     expect(transicaoPermitida('aguardando_pagamento', 'aguardando_pagamento')).toBe(false);
   });
 
-  it('status finais não saem do lugar', () => {
-    for (const de of ['pago', 'expirado', 'cancelado'] as const) {
+  it('expirado só volta para pago (pagamento tardio)', () => {
+    for (const para of STATUS_PEDIDO) {
+      expect(transicaoPermitida('expirado', para), para).toBe(para === 'pago');
+    }
+  });
+
+  it('pago e cancelado não saem do lugar', () => {
+    for (const de of ['pago', 'cancelado'] as const) {
       for (const para of STATUS_PEDIDO) expect(transicaoPermitida(de, para)).toBe(false);
     }
   });
 
-  it('pago baixa as reservas; expirado e cancelado liberam', () => {
-    expect(efeitoNasReservas('pago')).toBe('baixar');
-    expect(efeitoNasReservas('expirado')).toBe('liberar');
-    expect(efeitoNasReservas('cancelado')).toBe('liberar');
-    expect(efeitoNasReservas('aguardando_pagamento')).toBeNull();
+  it('pago baixa as reservas; a partir de expirado, reserva e baixa; expirado e cancelado liberam', () => {
+    expect(efeitoNasReservas('aguardando_pagamento', 'pago')).toBe('baixar');
+    expect(efeitoNasReservas('expirado', 'pago')).toBe('reservar_e_baixar');
+    expect(efeitoNasReservas('aguardando_pagamento', 'expirado')).toBe('liberar');
+    expect(efeitoNasReservas('aguardando_pagamento', 'cancelado')).toBe('liberar');
+    expect(efeitoNasReservas('pago', 'aguardando_pagamento')).toBeNull();
   });
 });

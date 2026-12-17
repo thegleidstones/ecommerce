@@ -87,9 +87,26 @@ Plano em `docs/planos/etapa-4b-fatia-4-pagamento.md` (seção 4b).
 | Página do pedido | `simulavel` no `pagamento` da resposta (só falso, `pendente`, com código, no prazo e pedido aguardando). A loja mostra o botão "Simular pagamento (teste)" (Server Action, sem JS: confere o UUID, loja do Host e token do cookie). Com `pago`, mostra "Pagamento confirmado" e o refresh para. | |
 | Pedidos no worker | `PedidosModule` deixou de importar o `CatalogoModule` (que tem rotas) e provê o próprio `EstoqueService` (sem estado), para o worker usá-lo sem controllers. | |
 
+### Fatia 5: expiração das reservas e pagamento tardio (17/12/2026)
+
+Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:vitrine:<host>` e `host:sub:*` ficou para a rota de suspensão do Master (decidido em 17/12/2026).
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Varredura entre lojas | Migração `0017_expiracao_pedidos`: papel novo `varredor_pedidos` (sem login, criado no `01-papeis.sh`), dono das funções `SECURITY DEFINER` `pedidos_a_expirar(limite)` (pedidos `aguardando_pagamento` com `expira_em <= now()`) e `cobrancas_a_reconsultar(limite)` (pagamentos `pendente` com id externo de pedidos expirados nas últimas 2 h). Devolvem só `(loja, id)`, até 1000, em rodízio entre lojas (`row_number()` por loja: o primeiro de cada loja, depois o segundo...), e `search_path = pg_catalog, public, pg_temp`. O papel lê só `id`, `tenant_id`, `status` e prazos de `pedidos` e `pagamentos` (políticas `FOR SELECT TO varredor_pedidos`); `EXECUTE` só para o `app`, pelo `VarredorPedidos` em `src/infra/banco`. Índices parciais `pedidos_aguardando_expira_idx` e `pedidos_expirados_encerrado_idx`. | Não usa o `sistema` (restrito ao publicador do outbox) nem o `resolvedor_acesso` (ganharia leitura de pedidos). Cada job relê tudo sob RLS na loja dele. |
+| Reserva de novo | O índice único `reservas_estoque_pedido_variacao_key` virou parcial (`status <> 'liberada'`): o pedido expirado ganha uma reserva nova ao lado da liberada. | O histórico da reserva liberada fica. |
+| Transições | `expirado → pago` passa a valer (só esse; `cancelado` continua final, porque o cancelamento é deliberado). `efeitoNasReservas(de, para)`: a partir de `expirado`, `reservar_e_baixar` (relê os itens em ordem de variação, `criarReserva` e `baixar`; sem saldo, `SemSaldoError` com as variações). `transicionar` recebe a loja e filtra por `tenant_id` (achado baixo da revisão 4b). | |
+| Confirmação reaproveitável | `ConfirmacaoPagamentoService.confirmarCobranca(loja, idExterno)` (núcleo extraído do consumidor de `pagamento.notificado`), usado também pela expiração. A passagem do pedido a `pago` roda num **savepoint**: `TransicaoInvalidaError` (cancelado) dá `pagamento.divergente` `pedido_encerrado`; `SemSaldoError` (expirado sem estoque) desfaz o savepoint, deixa o pagamento `aprovado` e grava `pagamento.divergente` `sem_saldo` (desfecho `divergente_sem_saldo`), para estorno manual. Com saldo, o pedido volta a `pago` com `pedido.pago` e `pagamento.aprovado`. | Reabrir com nova reserva (decidido em 17/12/2026); sem saldo, o dinheiro entrou e o estorno é manual. |
+| Tarefa agendada | Fila `tarefas` no worker (`PagamentosWorkerModule`): job scheduler do BullMQ `varrer-expirados` (`upsertJobScheduler`, a cada `EXPIRACAO_INTERVALO_MS`, padrão 60 s), que gera uma ocorrência por intervalo com N workers (é o lock). A varredura enfileira `expirar-pedido` (id `expirar_<pedido>`, removido ao concluir; esgotado, guardado por 5 min, que é a pausa até a próxima rodada) e `reconsultar-cobranca` (id `reconsultar_<pagamento>_<janela de 30 min>`, guardado até a janela acabar: no máximo uma consulta por cobrança a cada 30 min, até 4 em 2 h). Dados só com loja e ids. `EXPIRACAO_LIGADA=nao` (os e2e) não registra o scheduler nem consome a fila; `EXPIRACAO_LOTE` (200) por varredura. | Tarefa agendada só no worker, com lock; o BullMQ não duplica job cujo id ainda existe. |
+| Expirar um pedido | `ExpiracaoPedidosService.expirarPedido` (na loja do job): relê pedido e cobrança viva; não aguarda mais ou está no prazo, nada. Cobrança `pendente` com id externo do provedor ativo: `confirmarCobranca` fora de transação (paga, o pedido fica `pago`). Erro sobe e a fila repete: **não expira sem saber** até 1 h depois do prazo (`LIMITE_SEM_CONSULTA_MS`); depois disso expira assim mesmo (aviso no log), para um pedido que falha sempre não prender a reserva nem a varredura. Depois, numa transação, trava o pedido e, se ainda aguarda e venceu, `transicionar(..., 'expirado')`. O pagamento fica `pendente`: o Pix ainda pode ser pago, e a reconsulta (ou o webhook) cai no pagamento tardio. Cobrança de outro provedor (troca de provedor): expira sem consulta, com aviso no log. | Webhook perdido antes da expiração não vira pedido expirado com o dinheiro na conta. |
+| Reconsulta | `reconsultarCobranca(pagamento)`: só pagamento `pendente` com id externo do provedor ativo, na loja do job; chama `confirmarCobranca`. | Resolve o médio "webhook que nunca chega" da revisão 4b. |
+| Banco local existente | O `01-papeis.sh` só roda na primeira subida do volume. Num banco local criado antes, como superusuário: `CREATE ROLE varredor_pedidos NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB; GRANT varredor_pedidos TO migrador; GRANT USAGE ON SCHEMA public TO varredor_pedidos; ALTER DEFAULT PRIVILEGES FOR ROLE varredor_pedidos REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` e depois `db:migrate`. | Mesmo caso do `login_lojista` (decisão 0003). |
+
 ## Riscos aceitos
 
-- **Reserva sem expiração até a fatia 5:** quem troca de IP, carrinho e CPF consegue prender o estoque de uma loja. O checkout **não abre ao público** (3b em produção) antes da expiração das reservas e do Turnstile. Um teto de pedidos por loja fica para decidir com o teste de carga.
+- **Reserva até o fim do prazo (resolvido em parte na fatia 5):** as reservas expiram (Pix 30 min), mas dentro do prazo quem troca de IP, carrinho e CPF ainda prende o estoque de uma loja. O checkout **não abre ao público** (3b em produção) antes do Turnstile. Um teto de pedidos por loja fica para decidir com o teste de carga.
+- A varredura pega até `EXPIRACAO_LOTE` pedidos e cobranças por intervalo (até 12 mil pedidos por hora no padrão), em rodízio entre lojas. Acima disso a fila de vencidos cresce e a reserva dura mais que o prazo. Na reconsulta, os jobs já feitos na janela ocupam vaga no lote: com mais cobranças pendentes que o lote em 2 h, as mais antigas ficam sem reconsulta (saída: `reconsultado_em` em `pagamentos`). Medir no teste de carga.
+- Pagamento tardio sem saldo só vira `pagamento.divergente` (estorno manual); o comprador vê o pedido expirado e não é avisado até a conciliação e o e-mail transacional.
 - O teto por CPF confere antes e conta depois do pedido: compras em paralelo com o mesmo CPF em carrinhos diferentes podem passar um pouco de 5.
 - A migração 0015 cria `carrinho_resumo` `NOT NULL` sem valor padrão: num banco local com pedidos criados à mão (não havia rota antes dela), recrie o banco.
 
@@ -112,19 +129,33 @@ Plano em `docs/planos/etapa-4b-fatia-4-pagamento.md` (seção 4b).
 - Retenção de `webhooks_recebidos` (partição ou limpeza por data, mantendo a deduplicação por outro meio; guardar só os campos necessários ou o hash do corpo) antes do volume real dos gateways.
 - Prazo de guarda e exclusão dos dados do cliente no pedido (LGPD, convivendo com a guarda fiscal): registrar com o jurídico. O atendimento a um pedido de eliminação exige rotina própria (grant específico e auditoria): o papel `app` não altera os dados do cliente.
 - Tela de problemas do outbox no Master, com prazo de limpeza de `eventos-problema` e conciliação com os `failed` de `eventos`.
-- Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (fatia 5, com a rota de suspensão).
+- Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (com a rota de suspensão do Master; hoje o Master só cadastra e ativa).
 - `LoggerPino` descarta o texto da mensagem quando o primeiro argumento é um objeto (padrão antigo, achado baixo da revisão da fatia 1).
+
+## Revisão de segurança da fatia 5 (17/12/2026)
+
+Nada crítico nem alto. Corrigidos os três médios:
+- Um pedido cuja confirmação falha sempre voltava à fila a cada varredura (3 chamadas ao provedor por minuto, sem fim) e, sendo o mais antigo, ocupava o lote. Agora o job esgotado fica guardado 5 min (pausa entre rodadas) e, 1 h depois do prazo, o pedido expira sem consulta.
+- As funções de varredura passaram a fazer rodízio entre lojas: uma loja com muitos vencidos não atrasa a expiração das outras.
+- A reconsulta caiu de 24 h para 2 h depois da expiração (até 4 consultas por cobrança em vez de 48): o Pix vence antes da reserva, então o pagamento feito no prazo já aparece no provedor.
+
+Também aplicado: `pg_temp` por último no `search_path` das duas funções. Baixos registrados:
+- O `app` também é o papel da API, então uma injeção de SQL na API listaria `(loja, id)` de pedidos e pagamentos de todas as lojas (só UUIDs, sem dado pessoal). Papel de login próprio do worker para as funções, se o acesso entre lojas incomodar.
+- O savepoint é SQL fixo (`tx.execute(sql\`savepoint ...\`)`), sem parâmetro. O `tx.transaction` do Drizzle não serve aqui: a `Transacao` é um Drizzle sobre um cliente com `BEGIN` manual, e ele abriria outro `BEGIN` em vez de um savepoint.
+- `EstoqueService.reservasDoPedido` e o UPDATE de `estoque_saldos` filtram só por id (anteriores à fatia; dependem da RLS). Acrescentar `tenant_id` como defesa em profundidade.
+- A migração 0017 troca a constraint única de `reservas_estoque` por um índice parcial sem `CONCURRENTLY` (trava a tabela). Com volume em produção, fazer em duas etapas.
+- Banco local ou de staging criado antes da fatia precisa do papel `varredor_pedidos` (SQL na tabela da fatia 5).
 
 ## Revisão de segurança da fatia 4b (17/12/2026)
 
 Nada crítico nem alto. Corrigidos dois médios: a loja do caminho entra na assinatura do webhook falso (antes, um webhook válido reenviado para outra loja era gravado nela, embora a confirmação o descartasse); e a simulação em produção exige `PERMITIR_SIMULAR_PAGAMENTO=sim`, separada da liberação dos outros falsos. O terceiro médio vira pendência:
-- **Webhook que nunca chega (médio, pendente):** se o envio falha de vez (401 ou tentativas esgotadas), a cobrança fica paga no provedor e o pedido expira sem `pagamento.divergente`. Antes do gateway real: tarefa agendada no worker, com lock, que reconsulta as cobranças `pendente` de pedidos perto de expirar ou recém-expirados e reaproveita a confirmação. Provedores reais também perdem webhooks.
+- **Webhook que nunca chega (médio): resolvido na fatia 5.** A expiração consulta o provedor antes de expirar, e as cobranças `pendente` de pedidos expirados nas últimas 2 h são reconsultadas a cada 30 min (pagamento tardio).
 
 Baixos registrados:
 - A simulação confere o prazo numa transação e o falso marca a cobrança paga noutra, sem prazo próprio (`cobrancas_falsas` não tem vencimento): na borda do prazo sai um pagamento tardio, registrado como `pagamento.divergente`. Guardar `expira_em` no falso e recusar o vencido, se o ruído incomodar.
 - A rota `/webhooks/` é pública, sem limite por IP, e cada assinatura inválida gera um `warn`. Limite no proxy (ou `LimitesService`) e log por amostragem antes da produção.
 - Loja suspensa ou cancelada continua recebendo e confirmando webhooks (só a FK barra loja inexistente). Provável regra: aceitar e confirmar, porque o dinheiro entrou; decidir com a suspensão (fatia 5).
-- `PedidosService.transicionar` filtra só por `id` (anterior à fatia; depende da RLS). Acrescentar `tenant_id` como defesa em profundidade quando o método receber a loja.
+- `PedidosService.transicionar` filtrava só por `id`: **resolvido na fatia 5** (recebe a loja e filtra por `tenant_id`).
 
 ## Revisão de segurança da fatia 4a (17/12/2026)
 

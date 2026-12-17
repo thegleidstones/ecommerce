@@ -78,6 +78,14 @@ export const pedidos = pgTable(
     unique('pedidos_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     index('pedidos_tenant_criado_idx').on(t.tenantId, t.createdAt.desc()),
     index('pedidos_tenant_carrinho_idx').on(t.tenantId, t.carrinhoResumo),
+    // Varredura da expiração (fatia 5), entre lojas: só pela função pedidos_a_expirar.
+    index('pedidos_aguardando_expira_idx')
+      .on(t.expiraEm)
+      .where(sql`${t.status} = 'aguardando_pagamento'`),
+    // Reconsulta das cobranças de pedidos recém-expirados (função cobrancas_a_reconsultar).
+    index('pedidos_expirados_encerrado_idx')
+      .on(t.encerradoEm)
+      .where(sql`${t.status} = 'expirado'`),
     check('pedidos_numero_positivo', sql`${t.numero} >= 1`),
     check(
       'pedidos_status_valido',
@@ -152,7 +160,11 @@ export const reservasEstoque = pgTable(
     ...marcasDeTempo,
   },
   (t) => [
-    unique('reservas_estoque_pedido_variacao_key').on(t.tenantId, t.pedidoId, t.variacaoId),
+    // Uma reserva não liberada por item: o pagamento tardio (fatia 5) reserva de novo um pedido
+    // expirado, ao lado da reserva liberada.
+    uniqueIndex('reservas_estoque_pedido_variacao_key')
+      .on(t.tenantId, t.pedidoId, t.variacaoId)
+      .where(sql`${t.status} <> 'liberada'`),
     foreignKey({
       name: 'reservas_estoque_pedido_fk',
       columns: [t.tenantId, t.pedidoId],

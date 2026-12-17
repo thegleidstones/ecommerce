@@ -13,8 +13,8 @@ import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.
 import { CobrancaPedidoConsumidor } from './modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoConsumidor } from './modules/pagamentos/confirmacao-pagamento.consumidor.js';
 import { PagamentosModule } from './modules/pagamentos/pagamentos.module.js';
+import { PagamentosWorkerModule } from './modules/pagamentos/pagamentos-worker.module.js';
 import { WebhookFalsoConsumidor } from './modules/pagamentos/webhook-falso.consumidor.js';
-import { PedidosModule } from './modules/pedidos/pedidos.module.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
 import { InvalidacaoVitrineConsumidor } from './modules/vitrine/invalidacao-vitrine.consumidor.js';
 
@@ -38,6 +38,8 @@ export class WorkerModule {
         FilasModule,
         SaudeModule.registrar('worker'),
         CatalogoWorkerModule,
+        // Expiração dos pedidos (fila `tarefas`, scheduler com lock) e confirmação reaproveitável.
+        PagamentosWorkerModule,
         EventosWorkerModule.registrar(
           [
             InvalidacaoVitrineConsumidor,
@@ -45,7 +47,7 @@ export class WorkerModule {
             WebhookFalsoConsumidor,
             ConfirmacaoPagamentoConsumidor,
           ],
-          [PagamentosModule, PedidosModule],
+          [PagamentosModule, PagamentosWorkerModule],
         ),
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],

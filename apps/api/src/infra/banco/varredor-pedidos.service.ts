@@ -1,0 +1,40 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type pg from 'pg';
+import { POOL_PG } from './pool-app.js';
+
+export interface PedidoAExpirar {
+  tenantId: string;
+  pedidoId: string;
+}
+
+export interface CobrancaAReconsultar {
+  tenantId: string;
+  pagamentoId: string;
+}
+
+/**
+ * Varredura entre lojas da expiração (etapa 4b, fatia 5), antes de haver loja no contexto. Usa as
+ * funções SECURITY DEFINER pedidos_a_expirar e cobrancas_a_reconsultar (dono varredor_pedidos): o
+ * papel "app" não lê pedidos sem loja definida, e as funções devolvem só (loja, id). Cada job relê
+ * tudo sob RLS, na loja dele.
+ */
+@Injectable()
+export class VarredorPedidos {
+  constructor(@Inject(POOL_PG) private readonly pool: pg.Pool) {}
+
+  async pedidosAExpirar(limite: number): Promise<PedidoAExpirar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; pedido_id: string }>(
+      'select tenant_id, pedido_id from pedidos_a_expirar($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, pedidoId: r.pedido_id }));
+  }
+
+  async cobrancasAReconsultar(limite: number): Promise<CobrancaAReconsultar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; pagamento_id: string }>(
+      'select tenant_id, pagamento_id from cobrancas_a_reconsultar($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, pagamentoId: r.pagamento_id }));
+  }
+}

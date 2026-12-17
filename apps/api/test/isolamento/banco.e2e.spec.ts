@@ -16,6 +16,7 @@ const PAPEIS_APLICACAO = [
   'sistema',
   'login_lojista',
   'resolvedor_acesso',
+  'varredor_pedidos',
 ] as const;
 const PRIVILEGIOS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
 
@@ -217,6 +218,26 @@ describe('isolamento: estrutura do banco', () => {
     expect(resolvedor.map((r) => r.coluna)).toEqual(['email', 'id', 'nome']);
   });
 
+  it('privilégios de coluna: o varredor só lê ids, status e prazos de pedidos e pagamentos', async () => {
+    const esperado: Record<string, string[]> = {
+      pedidos: ['encerrado_em', 'expira_em', 'id', 'status', 'tenant_id'],
+      pagamentos: ['id', 'id_externo', 'pedido_id', 'status', 'tenant_id'],
+    };
+    const { rows } = await poolApp.query<{ tabela: string; coluna: string; privilegio: string }>(`
+      select c.relname as tabela, a.attname as coluna, p.privilegio
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+      cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p(privilegio)
+      where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
+        and has_column_privilege('varredor_pedidos', c.oid, a.attnum, p.privilegio)
+      order by c.relname, a.attname`);
+    expect(rows.filter((r) => r.privilegio !== 'SELECT')).toEqual([]);
+    const obtido: Record<string, string[]> = {};
+    for (const r of rows) (obtido[r.tabela] ??= []).push(r.coluna);
+    expect(obtido).toEqual(esperado);
+  });
+
   it('privilégios de coluna: nos pedidos, o app só altera status e marcas de encerramento', async () => {
     const esperado: Record<string, string[]> = {
       pedidos_numeracao: ['ultimo_numero'],
@@ -247,7 +268,7 @@ describe('isolamento: estrutura do banco', () => {
       select c.relname as particao, r.papel
       from pg_class c
       join pg_namespace n on n.oid = c.relnamespace
-      cross join unnest(array['app', 'plataforma', 'sistema', 'resolvedor_acesso']) r(papel)
+      cross join unnest(array['app', 'plataforma', 'sistema', 'resolvedor_acesso', 'varredor_pedidos']) r(papel)
       where n.nspname = 'public' and c.relispartition
         and (has_table_privilege(r.papel, c.oid, 'SELECT') or has_table_privilege(r.papel, c.oid, 'INSERT')
           or has_table_privilege(r.papel, c.oid, 'UPDATE') or has_table_privilege(r.papel, c.oid, 'DELETE'))`);
@@ -305,6 +326,7 @@ describe('isolamento: estrutura do banco', () => {
       .map((r) => `${r.funcao}:${r.papel}`)
       .sort();
     expect(executaveis).toEqual([
+      'cobrancas_a_reconsultar:app',
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
       'f_unaccent:app',
@@ -313,6 +335,7 @@ describe('isolamento: estrutura do banco', () => {
       'lojista_por_email:app',
       'lojista_por_id:login_lojista',
       'painel_lojas_do_usuario:login_lojista',
+      'pedidos_a_expirar:app',
       'registrar_auth_lojista:login_lojista',
       'registrar_negacao_lojista:app',
     ]);

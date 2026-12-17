@@ -273,7 +273,9 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     const pedidos = app.get(PedidosService, { strict: false });
     for (const status of ['expirado', 'cancelado'] as const) {
       const { pedido } = await pedidoPix();
-      await executarTransacao(pool, aurora.id, (tx) => pedidos.transicionar(tx, pedido.id, status));
+      await executarTransacao(pool, aurora.id, (tx) =>
+        pedidos.transicionar(tx, aurora.id, pedido.id, status),
+      );
       await entregar(eventoCriado(aurora.id, pedido.id));
       expect(await pagamentosDo(aurora.id, pedido.id), status).toHaveLength(0);
     }

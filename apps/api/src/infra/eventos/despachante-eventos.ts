@@ -82,7 +82,8 @@ export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplica
   }
 }
 
-function erroSaneado(erro: unknown): Error {
+/** Erro só com o resumo (sem mensagem do banco nem dados), com o mesmo nome. */
+export function erroSaneado(erro: unknown): Error {
   const resumo = resumoDoErro(erro);
   const saneado = new Error(
     Object.entries(resumo)

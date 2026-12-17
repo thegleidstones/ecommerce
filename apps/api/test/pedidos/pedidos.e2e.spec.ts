@@ -252,8 +252,8 @@ describe('pedidos: transições e reservas', () => {
 
   it('pago baixa a reserva (sai do reservado) e grava pedido.pago; repetir não duplica', async () => {
     const { v, pedido } = await pedidoReservado();
-    expect(await naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, 'pago'))).toBe(true);
-    expect(await naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, 'pago'))).toBe(false);
+    expect(await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago'))).toBe(true);
+    expect(await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago'))).toBe(false);
 
     expect(await saldo(A, v)).toEqual({ disponivel: 3, reservado: 0 });
     expect(await tiposMovimentacao(A, v)).toEqual(['reserva', 'baixa']);
@@ -268,20 +268,55 @@ describe('pedidos: transições e reservas', () => {
   it('expirado e cancelado devolvem ao disponível; repetir não duplica', async () => {
     for (const para of ['expirado', 'cancelado'] as const) {
       const { v, pedido } = await pedidoReservado();
-      await naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, para));
-      await naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, para));
+      await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, para));
+      await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, para));
       expect(await saldo(A, v)).toEqual({ disponivel: 5, reservado: 0 });
       expect(await tiposMovimentacao(A, v)).toEqual(['reserva', 'liberacao']);
     }
   });
 
-  it('pagamento sobre pedido expirado é transição inválida e não mexe no estoque', async () => {
+  it('pagamento sobre pedido cancelado é transição inválida e não mexe no estoque', async () => {
     const { v, pedido } = await pedidoReservado();
-    await naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, 'expirado'));
+    await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'cancelado'));
     await expect(
-      naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, 'pago')),
+      naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago')),
     ).rejects.toBeInstanceOf(TransicaoInvalidaError);
     expect(await saldo(A, v)).toEqual({ disponivel: 5, reservado: 0 });
+  });
+
+  it('pago a partir de expirado reserva de novo e baixa (fatia 5)', async () => {
+    const { v, pedido } = await pedidoReservado();
+    await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'expirado'));
+    expect(await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago'))).toBe(true);
+
+    expect(await saldo(A, v)).toEqual({ disponivel: 3, reservado: 0 });
+    // Reserva e baixa nascem na mesma transação (mesmo instante): a ordem entre elas não importa.
+    expect((await tiposMovimentacao(A, v)).sort()).toEqual(
+      ['baixa', 'liberacao', 'reserva', 'reserva'].sort(),
+    );
+    const reservas = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, pedido.id));
+    expect(reservas.map((r) => r.status).sort()).toEqual(['baixada', 'liberada']);
+    expect((await eventos(A, pedido.id)).map((e) => e.tipo)).toEqual([
+      'pedido.criado',
+      'pedido.expirado',
+      'pedido.pago',
+    ]);
+    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe('pago');
+  });
+
+  it('pago a partir de expirado sem saldo lança SemSaldoError e a transação desfaz tudo', async () => {
+    const { v, pedido } = await pedidoReservado(2);
+    await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'expirado'));
+    // Outro pedido leva quase tudo: sobra 1 de 5, e este precisa de 2.
+    await naLojaTx(A, (tx) => servico.criar(tx, novoPedido(A, [{ variacaoId: v, quantidade: 4 }])));
+
+    const erro = await naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago')).catch(
+      (e: unknown) => e,
+    );
+    expect(erro).toBeInstanceOf(SemSaldoError);
+    expect((erro as SemSaldoError).variacaoIds).toEqual([v]);
+    expect(await saldo(A, v)).toEqual({ disponivel: 1, reservado: 4 });
+    expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe('expirado');
   });
 
   it('liberar ou baixar reserva já encerrada não faz nada', async () => {
@@ -298,7 +333,7 @@ describe('pedidos: transições e reservas', () => {
     const [reserva] = await naLojaTx(A, (tx) => estoque.reservasDoPedido(tx, pedido.id));
     await naLojaTx(A, (tx) => estoque.liberar(tx, reserva!.id));
     await expect(
-      naLojaTx(A, (tx) => servico.transicionar(tx, pedido.id, 'pago')),
+      naLojaTx(A, (tx) => servico.transicionar(tx, A, pedido.id, 'pago')),
     ).rejects.toBeInstanceOf(ReservasInconsistentesError);
     expect((await naLojaTx(A, (tx) => servico.buscar(tx, pedido.id)))?.status).toBe(
       'aguardando_pagamento',
@@ -315,7 +350,9 @@ describe('pedidos: isolamento entre lojas', () => {
     );
 
     expect(await naLojaTx(B, (tx) => servico.buscar(tx, pedido.id))).toBeNull();
-    expect(await naLojaTx(B, (tx) => servico.transicionar(tx, pedido.id, 'cancelado'))).toBeNull();
+    expect(
+      await naLojaTx(B, (tx) => servico.transicionar(tx, B, pedido.id, 'cancelado')),
+    ).toBeNull();
     expect(await naLojaTx(B, (tx) => estoque.reservasDoPedido(tx, pedido.id))).toEqual([]);
 
     const afetadas = await naLoja(poolApp, B, async (c) => ({

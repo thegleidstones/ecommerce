@@ -20,6 +20,7 @@ import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
 import { CobrancaPedidoConsumidor } from '../../src/modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoConsumidor } from '../../src/modules/pagamentos/confirmacao-pagamento.consumidor.js';
+import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confirmacao-pagamento.service.js';
 import {
   assinarWebhookFalso,
   CABECALHO_ASSINATURA_FALSO,
@@ -276,7 +277,14 @@ const confirmar = async (tenantId: string, idExterno: string, alvo = confirmacao
 };
 
 const expirar = (tenantId: string, pedidoId: string) =>
-  executarTransacao(pool, tenantId, (tx) => pedidosService.transicionar(tx, pedidoId, 'expirado'));
+  executarTransacao(pool, tenantId, (tx) =>
+    pedidosService.transicionar(tx, tenantId, pedidoId, 'expirado'),
+  );
+
+const cancelar = (tenantId: string, pedidoId: string) =>
+  executarTransacao(pool, tenantId, (tx) =>
+    pedidosService.transicionar(tx, tenantId, pedidoId, 'cancelado'),
+  );
 
 beforeAll(async () => {
   app = await criarApp();
@@ -286,7 +294,10 @@ beforeAll(async () => {
   pedidosService = app.get(PedidosService, { strict: false });
   provedor = app.get(ProvedorPagamentoFalso, { strict: false });
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, provedor);
-  confirmacao = new ConfirmacaoPagamentoConsumidor(banco, contexto, pedidosService, provedor);
+  confirmacao = new ConfirmacaoPagamentoConsumidor(
+    contexto,
+    new ConfirmacaoPagamentoService(banco, pedidosService, provedor),
+  );
 });
 
 afterAll(async () => {
@@ -402,10 +413,8 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
       estornar: () => Promise.resolve(),
     };
     const consumidor = new ConfirmacaoPagamentoConsumidor(
-      banco,
       contexto,
-      pedidosService,
-      divergente,
+      new ConfirmacaoPagamentoService(banco, pedidosService, divergente),
     );
     expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
     expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
@@ -421,17 +430,18 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
     });
   });
 
-  it('pago depois de expirar: pagamento aprovado, pedido expirado e pagamento.divergente', async () => {
+  it('pago depois de cancelar: pagamento aprovado, pedido cancelado e pagamento.divergente', async () => {
     const { pedido, token, loja, idExterno, pagamentoId } = await pedidoCobrado();
     const dados = await simularEObterWebhook(loja, pedido.id, token, idExterno);
-    await expirar(loja.id, pedido.id);
+    await cancelar(loja.id, pedido.id);
     expect((await enviarWebhook(loja.id, dados)).statusCode).toBe(200);
 
-    // Desfecho, não falha: o job conclui e a repetição não refaz nada.
+    // Desfecho, não falha: o job conclui e a repetição não refaz nada. (Pago depois de expirar
+    // reabre o pedido: test/pedidos/expiracao.e2e.spec.ts.)
     expect(await confirmar(loja.id, idExterno)).toBe('divergente_pedido_encerrado');
     expect(await confirmar(loja.id, idExterno)).toBe('ja_aprovado');
 
-    expect((await lerPedido(loja, pedido.id, token)).status).toBe('expirado');
+    expect((await lerPedido(loja, pedido.id, token)).status).toBe('cancelado');
     expect((await pagamentoDo(loja.id, pedido.id))!.status).toBe('aprovado');
     const registros = await eventos(loja.id, 'pagamento.divergente', 'pagamentoId', pagamentoId);
     expect(registros.map((r) => r.dados.motivo)).toEqual(['pedido_encerrado']);
