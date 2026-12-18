@@ -10,12 +10,24 @@ export type MetodoCobranca = 'pix';
 /** Status normalizado de uma cobrança no provedor. */
 export type StatusCobranca = 'pendente' | 'pago' | 'cancelado' | 'estornado';
 
+/**
+ * Comprador da cobrança (etapa 5, fatia 3a): o Asaas exige cliente com nome e CPF. Só o mínimo
+ * (sem telefone nem endereço). Dado pessoal: nunca em log, evento, erro ou mensagem de exceção.
+ */
+export interface ClienteCobranca {
+  nome: string;
+  /** 11 dígitos, sem máscara (como no pedido). */
+  cpf: string;
+  email: string;
+}
+
 export interface NovaCobranca {
   /** Repetir a mesma chave devolve a mesma cobrança, nunca uma segunda. */
   chaveIdempotencia: string;
   valorCentavos: number;
   metodo: MetodoCobranca;
   expiraEm: Date;
+  cliente: ClienteCobranca;
 }
 
 export interface CobrancaCriada {

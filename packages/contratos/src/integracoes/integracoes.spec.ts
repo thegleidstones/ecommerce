@@ -3,6 +3,7 @@ import { checkoutConflitoSchema } from '../pedidos/checkout.js';
 import {
   conectarIntegracaoCorpoSchema,
   conectarIntegracaoSchema,
+  erroCodigoIntegracaoSchema,
   integracaoRespostaSchema,
 } from './integracoes.js';
 
@@ -35,6 +36,19 @@ describe('conectar integração', () => {
 describe('resposta da integração', () => {
   it('não tem campo de credencial', () => {
     expect(Object.keys(integracaoRespostaSchema.shape)).not.toContain('credenciais');
+  });
+
+  it('erroCodigo é um código normalizado, nunca texto livre', () => {
+    const valido = (codigo: string) => erroCodigoIntegracaoSchema.safeParse(codigo).success;
+    expect(valido('credenciais_ilegiveis')).toBe(true);
+    expect(valido('erro_desconhecido')).toBe(true);
+    expect(valido('a'.repeat(64))).toBe(true);
+    expect(valido('a'.repeat(66))).toBe(false);
+    expect(valido('')).toBe(false);
+    expect(valido('chave invalida')).toBe(false);
+    expect(valido('Chave_Invalida')).toBe(false);
+    expect(valido('<script>')).toBe(false);
+    expect(integracaoRespostaSchema.shape.erroCodigo.safeParse(null).success).toBe(true);
   });
 });
 

@@ -43,6 +43,9 @@ export const conectarIntegracaoCorpoSchema = z
   .default({});
 export type ConectarIntegracaoCorpo = z.infer<typeof conectarIntegracaoCorpoSchema>;
 
+/** Código normalizado de falha: minúsculas, dígitos e sublinhado (ex.: `credenciais_ilegiveis`). */
+export const erroCodigoIntegracaoSchema = z.string().regex(/^[a-z0-9_]{1,64}$/);
+
 /** Uma integração da loja, sem segredo. */
 export const integracaoRespostaSchema = z.object({
   categoria: categoriaIntegracaoSchema,
@@ -54,8 +57,11 @@ export const integracaoRespostaSchema = z.object({
   credencialDica: z.string().nullable(),
   ativa: z.boolean(),
   statusConexao: statusConexaoSchema,
-  /** Código normalizado da última falha do teste (nunca a resposta crua do provedor). */
-  erroCodigo: z.string().nullable(),
+  /**
+   * Código normalizado da última falha do teste (nunca a resposta crua do provedor). A tela mostra
+   * código desconhecido como erro genérico.
+   */
+  erroCodigo: erroCodigoIntegracaoSchema.nullable(),
   testadaEm: z.iso.datetime().nullable(),
   atualizadaEm: z.iso.datetime(),
 });

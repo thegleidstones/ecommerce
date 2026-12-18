@@ -10,7 +10,11 @@ import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
 import { validarBrCode } from './br-code.js';
 import { chaveCobranca } from './chave-cobranca.js';
-import { type CobrancaCriada, ErroProvedorPagamento } from './provedor-pagamento.js';
+import {
+  type ClienteCobranca,
+  type CobrancaCriada,
+  ErroProvedorPagamento,
+} from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /** Status de pagamento que ocupam o lugar da cobrança viva (índice pagamentos_pedido_vivo_key). */
@@ -31,6 +35,8 @@ interface CobrancaAPedir {
   chaveIdempotencia: string;
   valorCentavos: number;
   expiraEm: Date;
+  /** Lido do pedido sob RLS; só vai ao provedor (nunca a log nem a evento). */
+  cliente: ClienteCobranca;
 }
 
 /**
@@ -90,6 +96,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         valorCentavos: aPedir.valorCentavos,
         metodo: 'pix',
         expiraEm: aPedir.expiraEm,
+        cliente: aPedir.cliente,
       });
       // O código vai para o banco e para a página: fora do formato, é erro do provedor.
       if (!pixCopiaColaSchema.safeParse(criada.pixCopiaCola).success) {
@@ -134,6 +141,9 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         metodo: pedidos.metodoPagamento,
         totalCentavos: pedidos.totalCentavos,
         expiraEm: pedidos.expiraEm,
+        clienteNome: pedidos.clienteNome,
+        clienteCpf: pedidos.clienteCpf,
+        clienteEmail: pedidos.clienteEmail,
       })
       .from(pedidos)
       .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId)));
@@ -251,7 +261,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
 function paraPedir(
   pagamento: { id: string; provedor: string; chaveIdempotencia: string; valorCentavos: number },
   pedidoId: string,
-  pedido: { expiraEm: Date },
+  pedido: { expiraEm: Date; clienteNome: string; clienteCpf: string; clienteEmail: string },
 ): CobrancaAPedir {
   return {
     pagamentoId: pagamento.id,
@@ -261,5 +271,6 @@ function paraPedir(
     valorCentavos: pagamento.valorCentavos,
     // O Pix vence antes da reserva (FOLGA_PIX_MS).
     expiraEm: new Date(pedido.expiraEm.getTime() - FOLGA_PIX_MS),
+    cliente: { nome: pedido.clienteNome, cpf: pedido.clienteCpf, email: pedido.clienteEmail },
   };
 }

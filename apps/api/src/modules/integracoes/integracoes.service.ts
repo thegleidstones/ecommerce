@@ -10,6 +10,7 @@ import {
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
 import { COFRE_SEGREDOS, type CofreSegredos } from '../../infra/auth/cofre-segredos.js';
+import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { violouUnicidade } from '../../infra/banco/erros.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
@@ -49,6 +50,7 @@ export class IntegracoesService {
     private readonly contexto: ContextoRequisicao,
     private readonly fabricas: FabricasPagamento,
     @Inject(COFRE_SEGREDOS) private readonly cofre: CofreSegredos,
+    private readonly limites: LimitesService,
   ) {}
 
   async listar(): Promise<ListaIntegracoesResposta> {
@@ -129,11 +131,13 @@ export class IntegracoesService {
    * Pede o teste de conexão (terceiro só em fila): grava o pedido e o evento no outbox na mesma
    * transação. Fora de uma integração ativa, o status volta a `nao_testada` até o worker responder;
    * na ativa, o status anterior fica até o resultado (não some do checkout por um teste).
+   * Teto por loja e provedor antes da transação (429): cada teste é uma chamada ao provedor.
    */
   async testar(provedor: string): Promise<IntegracaoResposta> {
     // Provedor que não vale neste ambiente (o falso em produção): como se não existisse.
     if (!this.fabricas.fabrica(provedor)) throw naoEncontrada();
     const tenantId = this.contexto.tenantIdObrigatorio();
+    await this.limites.testeDeIntegracao(tenantId, provedor);
     return this.banco.transacao(async (tx) => {
       const atual = await this.travar(tx, tenantId, provedor);
       if (!atual) throw naoEncontrada();

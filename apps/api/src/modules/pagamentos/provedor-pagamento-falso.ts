@@ -128,6 +128,7 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     return Promise.resolve();
   }
 
+  /** O cliente da cobrança é ignorado: o falso não guarda dado pessoal. */
   async criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada> {
     if (!Number.isInteger(dados.valorCentavos) || dados.valorCentavos <= 0) {
       throw new ErroProvedorPagamento('valor_invalido', 'Valor da cobrança inválido.', false);

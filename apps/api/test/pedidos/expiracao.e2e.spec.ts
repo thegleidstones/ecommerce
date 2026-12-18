@@ -167,6 +167,7 @@ async function cobrar(tenantId: string, pedidoId: string, valorCentavos: number)
       valorCentavos,
       metodo: 'pix',
       expiraEm: new Date(),
+      cliente: { nome: 'Ana Souza', cpf: '52998224725', email: 'ana@exemplo.com' },
     }),
   );
   const [pagamento] = await naLojaTx(tenantId, (tx) =>

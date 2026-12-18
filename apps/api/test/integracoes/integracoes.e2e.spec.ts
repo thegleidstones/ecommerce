@@ -269,6 +269,20 @@ describe('integrações: rotas do painel', () => {
     ]);
   });
 
+  it('teto do teste: 10 pedidos por loja e provedor; o 11º é 429 sem evento; outra loja segue', async () => {
+    const [loja, outra] = [await novaLoja(), await novaLoja()];
+    await pedir('PUT', FALSO, loja, { payload: {} });
+    await pedir('PUT', FALSO, outra, { payload: {} });
+    for (let i = 0; i < 10; i++) {
+      expect((await pedir('POST', `${FALSO}/testar`, loja)).statusCode).toBe(202);
+    }
+    const barrado = await pedir('POST', `${FALSO}/testar`, loja);
+    expect(barrado.statusCode, barrado.body).toBe(429);
+    expect(await pedidosDeTeste(loja.id)).toHaveLength(10);
+    // Isolamento: o teto de uma loja não afeta a outra.
+    expect((await pedir('POST', `${FALSO}/testar`, outra)).statusCode).toBe(202);
+  });
+
   it('pedido de teste antigo (a integração mudou depois) é ignorado', async () => {
     const loja = await novaLoja();
     await pedir('PUT', FALSO, loja, { payload: {} });
@@ -491,6 +505,7 @@ describe('integrações: efeito no checkout e no webhook', () => {
           ),
         },
         payload: bruto,
+        remoteAddress: ipAleatorio(),
       });
     };
     expect((await enviar()).statusCode).toBe(404);

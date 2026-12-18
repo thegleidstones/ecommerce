@@ -5,11 +5,13 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { violouChaveEstrangeira } from '../../infra/banco/erros.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { webhooksRecebidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { ipDesconhecido, redeDoIp } from '../vitrine/rede-ip.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
@@ -24,6 +26,11 @@ type Cabecalhos = Readonly<Record<string, string | string[] | undefined>>;
  * depois de trocar de provedor) e, na loja do caminho, grava o webhook (deduplicado pelo id do evento no provedor) e o evento
  * `pagamento.notificado` na mesma transação. Nada do corpo é confiado: a confirmação consulta o
  * provedor antes de mudar o pedido. Nunca loga o corpo nem os cabeçalhos.
+ *
+ * Tetos antes do banco (etapa 5, fatia 3a; risco M2 da 0008): validar exige ler a integração da
+ * loja, então quem passou do teto de falhas por IP, ou inunda uma loja, recebe 429 sem consulta.
+ * A falha conta antes do banco e é descontada quando o webhook é aceito (200): qualquer recusa
+ * (404, 401, 400) fica contada, e uma rajada em paralelo não escapa do teto.
  */
 @Injectable()
 export class WebhooksPagamentoService {
@@ -33,6 +40,7 @@ export class WebhooksPagamentoService {
     private readonly provedores: ResolvedorProvedorPagamento,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
+    private readonly limites: LimitesService,
   ) {}
 
   /** true se o webhook foi gravado agora; false se repetido. */
@@ -42,12 +50,15 @@ export class WebhooksPagamentoService {
     cabecalhos: Cabecalhos,
     corpoBruto: Buffer | undefined,
   ): Promise<boolean> {
+    const atual = this.contexto.atual();
+    // IPv6 pela rede /64. Sem o IP (proxy mal configurado), só o teto da loja vale.
+    const ip = ipDesconhecido(atual?.ip) ? null : redeDoIp(atual.ip);
+    await this.limites.antesDoWebhook(tenantId, ip);
     if (!corpoBruto || corpoBruto.length === 0) {
       throw new BadRequestException('Corpo do webhook ausente.');
     }
-    const atual = this.contexto.atual();
     try {
-      return await this.contexto.executar(
+      const gravado = await this.contexto.executar(
         {
           requestId: atual?.requestId ?? null,
           tenantId,
@@ -61,6 +72,8 @@ export class WebhooksPagamentoService {
           return this.gravar(provedor, tenantId, cabecalhos, corpoBruto);
         },
       );
+      await this.limites.webhookAceito(ip);
+      return gravado;
     } catch (erro) {
       // Loja do caminho inexistente (FK de tenant_id).
       if (violouChaveEstrangeira(erro)) throw new NotFoundException();

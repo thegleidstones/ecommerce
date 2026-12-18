@@ -29,6 +29,7 @@ import {
 } from '../../src/modules/pagamentos/provedor-pagamento-falso.js';
 import {
   ErroProvedorPagamento,
+  type NovaCobranca,
   type ProvedorPagamento,
 } from '../../src/modules/pagamentos/provedor-pagamento.js';
 import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
@@ -291,6 +292,30 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     validarWebhook: () => null,
     testarConexao: () => Promise.resolve(),
     estornar: () => Promise.resolve(),
+  });
+
+  it('a cobrança leva ao provedor o cliente do pedido (nome, CPF e e-mail), sem levá-lo ao evento', async () => {
+    const { pedido, loja } = await pedidoPix();
+    const recebidas: NovaCobranca[] = [];
+    const espiao = provedorQue((dados) => {
+      recebidas.push(dados);
+      return provedor.criarCobranca(dados);
+    });
+    await entregar(
+      eventoCriado(loja.id, pedido.id),
+      new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(espiao)),
+    );
+
+    const [doPedido] = await consultar<{ nome: string; cpf: string; email: string }>(
+      loja.id,
+      'select cliente_nome as nome, cliente_cpf as cpf, cliente_email as email from pedidos where id = $1',
+      [pedido.id],
+    );
+    expect(recebidas).toHaveLength(1);
+    expect(recebidas[0]!.cliente).toEqual(doPedido);
+    expect(Object.keys(recebidas[0]!.cliente).sort()).toEqual(['cpf', 'email', 'nome']);
+    const [evento] = await eventosPagamentoDo(loja.id, pedido.id);
+    expect(JSON.stringify(evento!.dados)).not.toContain(doPedido!.cpf);
   });
 
   it('erro não repetível do provedor cancela o pagamento e vira UnrecoverableError, sem nova cobrança', async () => {

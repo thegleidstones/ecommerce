@@ -10,8 +10,9 @@ import {
 } from '@ecommerce/contratos';
 import { UnrecoverableError } from 'bullmq';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { carregarConfiguracao, type Configuracao } from '../../src/config/configuracao.js';
+import { LimitesService } from '../../src/infra/auth/limites.service.js';
 import { BancoLoja } from '../../src/infra/banco/banco-loja.service.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { executarTransacao } from '../../src/infra/banco/transacao.js';
@@ -32,6 +33,7 @@ import {
 import { FabricaPagamentoFalso } from '../../src/modules/pagamentos/fabrica-pagamento-falso.js';
 import type { ProvedorPagamento } from '../../src/modules/pagamentos/provedor-pagamento.js';
 import { WebhookFalsoConsumidor } from '../../src/modules/pagamentos/webhook-falso.consumidor.js';
+import { ResolvedorProvedorPagamento } from '../../src/modules/pagamentos/resolvedor-provedor-pagamento.js';
 import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
@@ -223,7 +225,14 @@ const paraJob = (tenantId: string, linha: LinhaEvento): DadosJobEvento => ({
 function enviarWebhook(
   tenantId: string,
   dados: { eventoId: string; idExterno: string },
-  opcoes: { agora?: number; assinatura?: string; chave?: Buffer; tenantAssinado?: string } = {},
+  opcoes: {
+    agora?: number;
+    assinatura?: string;
+    chave?: Buffer;
+    tenantAssinado?: string;
+    ip?: string;
+    provedor?: string;
+  } = {},
 ) {
   const bruto = JSON.stringify(dados);
   const assinatura =
@@ -236,9 +245,11 @@ function enviarWebhook(
     );
   return app.inject({
     method: 'POST',
-    url: `/webhooks/pagamentos/falso/${tenantId}`,
+    url: `/webhooks/pagamentos/${opcoes.provedor ?? 'falso'}/${tenantId}`,
     headers: { 'content-type': 'application/json', [CABECALHO_ASSINATURA_FALSO]: assinatura },
     payload: bruto,
+    // IP próprio por chamada: as falhas de um teste não somam no teto por IP dos outros.
+    remoteAddress: opcoes.ip ?? ipAleatorio(),
   });
 }
 
@@ -374,6 +385,7 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
         url: `/webhooks/pagamentos/falso/${aurora.id}`,
         headers: { 'content-type': 'application/json' },
         payload: JSON.stringify(dados),
+        remoteAddress: ipAleatorio(),
       }),
     ];
     for (const resposta of await Promise.all(casos)) {
@@ -391,8 +403,75 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
       url: '/webhooks/pagamentos/falso/nao-e-uuid',
       headers: { 'content-type': 'application/json' },
       payload: '{}',
+      remoteAddress: ipAleatorio(),
     });
     expect(malformado.statusCode).toBe(400);
+  });
+
+  it('provedor fora do contrato dá 404 (sem contar falha nem ler o banco)', async () => {
+    const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };
+    const espiao = vi.spyOn(app.get(ResolvedorProvedorPagamento, { strict: false }), 'daLoja');
+    try {
+      const resposta = await enviarWebhook(aurora.id, dados, { provedor: 'asaas' });
+      expect(resposta.statusCode).toBe(404);
+      expect(espiao).not.toHaveBeenCalled();
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  describe('tetos antes do banco (risco M2 da decisão 0008)', () => {
+    it('30 falhas do mesmo IP: o próximo webhook, mesmo válido, é 429 sem consulta ao banco; outro IP segue', async () => {
+      const ip = ipAleatorio();
+      const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };
+      // Varredura de lojas (404) e assinaturas erradas (401), as duas contam.
+      for (let i = 0; i < 15; i++) {
+        expect((await enviarWebhook(randomUUID(), dados, { ip })).statusCode).toBe(404);
+        expect(
+          (await enviarWebhook(aurora.id, dados, { ip, assinatura: 't=1,v1=00' })).statusCode,
+        ).toBe(401);
+      }
+
+      const { pedido, token, loja, idExterno } = await pedidoCobrado();
+      const valido = await simularEObterWebhook(loja, pedido.id, token, idExterno);
+      const espiao = vi.spyOn(app.get(ResolvedorProvedorPagamento, { strict: false }), 'daLoja');
+      try {
+        const barrado = await enviarWebhook(loja.id, valido, { ip });
+        expect(barrado.statusCode, barrado.body).toBe(429);
+        expect(espiao).not.toHaveBeenCalled();
+      } finally {
+        espiao.mockRestore();
+      }
+      expect(await webhooksCom(loja.id, valido.eventoId)).toHaveLength(0);
+      // O provedor legítimo, de outro IP, entrega normalmente.
+      expect((await enviarWebhook(loja.id, valido)).statusCode).toBe(200);
+    });
+
+    it('webhooks aceitos (inclusive repetidos) não contam como falha', async () => {
+      const ip = ipAleatorio();
+      const { pedido, token, loja, idExterno } = await pedidoCobrado();
+      const valido = await simularEObterWebhook(loja, pedido.id, token, idExterno);
+      for (let i = 0; i < 35; i++) {
+        expect((await enviarWebhook(loja.id, valido, { ip })).statusCode).toBe(200);
+      }
+    });
+
+    it('isolamento: a loja inundada por um IP recebe 429; a outra loja, do mesmo IP, não', async () => {
+      const ip = ipAleatorio();
+      const limites = app.get(LimitesService);
+      // Enche o teto da Aurora para esse IP direto no Redis (600 chamadas pela rota seriam lentas).
+      // Cada um como webhook aceito (conta e desconta a falha), como faria o provedor legítimo.
+      for (let i = 0; i < 600; i++) {
+        await limites.antesDoWebhook(aurora.id, ip);
+        await limites.webhookAceito(ip);
+      }
+
+      const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };
+      expect((await enviarWebhook(aurora.id, dados, { ip })).statusCode).toBe(429);
+      // Na Brisa, do mesmo IP: passa do teto e chega à assinatura (idExterno de outra loja: 200
+      // gravado, a confirmação é que recusa) — o que importa é não ser 429.
+      expect((await enviarWebhook(brisa.id, dados, { ip })).statusCode).not.toBe(429);
+    });
   });
 
   it('valor divergente no provedor deixa o pedido sem pagar e grava pagamento.divergente', async () => {
@@ -553,6 +632,7 @@ describe('POST /vitrine/pedidos/:id/simular-pagamento', () => {
           ),
         },
         payload: bruto,
+        remoteAddress: ipAleatorio(),
       });
       expect(webhook.statusCode).toBe(404);
     } finally {

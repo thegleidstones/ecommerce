@@ -16,6 +16,24 @@ const ATRASO_MAXIMO_MS = 5 * 60_000;
 const RESERVA_MS = 10_000;
 /** Códigos do segundo fator por usuário da equipe na janela, somando todas as sessões. */
 const MAX_2FA_POR_USUARIO = 10;
+/**
+ * Webhooks de pagamento (etapa 5, fatia 3a; risco M2 da decisão 0008): falhas por IP, somando
+ * todas as lojas e provedores. Contadas de forma pessimista (cada webhook conta antes do banco e é
+ * descontado quando aceito), para uma rajada em paralelo não passar inteira. Barra quem varre ids
+ * de loja ou assina errado de fora. ATENÇÃO (3b): com um provedor real que permite a qualquer
+ * conta cadastrar a URL (Asaas), falhas vindas dos IPs do próprio provedor barrariam todas as
+ * lojas; os IPs oficiais do provedor precisam ficar fora deste balde antes de ativá-lo.
+ */
+const MAX_FALHAS_WEBHOOK_POR_IP = 30;
+/** Desconta um webhook aceito só se o balde ainda existe (nunca cria chave sem validade). */
+const DESCONTAR_SE_EXISTE = `if redis.call('exists', KEYS[1]) == 1 then return redis.call('decr', KEYS[1]) end return 0`;
+/**
+ * Webhooks de uma loja por IP (certos ou não), contra inundação de uma loja real. Generoso: o
+ * Asaas interrompe a fila de envio depois de 15 falhas seguidas, e um 429 conta como falha.
+ */
+const MAX_WEBHOOK_POR_LOJA_E_IP = 600;
+/** Testes de conexão por loja e provedor na janela (cada um é uma chamada ao provedor). */
+const MAX_TESTES_INTEGRACAO = 10;
 
 export class MuitasTentativasException extends HttpException {
   constructor() {
@@ -121,6 +139,38 @@ export class LimitesService {
     if ((await this.contar(chaveRedisGlobal('limite', '2fa', usuarioId))) > MAX_2FA_POR_USUARIO) {
       throw new MuitasTentativasException();
     }
+  }
+
+  /**
+   * Antes de ler qualquer coisa do banco para um webhook de pagamento: conta a falha provável do
+   * IP (descontada em `webhookAceito`) e a entrega para a loja; 429 se o IP falhou demais ou se a
+   * loja recebeu webhooks demais desse IP. `ip` já normalizado por quem chama (rede /64 no IPv6);
+   * null quando desconhecido: aí vale só o teto da loja (um balde global único negaria a todos).
+   */
+  async antesDoWebhook(tenantId: string, ip: string | null): Promise<void> {
+    if (ip !== null) {
+      const falhas = await this.contar(this.chaveFalhasWebhook(ip));
+      if (falhas > MAX_FALHAS_WEBHOOK_POR_IP) throw new MuitasTentativasException();
+    }
+    await this.daLoja(tenantId).porIp('webhook', ip, MAX_WEBHOOK_POR_LOJA_E_IP);
+  }
+
+  /** Webhook aceito (inclusive repetido): desconta a falha contada em `antesDoWebhook`. */
+  async webhookAceito(ip: string | null): Promise<void> {
+    if (ip === null) return;
+    await this.redis.eval(DESCONTAR_SE_EXISTE, 1, this.chaveFalhasWebhook(ip));
+  }
+
+  private chaveFalhasWebhook(ip: string): string {
+    return chaveRedisGlobal('limite', 'webhook-falhas', this.resumo('ip', ip));
+  }
+
+  /**
+   * Pedidos de teste de conexão por loja e provedor (o provedor real tem limite de requisições e o
+   * teste roda numa fila compartilhada). 429 passado o teto.
+   */
+  testeDeIntegracao(tenantId: string, provedor: string): Promise<void> {
+    return this.daLoja(tenantId).porValor('integracao-teste', provedor, MAX_TESTES_INTEGRACAO);
   }
 
   private readonly global = this.tetos((...partes) => chaveRedisGlobal('limite', ...partes));
