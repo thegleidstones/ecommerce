@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { TEMA_PADRAO } from '../tema/tema.js';
-import { lojaVitrineSchema, RESUMO_CORPO_VAZIO, textoAssinaturaVitrine } from './vitrine.js';
+import {
+  lojaVitrineSchema,
+  pagamentoVitrineRespostaSchema,
+  RESUMO_CORPO_VAZIO,
+  textoAssinaturaVitrine,
+} from './vitrine.js';
 
 const partes = {
   momento: '1797400000000',
@@ -58,5 +63,14 @@ describe('contrato da vitrine', () => {
     });
     expect(Object.keys(loja).sort()).toEqual(['id', 'nome', 'subdominio', 'tema']);
     expect(Object.keys(loja.tema)).not.toContain('rascunho');
+  });
+
+  it('as formas de pagamento da vitrine aceitam lista vazia e recusam forma desconhecida', () => {
+    expect(pagamentoVitrineRespostaSchema.parse({ metodos: [] })).toEqual({ metodos: [] });
+    expect(pagamentoVitrineRespostaSchema.parse({ metodos: ['pix', 'cartao'] }).metodos).toEqual([
+      'pix',
+      'cartao',
+    ]);
+    expect(pagamentoVitrineRespostaSchema.safeParse({ metodos: ['boleto'] }).success).toBe(false);
   });
 });

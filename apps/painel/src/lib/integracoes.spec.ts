@@ -2,13 +2,16 @@ import type { IntegracaoResposta } from '@ecommerce/contratos';
 import { describe, expect, it, vi } from 'vitest';
 import { criarClienteApi } from './api';
 import {
+  alterarMetodos,
   ativarIntegracao,
   conectarIntegracao,
   desativarIntegracao,
   listarIntegracoes,
   mensagemConflitoIntegracao,
   mensagemErroConexao,
+  metodosMudaram,
   nomeProvedor,
+  ordenarMetodos,
   situacaoIntegracao,
   testarIntegracao,
   testeConcluido,
@@ -77,6 +80,21 @@ describe('chamadas', () => {
     expect(await chamar(api, 'falso')).toEqual(INTEGRACAO);
     expect(chamadas).toEqual([
       { metodo: 'POST', caminho: `/painel/integracoes/pagamento/falso/${nome}`, corpo: undefined },
+    ]);
+  });
+
+  it('altera as formas de pagamento com PUT em /metodos', async () => {
+    const { api, chamadas } = clienteFalso({ ...INTEGRACAO, metodos: ['pix', 'cartao'] });
+    expect((await alterarMetodos(api, 'falso', ['pix', 'cartao'])).metodos).toEqual([
+      'pix',
+      'cartao',
+    ]);
+    expect(chamadas).toEqual([
+      {
+        metodo: 'PUT',
+        caminho: '/painel/integracoes/pagamento/falso/metodos',
+        corpo: { metodos: ['pix', 'cartao'] },
+      },
     ]);
   });
 
@@ -160,5 +178,19 @@ describe('mensagens', () => {
   it('dá nome ao provedor conhecido e mostra o identificador dos outros', () => {
     expect(nomeProvedor('falso')).toBe('Pagamento de teste');
     expect(nomeProvedor('antigo')).toBe('antigo');
+  });
+});
+
+describe('formas de pagamento', () => {
+  it('ordena as marcadas na ordem do contrato', () => {
+    expect(ordenarMetodos(['cartao', 'pix'])).toEqual(['pix', 'cartao']);
+    expect(ordenarMetodos(new Set(['cartao'] as const))).toEqual(['cartao']);
+  });
+
+  it('só há mudança quando o conjunto muda, não a ordem', () => {
+    expect(metodosMudaram(['pix'], ['pix'])).toBe(false);
+    expect(metodosMudaram(['pix', 'cartao'], ['cartao', 'pix'])).toBe(false);
+    expect(metodosMudaram(['pix'], ['pix', 'cartao'])).toBe(true);
+    expect(metodosMudaram(['pix', 'cartao'], ['cartao'])).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import {
   integracaoConflitoSchema,
   integracaoRespostaSchema,
   listaIntegracoesRespostaSchema,
+  pagamentoVitrineRespostaSchema,
   pedidoRespostaSchema,
   produtoPainelRespostaSchema,
   type IntegracaoResposta,
@@ -582,6 +583,33 @@ describe('integrações: efeito no checkout e no webhook', () => {
     expect(Date.parse(pedido.expiraEm) - Date.parse(pedido.criadoEm)).toBeGreaterThan(29 * 60_000);
     const pix = await finalizar(loja, 'pix');
     expect(checkoutConflitoSchema.parse(pix.json()).motivo).toBe('metodo_indisponivel');
+  });
+
+  it('formas de pagamento da vitrine seguem o painel na hora (sem cache)', async () => {
+    const loja = await novaLoja();
+    const metodos = async () => {
+      momento = Math.max(Date.now(), momento + 1);
+      const resposta = await app.inject({
+        method: 'GET',
+        url: '/vitrine/pagamento',
+        headers: comoVitrine(hostDaLoja(loja.subdominio), 'GET', '/vitrine/pagamento', {
+          ip: ipAleatorio(),
+          momento,
+        }),
+      });
+      expect(resposta.statusCode, resposta.body).toBe(200);
+      return pagamentoVitrineRespostaSchema.parse(resposta.json()).metodos;
+    };
+    expect(await metodos()).toEqual([]);
+    await ligarFalso(loja);
+    expect(await metodos()).toEqual(['pix']);
+    const alterado = await pedir('PUT', `${FALSO}/metodos`, loja, {
+      payload: { metodos: ['pix', 'cartao'] },
+    });
+    expect(alterado.statusCode, alterado.body).toBe(200);
+    expect(await metodos()).toEqual(['pix', 'cartao']);
+    await pedir('POST', `${FALSO}/desativar`, loja);
+    expect(await metodos()).toEqual([]);
   });
 
   it('webhook do falso: 404 para loja sem a integração; aceito com ela, mesmo desativada', async () => {

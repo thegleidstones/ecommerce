@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { subdominioSchema } from '../lojas/lojas.js';
+import { metodoPagamentoSchema } from '../pedidos/pedidos.js';
 import { temaVitrineSchema } from '../tema/tema.js';
 
 /*
@@ -101,3 +102,12 @@ export const lojaVitrineSchema = z.object({
   tema: temaVitrineSchema,
 });
 export type LojaVitrine = z.infer<typeof lojaVitrineSchema>;
+
+/**
+ * Formas de pagamento que a loja aceita agora (etapa 5, fatia 4b): `GET /vitrine/pagamento`, lida
+ * só pela página de checkout, sem cache. Lista vazia: a loja não tem integração de pagamento ativa.
+ */
+export const pagamentoVitrineRespostaSchema = z.object({
+  metodos: z.array(metodoPagamentoSchema),
+});
+export type PagamentoVitrineResposta = z.infer<typeof pagamentoVitrineRespostaSchema>;

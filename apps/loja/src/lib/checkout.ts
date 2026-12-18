@@ -1,4 +1,8 @@
-import { checkoutConflitoSchema, pedidoRespostaSchema } from '@ecommerce/contratos';
+import {
+  checkoutConflitoSchema,
+  pedidoRespostaSchema,
+  type MetodoPagamento,
+} from '@ecommerce/contratos';
 
 /*
  * Regras puras da página de checkout (etapa 4b, fatia 3b): o estado do formulário e o que fazer
@@ -41,7 +45,7 @@ export const AVISOS_CHECKOUT = {
   limite: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.',
   chave_usada: 'Os dados mudaram desde a última tentativa. Confira e envie de novo.',
   verificacao: 'Não foi possível confirmar que você não é um robô. Tente de novo.',
-  metodo_indisponivel: 'Esta forma de pagamento ainda não está disponível. Escolha o Pix.',
+  metodo_indisponivel: 'Esta forma de pagamento não está disponível. Escolha outra.',
   pagamento_indisponivel:
     'Esta loja não está recebendo pagamentos no momento. Tente de novo mais tarde.',
   invalido: 'Confira os campos destacados.',
@@ -63,12 +67,20 @@ export interface EstadoCheckout {
   versao: number;
 }
 
-export function estadoInicial(chave: string, totalCentavos: number): EstadoCheckout {
+/**
+ * Formulário vazio, com a primeira forma de pagamento que a loja aceita já marcada (etapa 5,
+ * fatia 4b: as formas vêm da API, na ordem do contrato).
+ */
+export function estadoInicial(
+  chave: string,
+  totalCentavos: number,
+  metodos: readonly MetodoPagamento[],
+): EstadoCheckout {
   const valores = Object.fromEntries(CAMPOS_CHECKOUT.map((c) => [c, ''])) as Record<
     CampoCheckout,
     string
   >;
-  valores.metodoPagamento = 'pix';
+  valores.metodoPagamento = metodos[0] ?? '';
   return { chave, totalCentavos, valores, erros: {}, aviso: null, versao: 0 };
 }
 

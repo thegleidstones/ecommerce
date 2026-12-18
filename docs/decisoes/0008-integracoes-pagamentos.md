@@ -1,6 +1,6 @@
 # 0008: Integrações por loja e provedor de pagamento por loja
 
-Data: 17/12/2026. Situação: **Decidido** (etapa 5, fatias 1, 2, 3a e 3b feitas em 17/12/2026; 3c e 4a em 18/12/2026). Plano: `docs/planos/etapa-5-pagamentos-frete-fiscal.md`, `docs/planos/etapa-5-fatia-1-integracoes.md`, `docs/planos/etapa-5-fatia-2-tela-integracoes.md`, `docs/planos/etapa-5-fatia-3a-preparacao-asaas.md`, `docs/planos/etapa-5-fatia-3b-adaptador-asaas.md` e `docs/planos/etapa-5-fatia-3c-webhook-asaas.md`.
+Data: 17/12/2026. Situação: **Decidido** (etapa 5, fatias 1, 2, 3a e 3b feitas em 17/12/2026; 3c, 4a e 4b em 18/12/2026). Plano: `docs/planos/etapa-5-pagamentos-frete-fiscal.md`, `docs/planos/etapa-5-fatia-1-integracoes.md`, `docs/planos/etapa-5-fatia-2-tela-integracoes.md`, `docs/planos/etapa-5-fatia-3a-preparacao-asaas.md`, `docs/planos/etapa-5-fatia-3b-adaptador-asaas.md` e `docs/planos/etapa-5-fatia-3c-webhook-asaas.md`, `docs/planos/etapa-5-fatia-4a-cartao-fatura.md` e `docs/planos/etapa-5-fatia-4b-cartao-telas.md`.
 
 O dinheiro vai direto para a conta do lojista (ARQUITETURA §8.2): cada loja conecta o próprio gateway, com as próprias credenciais. O provedor global da etapa 4 (`PROVEDOR_PAGAMENTO`) deixa de existir.
 
@@ -107,6 +107,19 @@ Decidido com o usuário em 18/12/2026: cartão no Asaas pela **fatura hospedada*
 | Revisão de segurança | Aprovada com ressalva, sem achado alto. Corrigidos antes do commit: **M1** (fatura de cartão criada depois de o pedido expirar ficava pagável: margem mínima de 3 min para cobrar qualquer método; `gravarCobranca` relê o pedido travado e, se ele não aguarda mais ou venceu, grava o id sem a página e cancela a fatura; a reconsulta cancela o cartão pendente de pedido expirado), **M2** (`inexistente` não prova que a fatura morreu: o pagamento fica `pendente` para a reconsulta; a resposta do pedido só traz `urlPagamento` com o pedido aguardando e a cobrança pendente), **B1** (cancelada só com `deleted: true` do Asaas; 404 ou outra resposta consultam de novo, e a já apagada conta como `cancelada`), **B2** em parte (`urlFatura` devolve a forma canônica `url.href`). Ficam como pendência: hosts da fatura por ambiente e caminho `/i/...` (B2, a conferir no sandbox), conferir na cobrança se o método segue habilitado (B3) e alerta visível ao lojista para `pagamento.divergente`/`sem_saldo` até existir estorno (B4). | Regra: revisão antes do commit. |
 
 Riscos aceitos na 4a: cartão em análise de risco (`AWAITING_RISK_ANALYSIS`) não aceita `DELETE`; a expiração repete até 1 h depois do prazo e então expira sem cancelar, e uma aprovação posterior segue o pagamento tardio (nova reserva ou `sem_saldo`). Conta do Asaas sem cartão liberado: a criação volta `requisicao_recusada`, o pagamento é cancelado e o pedido expira (a 4b avisa no painel). Fora do escopo: parcelamento, checkout transparente, `successUrl`, Turnstile real (protege a criação de pedidos, não a página do Asaas), estorno pelo painel, conciliação diária.
+
+## Cartão na loja e no painel (fatia 4b, 18/12/2026)
+
+Plano: `docs/planos/etapa-5-fatia-4b-cartao-telas.md`.
+
+| Tema | Decisão | Por quê |
+|---|---|---|
+| Formas na loja | `GET /vitrine/pagamento` (contrato `pagamentoVitrineRespostaSchema`, `{ metodos }`, vazio sem integração ativa), com a assinatura da vitrine e `no-store`. A loja lê direto da API, só na página de checkout (já `private, no-store`), sem o cache do Redis. | Decidido com o usuário em 18/12/2026: rota própria sem cache em vez de um campo em `/vitrine/loja` com invalidação. O que o dono muda no painel vale na próxima visita ao checkout, e a leitura é barata (`metodosAtivos` não decifra nem chama o provedor). |
+| Checkout | As opções vêm da API, a primeira já marcada; lista vazia mostra "Esta loja não está recebendo pagamentos" no lugar do formulário. `metodo_indisponivel` (o dono mudou no meio da compra) pede outra forma. | |
+| Página do pedido | Estado `fatura` (`estadoPagamento`): cartão pendente com `urlPagamento` ou simulável. Link "Pagar com cartão" em nova aba com `rel="noopener noreferrer"`, sem mudar a CSP (navegação não é restrita por ela); a página se atualiza a cada 10 s até a confirmação. No falso, só "Simular pagamento (teste)". | A URL já vem conferida pela API (https e host do provedor). |
+| Painel | Caixas "Formas de pagamento aceitas" no cartão da integração conectada (só as `metodosSuportados`; a última não desmarca; salvar só com mudança), na tela que já é só do dono. No Asaas, o aviso de que a conta precisa ter cartão liberado. | O 400 da API continua valendo para quem pular a tela. |
+| Revisão de segurança | Aprovada, sem achado bloqueante nem importante. Corrigidos os três menores: o IP genérico da leitura sem cache ficou documentado (usar o IP real se a rota ganhar limite por IP), falha ao ler as formas mostra o aviso em vez da página de erro, e frete e formas em paralelo. | Regra: revisão antes do commit. |
+| Semente | Inalterada: banco local semeado antes da 4a fica com Pix na Aurora; o cartão se liga pelo painel. | A semente não mexe numa integração que já existe. |
 
 ## Pendências
 

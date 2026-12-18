@@ -5,6 +5,7 @@ import type {
   ConectarIntegracaoCorpo,
   IntegracaoResposta,
   ListaIntegracoesResposta,
+  MetodoPagamento,
   ProvedorPagamentoNome,
 } from '@ecommerce/contratos';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +15,7 @@ import { Campo } from '../../../componentes/campo';
 import { clienteDaLoja, ErroApi, mensagemDeErro } from '../../../lib/api';
 import { formatarDataHora } from '../../../lib/formatos';
 import {
+  alterarMetodos,
   ativarIntegracao,
   conectarIntegracao,
   CREDENCIAIS_PROVEDOR,
@@ -22,7 +24,10 @@ import {
   listarIntegracoes,
   mensagemConflitoIntegracao,
   mensagemErroConexao,
+  metodosMudaram,
   nomeProvedor,
+  ordenarMetodos,
+  ROTULO_FORMA_PAGAMENTO,
   type SituacaoIntegracao,
   situacaoIntegracao,
   testarIntegracao,
@@ -50,7 +55,7 @@ type Resultado = { tipo: 'sucesso' | 'erro' | 'alerta'; mensagem: string };
 /** Teste pedido e ainda sem resultado: `testadaEm` no momento do pedido. */
 type TestePendente = { provedor: string; antes: string | null; esgotado: boolean };
 
-type Acao = 'conectar' | 'testar' | 'ativar' | 'desativar' | 'atualizar';
+type Acao = 'conectar' | 'testar' | 'ativar' | 'desativar' | 'atualizar' | 'metodos';
 
 const esperar = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
 
@@ -219,6 +224,20 @@ function TelaIntegracoes() {
     });
   }
 
+  function salvarMetodos(provedor: string, metodos: MetodoPagamento[]) {
+    void executar(provedor, 'metodos', async () => {
+      const integracao = await alterarMetodos(api, provedor, metodos);
+      await recarregar();
+      const lista = integracao.metodos.map((m) => ROTULO_FORMA_PAGAMENTO[m]).join(' e ');
+      setResultado({
+        tipo: 'sucesso',
+        mensagem: integracao.ativa
+          ? `Formas de pagamento salvas. A loja aceita: ${lista}.`
+          : `Formas de pagamento salvas (${lista}). Valem quando ${nomeProvedor(provedor)} estiver ativo.`,
+      });
+    });
+  }
+
   if (erroCarga) return <Aviso tipo="erro">{erroCarga}</Aviso>;
   if (!dados) return <Carregando />;
 
@@ -296,6 +315,7 @@ function TelaIntegracoes() {
                   aoTestar={() => testar(provedor)}
                   aoAtivar={() => ativar(provedor)}
                   aoDesativar={() => desativar(provedor)}
+                  aoSalvarMetodos={(metodos) => salvarMetodos(provedor, metodos)}
                 />
               );
             })}
@@ -321,6 +341,7 @@ interface PropsCartao {
   aoTestar: () => void;
   aoAtivar: () => void;
   aoDesativar: () => void;
+  aoSalvarMetodos: (metodos: MetodoPagamento[]) => void;
 }
 
 function CartaoIntegracao({
@@ -337,6 +358,7 @@ function CartaoIntegracao({
   aoTestar,
   aoAtivar,
   aoDesativar,
+  aoSalvarMetodos,
 }: PropsCartao) {
   const situacao = situacaoIntegracao(integracao, testando);
   const selo = SELO_SITUACAO[situacao];
@@ -375,6 +397,19 @@ function CartaoIntegracao({
       ) : null}
       {integracao?.statusConexao === 'falhou' && integracao.erroCodigo && !testando ? (
         <Aviso tipo="erro">{mensagemErroConexao(integracao.erroCodigo)}</Aviso>
+      ) : null}
+
+      {descricao && integracao && !formularioAberto && integracao.metodosSuportados.length > 0 ? (
+        <FormasPagamento
+          // Remonta quando as salvas mudam (depois de salvar ou recarregar).
+          key={integracao.metodos.join(',')}
+          provedor={provedor}
+          descricao={descricao}
+          integracao={integracao}
+          salvando={ocupadoCom('metodos')}
+          travado={travado}
+          aoSalvar={aoSalvarMetodos}
+        />
       ) : null}
 
       {descricao && formularioAberto ? (
@@ -439,6 +474,82 @@ function CartaoIntegracao({
         <p className="dica">Ativar substitui {nomeProvedor(outraAtiva)}, o provedor ativo hoje.</p>
       ) : null}
     </li>
+  );
+}
+
+interface PropsFormas {
+  provedor: string;
+  descricao: DescricaoProvedor;
+  integracao: IntegracaoResposta;
+  salvando: boolean;
+  travado: boolean;
+  aoSalvar: (metodos: MetodoPagamento[]) => void;
+}
+
+/**
+ * Formas de pagamento aceitas (etapa 5, fatia 4b): só as que o provedor suporta. Pelo menos uma
+ * fica marcada (a última não desmarca; a API também recusa lista vazia). Vale na hora no checkout.
+ */
+function FormasPagamento({
+  provedor,
+  descricao,
+  integracao,
+  salvando,
+  travado,
+  aoSalvar,
+}: PropsFormas) {
+  const [marcados, setMarcados] = useState<MetodoPagamento[]>(() =>
+    ordenarMetodos(integracao.metodos),
+  );
+  const mudou = metodosMudaram(integracao.metodos, marcados);
+
+  function alternar(metodo: MetodoPagamento, marcar: boolean) {
+    setMarcados((atuais) =>
+      ordenarMetodos(marcar ? [...atuais, metodo] : atuais.filter((m) => m !== metodo)),
+    );
+  }
+
+  function enviar(evento: FormEvent) {
+    evento.preventDefault();
+    if (marcados.length === 0 || !mudou) return;
+    aoSalvar(marcados);
+  }
+
+  return (
+    <form className="pilha integracao-metodos" onSubmit={enviar}>
+      <fieldset className="grupo">
+        <legend>Formas de pagamento aceitas</legend>
+        {ordenarMetodos(integracao.metodosSuportados).map((metodo) => {
+          const marcado = marcados.includes(metodo);
+          const ultima = marcado && marcados.length === 1;
+          return (
+            <label key={metodo} className="caixa">
+              <input
+                type="checkbox"
+                name={`metodo-${provedor}`}
+                value={metodo}
+                checked={marcado}
+                disabled={travado || ultima}
+                title={ultima ? 'Pelo menos uma forma de pagamento fica marcada.' : undefined}
+                onChange={(e) => alternar(metodo, e.target.checked)}
+              />
+              {ROTULO_FORMA_PAGAMENTO[metodo]}
+            </label>
+          );
+        })}
+        {marcados.length === 1 ? (
+          <p className="dica">Pelo menos uma forma de pagamento fica marcada.</p>
+        ) : null}
+        {descricao.avisoCartao && integracao.metodosSuportados.includes('cartao') ? (
+          <p className="dica">{descricao.avisoCartao}</p>
+        ) : null}
+      </fieldset>
+      <div className="linha">
+        <Botao type="submit" ocupado={salvando} disabled={travado || !mudou}>
+          Salvar formas de pagamento
+        </Botao>
+      </div>
+    </form>
   );
 }
 

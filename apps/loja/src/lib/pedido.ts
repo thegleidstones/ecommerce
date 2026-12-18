@@ -4,26 +4,36 @@ import type { PedidoResposta } from '@ecommerce/contratos';
 
 /**
  * Atualização sem JS (`<meta http-equiv="refresh">`, que a CSP não bloqueia) enquanto o pedido
- * aguarda pagamento no prazo: a cada 5 s até o Pix chegar; depois, a cada 15 s, para não atrapalhar
- * quem está copiando o código. Sem refresh depois do prazo, com a cobrança cancelada ou com o pedido encerrado.
+ * aguarda pagamento no prazo: a cada 5 s até a cobrança chegar; com o código Pix, a cada 15 s, para
+ * não atrapalhar quem está copiando; com a fatura do cartão (paga em outra aba), a cada 10 s. Sem
+ * refresh depois do prazo, com a cobrança cancelada ou com o pedido encerrado.
  */
 export function segundosAteAtualizar(pedido: PedidoResposta, agora: number): number | null {
-  const estado = estadoPix(pedido, agora);
+  const estado = estadoPagamento(pedido, agora);
   if (estado?.tipo === 'gerando') return 5;
+  if (estado?.tipo === 'fatura') return 10;
   if (estado?.tipo === 'codigo') return 15;
   return null;
 }
 
-export type EstadoPix =
+export type EstadoPagamento =
   | { tipo: 'codigo'; codigo: string; prazo: string; simulavel: boolean }
+  /**
+   * Cartão pela fatura hospedada (etapa 5, fatia 4b): `url` é a página do provedor. Null no
+   * provedor falso, que só tem o botão de teste (`simulavel`).
+   */
+  | { tipo: 'fatura'; url: string | null; prazo: string; simulavel: boolean }
   | { tipo: 'confirmado' }
   | { tipo: 'gerando' }
   | { tipo: 'vencido' }
   | { tipo: 'falhou' }
   | null;
 
-/** O que a página mostra sobre o Pix. Código vencido nunca aparece (pagaria sem reserva). */
-export function estadoPix(pedido: PedidoResposta, agora: number): EstadoPix {
+/**
+ * O que a página mostra sobre o pagamento. Código ou fatura vencidos nunca aparecem (pagaria sem
+ * reserva).
+ */
+export function estadoPagamento(pedido: PedidoResposta, agora: number): EstadoPagamento {
   // Pago: a página mostra a confirmação e para de se atualizar.
   if (pedido.status === 'pago') return { tipo: 'confirmado' };
   if (pedido.status !== 'aguardando_pagamento') return null;
@@ -33,14 +43,17 @@ export function estadoPix(pedido: PedidoResposta, agora: number): EstadoPix {
   }
   const prazo = pagamento?.expiraEm ?? pedido.expiraEm;
   if (Date.parse(prazo) <= agora) return { tipo: 'vencido' };
-  if (pagamento?.status === 'pendente' && pagamento.pixCopiaCola) {
-    // O botão de teste só com o provedor falso e no prazo (a API decide em `simulavel`).
-    return {
-      tipo: 'codigo',
-      codigo: pagamento.pixCopiaCola,
-      prazo,
-      simulavel: pagamento.simulavel,
-    };
+  if (pagamento?.status !== 'pendente') return { tipo: 'gerando' };
+  // O botão de teste só com o provedor falso e no prazo (a API decide em `simulavel`).
+  const { simulavel } = pagamento;
+  if (pedido.metodoPagamento === 'cartao') {
+    if (pagamento.urlPagamento || simulavel) {
+      return { tipo: 'fatura', url: pagamento.urlPagamento, prazo, simulavel };
+    }
+    return { tipo: 'gerando' };
+  }
+  if (pagamento.pixCopiaCola) {
+    return { tipo: 'codigo', codigo: pagamento.pixCopiaCola, prazo, simulavel };
   }
   return { tipo: 'gerando' };
 }

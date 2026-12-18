@@ -433,7 +433,8 @@ main.conteudo {
 .pedido__status {
   margin: 0;
 }
-.pedido__pix {
+.pedido__pix,
+.pedido__fatura {
   display: grid;
   gap: var(--ui-espaco-2);
 }

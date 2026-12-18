@@ -1095,6 +1095,7 @@ progress {
 }
 
 .integracao-acoes,
+.integracao-metodos,
 .integracao-formulario {
   margin-top: var(--espaco-3);
 }

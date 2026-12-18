@@ -1,6 +1,6 @@
 import type { PedidoResposta } from '@ecommerce/contratos';
 import { describe, expect, it } from 'vitest';
-import { estadoPix, segundosAteAtualizar } from './pedido';
+import { estadoPagamento, segundosAteAtualizar } from './pedido';
 
 const AGORA = Date.parse('2026-12-17T12:10:00.000Z');
 const PIX = 'PIX-DE-TESTE-NAO-PAGAR.falso_x.7000';
@@ -37,9 +37,9 @@ const comPix = (expiraEm = '2026-12-17T12:27:00.000Z', simulavel = false) =>
     pagamento: { status: 'pendente', pixCopiaCola: PIX, expiraEm, urlPagamento: null, simulavel },
   });
 
-describe('estadoPix', () => {
+describe('estadoPagamento', () => {
   it('mostra o código no prazo do pagamento', () => {
-    expect(estadoPix(comPix(), AGORA)).toEqual({
+    expect(estadoPagamento(comPix(), AGORA)).toEqual({
       tipo: 'codigo',
       codigo: PIX,
       prazo: '2026-12-17T12:27:00.000Z',
@@ -48,23 +48,23 @@ describe('estadoPix', () => {
   });
 
   it('repassa simulavel da API (botão de teste só com o provedor falso)', () => {
-    expect(estadoPix(comPix(undefined, true), AGORA)).toMatchObject({
+    expect(estadoPagamento(comPix(undefined, true), AGORA)).toMatchObject({
       tipo: 'codigo',
       simulavel: true,
     });
   });
 
   it('nunca mostra o código depois do prazo', () => {
-    expect(estadoPix(comPix('2026-12-17T12:09:59.000Z'), AGORA)).toEqual({ tipo: 'vencido' });
-    expect(estadoPix(pedido({ expiraEm: '2026-12-17T12:00:00.000Z' }), AGORA)).toEqual({
+    expect(estadoPagamento(comPix('2026-12-17T12:09:59.000Z'), AGORA)).toEqual({ tipo: 'vencido' });
+    expect(estadoPagamento(pedido({ expiraEm: '2026-12-17T12:00:00.000Z' }), AGORA)).toEqual({
       tipo: 'vencido',
     });
   });
 
   it('sem cobrança ou sem código ainda: gerando', () => {
-    expect(estadoPix(pedido(), AGORA)).toEqual({ tipo: 'gerando' });
+    expect(estadoPagamento(pedido(), AGORA)).toEqual({ tipo: 'gerando' });
     expect(
-      estadoPix(
+      estadoPagamento(
         pedido({
           pagamento: {
             status: 'pendente',
@@ -81,7 +81,7 @@ describe('estadoPix', () => {
 
   it('cobrança cancelada: falhou; pedido pago: confirmado; encerrado: nada', () => {
     expect(
-      estadoPix(
+      estadoPagamento(
         pedido({
           pagamento: {
             status: 'cancelado',
@@ -94,13 +94,15 @@ describe('estadoPix', () => {
         AGORA,
       ),
     ).toEqual({ tipo: 'falhou' });
-    expect(estadoPix({ ...comPix(), status: 'pago' }, AGORA)).toEqual({ tipo: 'confirmado' });
+    expect(estadoPagamento({ ...comPix(), status: 'pago' }, AGORA)).toEqual({ tipo: 'confirmado' });
     // Pago depois do prazo continua confirmado.
-    expect(estadoPix({ ...comPix('2026-12-17T12:00:00.000Z'), status: 'pago' }, AGORA)).toEqual({
+    expect(
+      estadoPagamento({ ...comPix('2026-12-17T12:00:00.000Z'), status: 'pago' }, AGORA),
+    ).toEqual({
       tipo: 'confirmado',
     });
     for (const status of ['expirado', 'cancelado'] as const) {
-      expect(estadoPix({ ...comPix(), status }, AGORA), status).toBeNull();
+      expect(estadoPagamento({ ...comPix(), status }, AGORA), status).toBeNull();
     }
   });
 });
@@ -127,5 +129,59 @@ describe('segundosAteAtualizar', () => {
       ),
     ).toBeNull();
     expect(segundosAteAtualizar({ ...comPix(), status: 'pago' }, AGORA)).toBeNull();
+  });
+});
+
+const URL_FATURA = 'https://sandbox.asaas.com/i/abc123';
+
+const comFatura = (
+  urlPagamento: string | null,
+  simulavel = false,
+  expiraEm = '2026-12-17T12:27:00.000Z',
+) =>
+  pedido({
+    metodoPagamento: 'cartao',
+    pagamento: { status: 'pendente', pixCopiaCola: null, expiraEm, urlPagamento, simulavel },
+  });
+
+describe('estadoPagamento: cartão pela fatura hospedada', () => {
+  it('com a URL do provedor: fatura com o link e o prazo', () => {
+    expect(estadoPagamento(comFatura(URL_FATURA), AGORA)).toEqual({
+      tipo: 'fatura',
+      url: URL_FATURA,
+      prazo: '2026-12-17T12:27:00.000Z',
+      simulavel: false,
+    });
+  });
+
+  it('provedor falso (sem URL, simulável): fatura só com o botão de teste', () => {
+    expect(estadoPagamento(comFatura(null, true), AGORA)).toEqual({
+      tipo: 'fatura',
+      url: null,
+      prazo: '2026-12-17T12:27:00.000Z',
+      simulavel: true,
+    });
+  });
+
+  it('sem URL e sem simulação: ainda gerando', () => {
+    expect(estadoPagamento(comFatura(null), AGORA)).toEqual({ tipo: 'gerando' });
+    expect(estadoPagamento(pedido({ metodoPagamento: 'cartao' }), AGORA)).toEqual({
+      tipo: 'gerando',
+    });
+  });
+
+  it('vencida nunca mostra o link; paga: confirmado', () => {
+    expect(
+      estadoPagamento(comFatura(URL_FATURA, false, '2026-12-17T12:09:00.000Z'), AGORA),
+    ).toEqual({ tipo: 'vencido' });
+    expect(estadoPagamento({ ...comFatura(URL_FATURA), status: 'pago' }, AGORA)).toEqual({
+      tipo: 'confirmado',
+    });
+  });
+
+  it('atualiza a cada 10 s com a fatura aberta', () => {
+    expect(segundosAteAtualizar(comFatura(URL_FATURA), AGORA)).toBe(10);
+    expect(segundosAteAtualizar(comFatura(null, true), AGORA)).toBe(10);
+    expect(segundosAteAtualizar(pedido({ metodoPagamento: 'cartao' }), AGORA)).toBe(5);
   });
 });

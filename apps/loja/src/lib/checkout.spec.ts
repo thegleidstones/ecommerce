@@ -73,7 +73,7 @@ describe('interpretarCheckout: resposta da API → o que a página faz', () => {
     });
   });
 
-  it('409 metodo_indisponivel (cartão) pede para escolher o Pix, com a mesma chave', () => {
+  it('409 metodo_indisponivel pede para escolher outra forma, com a mesma chave', () => {
     expect(interpretarCheckout(409, { motivo: 'metodo_indisponivel' })).toEqual({
       tipo: 'aviso',
       aviso: 'metodo_indisponivel',
@@ -129,11 +129,16 @@ describe('interpretarCheckout: resposta da API → o que a página faz', () => {
 });
 
 describe('estado do formulário', () => {
-  it('começa vazio, com Pix e a chave e o total do servidor', () => {
-    const estado = estadoInicial(PEDIDO_ID, 7000);
+  it('começa vazio, com a primeira forma aceita e a chave e o total do servidor', () => {
+    const estado = estadoInicial(PEDIDO_ID, 7000, ['pix', 'cartao']);
     expect(estado).toMatchObject({ chave: PEDIDO_ID, totalCentavos: 7000, aviso: null });
     expect(estado.valores.metodoPagamento).toBe('pix');
     expect(estado.valores.email).toBe('');
+  });
+
+  it('loja só com cartão começa com cartão; sem forma nenhuma, nada marcado', () => {
+    expect(estadoInicial(PEDIDO_ID, 7000, ['cartao']).valores.metodoPagamento).toBe('cartao');
+    expect(estadoInicial(PEDIDO_ID, 7000, []).valores.metodoPagamento).toBe('');
   });
 
   it('erro do Zod vira o campo do formulário pelo fim do caminho', () => {

@@ -15,6 +15,7 @@ import {
   type CheckoutEntrada,
   type CotacaoFreteEntrada,
   type CotacaoFreteResposta,
+  type PagamentoVitrineResposta,
   type PedidoResposta,
 } from '@ecommerce/contratos';
 import type { FastifyReply } from 'fastify';
@@ -30,6 +31,13 @@ import { TokenCarrinho } from './token-carrinho.js';
 @AcessoVitrine()
 export class CheckoutController {
   constructor(private readonly checkout: CheckoutService) {}
+
+  /** Formas de pagamento aceitas agora (etapa 5, fatia 4b). Sem cache: reflete o painel na hora. */
+  @Get('pagamento')
+  @Header('Cache-Control', 'no-store')
+  pagamento(): Promise<PagamentoVitrineResposta> {
+    return this.checkout.pagamento();
+  }
 
   @Post('frete/cotacao')
   @HttpCode(200)

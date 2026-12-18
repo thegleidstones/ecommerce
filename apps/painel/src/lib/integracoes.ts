@@ -7,6 +7,8 @@ import {
   integracaoRespostaSchema,
   type ListaIntegracoesResposta,
   listaIntegracoesRespostaSchema,
+  METODOS_PAGAMENTO,
+  type MetodoPagamento,
   type ProvedorPagamentoNome,
 } from '@ecommerce/contratos';
 import type { ClienteApi } from './api';
@@ -66,6 +68,22 @@ export function desativarIntegracao(
   return acao(api, provedor, 'desativar');
 }
 
+/**
+ * Formas de pagamento aceitas pela integração (etapa 5, fatia 4a). Não exige novo teste; 400 se o
+ * provedor não suportar alguma.
+ */
+export function alterarMetodos(
+  api: ClienteApi,
+  provedor: string,
+  metodos: readonly MetodoPagamento[],
+): Promise<IntegracaoResposta> {
+  return api.requisitar(
+    `/painel/integracoes/pagamento/${encodeURIComponent(provedor)}/metodos`,
+    integracaoRespostaSchema,
+    { metodo: 'PUT', corpo: { metodos: [...metodos] } },
+  );
+}
+
 // ------------------------------------------------------------------- provedores
 
 export interface CampoCredencial {
@@ -81,6 +99,8 @@ export interface DescricaoProvedor {
   /** Campos de credencial (sempre `type="password"`); vazio: o provedor não pede credencial. */
   campos: readonly CampoCredencial[];
   ambientes: readonly AmbienteIntegracao[];
+  /** Aviso ao lado da caixa do cartão (o que a conta no provedor precisa ter). */
+  avisoCartao?: string;
 }
 
 /** O que a tela mostra de cada provedor. */
@@ -95,7 +115,7 @@ export const CREDENCIAIS_PROVEDOR: Record<ProvedorPagamentoNome, DescricaoProved
   asaas: {
     nome: 'Asaas',
     descricao:
-      'Recebe por Pix direto na sua conta do Asaas. Use o ambiente de testes (sandbox) para experimentar antes de vender.',
+      'Recebe por Pix e cartão de crédito direto na sua conta do Asaas (o cartão é pago numa página segura do Asaas). Use o ambiente de testes (sandbox) para experimentar antes de vender.',
     campos: [
       {
         chave: 'chaveApi',
@@ -104,6 +124,7 @@ export const CREDENCIAIS_PROVEDOR: Record<ProvedorPagamentoNome, DescricaoProved
       },
     ],
     ambientes: ['sandbox', 'producao'],
+    avisoCartao: 'A conta do Asaas precisa ter cartão de crédito liberado.',
   },
 };
 
@@ -115,6 +136,28 @@ export function nomeProvedor(provedor: string): string {
 }
 
 // ------------------------------------------------------------------- regras da tela
+
+/** Rótulos das formas de pagamento na tela Integrações. */
+export const ROTULO_FORMA_PAGAMENTO: Record<MetodoPagamento, string> = {
+  pix: 'Pix',
+  cartao: 'Cartão de crédito',
+};
+
+/** Formas marcadas na ordem do contrato (a mesma em que a loja as mostra). */
+export function ordenarMetodos(metodos: Iterable<MetodoPagamento>): MetodoPagamento[] {
+  const marcados = new Set(metodos);
+  return METODOS_PAGAMENTO.filter((metodo) => marcados.has(metodo));
+}
+
+/** As marcadas diferem das salvas (o botão salvar só aparece habilitado com mudança). */
+export function metodosMudaram(
+  salvos: readonly MetodoPagamento[],
+  marcados: readonly MetodoPagamento[],
+): boolean {
+  const a = ordenarMetodos(salvos);
+  const b = ordenarMetodos(marcados);
+  return a.length !== b.length || a.some((metodo, i) => metodo !== b[i]);
+}
 
 export type SituacaoIntegracao =
   'desconectada' | 'nao_testada' | 'testando' | 'falhou' | 'pronta' | 'ativa' | 'ativa_com_aviso';

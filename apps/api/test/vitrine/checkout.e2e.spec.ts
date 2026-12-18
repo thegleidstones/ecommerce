@@ -5,6 +5,7 @@ import {
   carrinhoVitrineSchema,
   checkoutConflitoSchema,
   cotacaoFreteRespostaSchema,
+  pagamentoVitrineRespostaSchema,
   pedidoRespostaSchema,
   produtoPainelRespostaSchema,
 } from '@ecommerce/contratos';
@@ -511,5 +512,18 @@ describe('vitrine: pedido do comprador e isolamento entre lojas', () => {
     pedidoDe(await finalizar(corpo, { token, chave }));
     const naBrisa = await finalizar(corpo, { token, chave, host: BRISA });
     expect(conflitoDe(naBrisa)).toEqual({ motivo: 'carrinho_vazio' });
+  });
+
+  it('formas de pagamento: cada loja vê só as da própria integração, sem cache', async () => {
+    const naAurora = await chamar('GET', '/vitrine/pagamento', undefined);
+    expect(naAurora.statusCode, naAurora.body).toBe(200);
+    expect(naAurora.headers['cache-control']).toBe('no-store');
+    expect(pagamentoVitrineRespostaSchema.parse(naAurora.json())).toEqual({
+      metodos: ['pix', 'cartao'],
+    });
+    const naBrisa = await chamar('GET', '/vitrine/pagamento', undefined, { host: BRISA });
+    expect(pagamentoVitrineRespostaSchema.parse(naBrisa.json())).toEqual({ metodos: ['pix'] });
+    // Sem a assinatura da loja, nada.
+    expect((await app.inject({ method: 'GET', url: '/vitrine/pagamento' })).statusCode).toBe(401);
   });
 });

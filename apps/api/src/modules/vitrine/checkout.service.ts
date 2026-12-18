@@ -13,6 +13,7 @@ import type {
   CheckoutConflito,
   CheckoutEntrada,
   CotacaoFreteResposta,
+  PagamentoVitrineResposta,
   PedidoResposta,
   SimulacaoPagamentoConflito,
 } from '@ecommerce/contratos';
@@ -107,6 +108,15 @@ export class CheckoutService {
         'simulação de pagamento liberada em produção (PERMITIR_SIMULAR_PAGAMENTO=sim): nunca com lojas reais',
       );
     }
+  }
+
+  /**
+   * Formas de pagamento que a loja aceita agora, para o checkout montar as opções (etapa 5,
+   * fatia 4b). Lista vazia sem integração ativa. Não decifra credencial nem chama o provedor.
+   */
+  async pagamento(): Promise<PagamentoVitrineResposta> {
+    const metodos = await this.provedores.metodosAtivos(this.contexto.tenantIdObrigatorio());
+    return { metodos: metodos ?? [] };
   }
 
   async cotarFrete(token: string | null, cep: string): Promise<CotacaoFreteResposta> {
