@@ -11,7 +11,9 @@ import { violouChaveEstrangeira } from '../../infra/banco/erros.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { webhooksRecebidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { AusenciaIntegracao } from '../integracoes/ausencia-integracao.js';
 import { ipDesconhecido, redeDoIp } from '../vitrine/rede-ip.js';
+import { FabricasPagamento } from './fabricas-pagamento.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
@@ -19,6 +21,13 @@ import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js'
 export const EVENTO_PAGAMENTO_NOTIFICADO = 'pagamento.notificado';
 
 type Cabecalhos = Readonly<Record<string, string | string[] | undefined>>;
+
+/** Sem adaptador para o webhook: 404; com `marcar`, também o cache negativo (loja sem a integração). */
+class SemIntegracao extends Error {
+  constructor(readonly marcar: boolean) {
+    super('sem integração');
+  }
+}
 
 /**
  * Recebe webhooks de pagamento (fatia 4b; decisões 0006 e 0008). Confere a assinatura com o
@@ -30,7 +39,11 @@ type Cabecalhos = Readonly<Record<string, string | string[] | undefined>>;
  * Tetos antes do banco (etapa 5, fatia 3a; risco M2 da 0008): validar exige ler a integração da
  * loja, então quem passou do teto de falhas por IP, ou inunda uma loja, recebe 429 sem consulta.
  * A falha conta antes do banco e é descontada quando o webhook é aceito (200): qualquer recusa
- * (404, 401, 400) fica contada, e uma rajada em paralelo não escapa do teto.
+ * (404, 401, 400) fica contada, e uma rajada em paralelo não escapa do teto. Os IPs oficiais do
+ * provedor do caminho contam só no teto de falhas da loja (fatia 3c; A1 da 0008).
+ *
+ * Cache negativo (fatia 3c; B1 da 0008): loja sem integração com o provedor (ou inexistente) fica
+ * marcada no Redis por alguns minutos, e o 404 seguinte sai sem ir ao banco.
  */
 @Injectable()
 export class WebhooksPagamentoService {
@@ -41,6 +54,8 @@ export class WebhooksPagamentoService {
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly limites: LimitesService,
+    private readonly fabricas: FabricasPagamento,
+    private readonly ausencia: AusenciaIntegracao,
   ) {}
 
   /** true se o webhook foi gravado agora; false se repetido. */
@@ -53,10 +68,14 @@ export class WebhooksPagamentoService {
     const atual = this.contexto.atual();
     // IPv6 pela rede /64. Sem o IP (proxy mal configurado), só o teto da loja vale.
     const ip = ipDesconhecido(atual?.ip) ? null : redeDoIp(atual.ip);
-    await this.limites.antesDoWebhook(tenantId, ip);
+    const origem = {
+      provedorDoIp: this.fabricas.ipDoProvedor(nomeProvedor, ip) ? nomeProvedor : null,
+    };
+    await this.limites.antesDoWebhook(tenantId, ip, origem);
     if (!corpoBruto || corpoBruto.length === 0) {
       throw new BadRequestException('Corpo do webhook ausente.');
     }
+    if (await this.ausencia.marcada(tenantId, nomeProvedor)) throw new NotFoundException();
     try {
       const gravado = await this.contexto.executar(
         {
@@ -67,16 +86,24 @@ export class WebhooksPagamentoService {
         },
         async () => {
           // Loja inexistente ou sem integração com o provedor: como se a rota não existisse.
-          const provedor = await this.provedores.daLoja(tenantId, nomeProvedor);
-          if (!provedor) throw new NotFoundException();
-          return this.gravar(provedor, tenantId, cabecalhos, corpoBruto);
+          const { adaptador, semIntegracao } = await this.provedores.resolver(
+            tenantId,
+            nomeProvedor,
+          );
+          if (!adaptador) throw new SemIntegracao(semIntegracao);
+          return this.gravar(adaptador, tenantId, cabecalhos, corpoBruto);
         },
       );
-      await this.limites.webhookAceito(ip);
+      await this.limites.webhookAceito(tenantId, ip, origem);
       return gravado;
     } catch (erro) {
-      // Loja do caminho inexistente (FK de tenant_id).
-      if (violouChaveEstrangeira(erro)) throw new NotFoundException();
+      // Provedor que não vale aqui ou credencial ilegível: 404 sem marca (a integração existe).
+      if (erro instanceof SemIntegracao && !erro.marcar) throw new NotFoundException();
+      // Sem a integração, ou loja do caminho inexistente (FK de tenant_id): 404 e marca.
+      if (erro instanceof SemIntegracao || violouChaveEstrangeira(erro)) {
+        await this.ausencia.marcar(tenantId, nomeProvedor);
+        throw new NotFoundException();
+      }
       throw erro;
     }
   }

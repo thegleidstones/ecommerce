@@ -20,11 +20,22 @@ const MAX_2FA_POR_USUARIO = 10;
  * Webhooks de pagamento (etapa 5, fatia 3a; risco M2 da decisão 0008): falhas por IP, somando
  * todas as lojas e provedores. Contadas de forma pessimista (cada webhook conta antes do banco e é
  * descontado quando aceito), para uma rajada em paralelo não passar inteira. Barra quem varre ids
- * de loja ou assina errado de fora. ATENÇÃO (3b): com um provedor real que permite a qualquer
- * conta cadastrar a URL (Asaas), falhas vindas dos IPs do próprio provedor barrariam todas as
- * lojas; os IPs oficiais do provedor precisam ficar fora deste balde antes de ativá-lo.
+ * de loja ou assina errado de fora. Os IPs oficiais do provedor ficam fora deste balde (fatia 3c;
+ * A1 da 0008): qualquer conta do Asaas cadastra a URL de qualquer loja, e as falhas vindas do
+ * próprio Asaas barrariam todas as lojas.
  */
 const MAX_FALHAS_WEBHOOK_POR_IP = 30;
+/**
+ * Falhas de webhook vindas dos IPs do provedor, por loja (fatia 3c). Só barra a loja visada (uma
+ * conta do Asaas com o token errado), nunca as outras. Pessimista como o balde global.
+ */
+const MAX_FALHAS_WEBHOOK_DO_PROVEDOR_POR_LOJA = 100;
+/**
+ * Falhas vindas dos IPs de um provedor, somando todas as lojas (revisão da 3c, M1). Alto (muitas
+ * lojas recebem do mesmo provedor), só contra varredura de lojas por quem forjar o IP dele com um
+ * TRUST_PROXY frouxo.
+ */
+const MAX_FALHAS_WEBHOOK_DO_PROVEDOR = 5000;
 /** Desconta um webhook aceito só se o balde ainda existe (nunca cria chave sem validade). */
 const DESCONTAR_SE_EXISTE = `if redis.call('exists', KEYS[1]) == 1 then return redis.call('decr', KEYS[1]) end return 0`;
 /**
@@ -34,6 +45,12 @@ const DESCONTAR_SE_EXISTE = `if redis.call('exists', KEYS[1]) == 1 then return r
 const MAX_WEBHOOK_POR_LOJA_E_IP = 600;
 /** Testes de conexão por loja e provedor na janela (cada um é uma chamada ao provedor). */
 const MAX_TESTES_INTEGRACAO = 10;
+
+/** De onde veio o webhook. */
+export interface OrigemWebhook {
+  /** Nome do provedor do caminho quando o IP é um dos oficiais dele (conferido por quem chama). */
+  provedorDoIp?: string | null;
+}
 
 export class MuitasTentativasException extends HttpException {
   constructor() {
@@ -146,8 +163,21 @@ export class LimitesService {
    * IP (descontada em `webhookAceito`) e a entrega para a loja; 429 se o IP falhou demais ou se a
    * loja recebeu webhooks demais desse IP. `ip` já normalizado por quem chama (rede /64 no IPv6);
    * null quando desconhecido: aí vale só o teto da loja (um balde global único negaria a todos).
+   * IP do provedor (`provedorDoIp`): fora do balde por IP e do teto total da loja; contam só as
+   * falhas na loja (teto próprio) e, alto, as do provedor em todas as lojas.
    */
-  async antesDoWebhook(tenantId: string, ip: string | null): Promise<void> {
+  async antesDoWebhook(
+    tenantId: string,
+    ip: string | null,
+    { provedorDoIp = null }: OrigemWebhook = {},
+  ): Promise<void> {
+    if (ip !== null && provedorDoIp) {
+      const doProvedor = await this.contar(this.chaveFalhasDoProvedor(provedorDoIp));
+      if (doProvedor > MAX_FALHAS_WEBHOOK_DO_PROVEDOR) throw new MuitasTentativasException();
+      const naLoja = await this.contar(this.chaveFalhasDoProvedorNaLoja(tenantId, provedorDoIp));
+      if (naLoja > MAX_FALHAS_WEBHOOK_DO_PROVEDOR_POR_LOJA) throw new MuitasTentativasException();
+      return;
+    }
     if (ip !== null) {
       const falhas = await this.contar(this.chaveFalhasWebhook(ip));
       if (falhas > MAX_FALHAS_WEBHOOK_POR_IP) throw new MuitasTentativasException();
@@ -156,13 +186,34 @@ export class LimitesService {
   }
 
   /** Webhook aceito (inclusive repetido): desconta a falha contada em `antesDoWebhook`. */
-  async webhookAceito(ip: string | null): Promise<void> {
+  async webhookAceito(
+    tenantId: string,
+    ip: string | null,
+    { provedorDoIp = null }: OrigemWebhook = {},
+  ): Promise<void> {
     if (ip === null) return;
-    await this.redis.eval(DESCONTAR_SE_EXISTE, 1, this.chaveFalhasWebhook(ip));
+    if (!provedorDoIp) {
+      await this.redis.eval(DESCONTAR_SE_EXISTE, 1, this.chaveFalhasWebhook(ip));
+      return;
+    }
+    await this.redis.eval(DESCONTAR_SE_EXISTE, 1, this.chaveFalhasDoProvedor(provedorDoIp));
+    await this.redis.eval(
+      DESCONTAR_SE_EXISTE,
+      1,
+      this.chaveFalhasDoProvedorNaLoja(tenantId, provedorDoIp),
+    );
   }
 
   private chaveFalhasWebhook(ip: string): string {
     return chaveRedisGlobal('limite', 'webhook-falhas', this.resumo('ip', ip));
+  }
+
+  private chaveFalhasDoProvedor(provedor: string): string {
+    return chaveRedisGlobal('limite', 'webhook-falhas-provedor', provedor);
+  }
+
+  private chaveFalhasDoProvedorNaLoja(tenantId: string, provedor: string): string {
+    return chaveRedisDaLoja(tenantId, 'limite', 'webhook-falhas-provedor', provedor);
   }
 
   /**

@@ -19,7 +19,7 @@ export interface OpcoesClienteAsaas {
   fetch?: typeof fetch;
 }
 
-type Metodo = 'GET' | 'POST';
+type Metodo = 'GET' | 'POST' | 'PUT';
 
 interface Requisicao {
   consulta?: Readonly<Record<string, string>>;
@@ -72,8 +72,21 @@ export class ClienteAsaas {
     return this.requisitar('GET', caminho, schema, requisicao);
   }
 
-  async post<T>(caminho: string, corpo: unknown, schema: z.ZodType<T>): Promise<T> {
-    const resposta = await this.requisitar('POST', caminho, schema, { corpo });
+  post<T>(caminho: string, corpo: unknown, schema: z.ZodType<T>): Promise<T> {
+    return this.enviar('POST', caminho, corpo, schema);
+  }
+
+  put<T>(caminho: string, corpo: unknown, schema: z.ZodType<T>): Promise<T> {
+    return this.enviar('PUT', caminho, corpo, schema);
+  }
+
+  private async enviar<T>(
+    metodo: 'POST' | 'PUT',
+    caminho: string,
+    corpo: unknown,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    const resposta = await this.requisitar(metodo, caminho, schema, { corpo });
     if (resposta === null) throw erro.respostaInvalida();
     return resposta;
   }

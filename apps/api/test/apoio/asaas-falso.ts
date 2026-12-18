@@ -1,14 +1,15 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { crc16Ccitt } from '../../src/modules/pagamentos/br-code.js';
 
 /*
- * Servidor falso do Asaas para os testes (etapa 5, fatia 3b). Só o que o adaptador usa, no formato
- * da documentação oficial: webhooks (listagem), clientes, cobranças e QR Pix. Cada chave de API é
- * uma conta separada (o estado de uma loja não aparece na outra), e chave desconhecida dá 401.
- * Alavancas: falhar com um status, atrasar além do timeout e devolver QR inválido.
+ * Servidor falso do Asaas para os testes (etapas 5, fatias 3b e 3c). Só o que o adaptador usa, no
+ * formato da documentação oficial: webhooks (listar, criar e atualizar; até 10 por conta), clientes,
+ * cobranças e QR Pix. Cada chave de API é uma conta separada (o estado de uma loja não aparece na
+ * outra), e chave desconhecida dá 401. Alavancas: falhar com um status, atrasar além do timeout e
+ * devolver QR inválido. `eventoWebhook` monta o corpo de um evento como o Asaas envia.
  */
 
 export interface ClienteFalso {
@@ -32,10 +33,41 @@ export interface CobrancaFalsa {
   deleted: boolean;
 }
 
+/** Webhook cadastrado na conta; guarda o `authToken` (o Asaas nunca o devolve). */
+export interface WebhookFalso {
+  id: string;
+  name: string;
+  url: string;
+  email: string | null;
+  enabled: boolean;
+  interrupted: boolean;
+  authToken: string | null;
+  sendType: string;
+  events: string[];
+}
+
 export interface ContaFalsa {
   clientes: Map<string, ClienteFalso>;
   cobrancas: Map<string, CobrancaFalsa>;
+  webhooks: Map<string, WebhookFalso>;
 }
+
+/** Corpo de um evento de webhook de cobrança, no formato da documentação (id com `&`). */
+export function eventoWebhook(idPagamento: string, event = 'PAYMENT_RECEIVED') {
+  return {
+    id: `evt_${randomBytes(16).toString('hex')}&${Math.floor(Math.random() * 1e9)}`,
+    event,
+    dateCreated: '2026-12-17 16:45:03',
+    payment: { object: 'payment', id: idPagamento, status: 'RECEIVED', value: 70 },
+  };
+}
+
+/** O que o Asaas devolve do webhook: tudo menos o token, no lugar dele `hasAuthToken`. */
+function webhookPublico({ authToken, ...resto }: WebhookFalso) {
+  return { ...resto, apiVersion: 3, hasAuthToken: authToken !== null, penalizedRequestsCount: 0 };
+}
+
+const EVENTOS = /^[A-Z_]{1,64}$/;
 
 export interface RequisicaoRecebida {
   metodo: string;
@@ -101,7 +133,7 @@ export class AsaasFalso {
   /** Abre uma conta com uma chave de API nova (formato da doc, com 50+ caracteres). */
   novaConta(): string {
     const chave = `$aact_hmlg_${randomBytes(24).toString('hex')}`;
-    this.contas.set(chave, { clientes: new Map(), cobrancas: new Map() });
+    this.contas.set(chave, { clientes: new Map(), cobrancas: new Map(), webhooks: new Map() });
     return chave;
   }
 
@@ -176,7 +208,55 @@ export class AsaasFalso {
     const rota = `${req.method} ${url.pathname}`;
     const id = /^\/v3\/payments\/([^/]+)(\/pixQrCode)?$/.exec(url.pathname);
 
-    if (rota === 'GET /v3/webhooks') return responder(res, 200, lista([]));
+    const webhookId = /^\/v3\/webhooks\/([^/]+)$/.exec(url.pathname);
+    if (rota === 'GET /v3/webhooks') {
+      const limite = Math.min(Number(url.searchParams.get('limit') ?? 10), 100);
+      return responder(
+        res,
+        200,
+        lista([...conta.webhooks.values()].slice(0, limite).map(webhookPublico)),
+      );
+    }
+    if (rota === 'POST /v3/webhooks') {
+      if (conta.webhooks.size >= 10) {
+        return recusar(res, 'invalid_action', 'Limite de 10 webhooks atingido.');
+      }
+      const problema = problemaDoWebhook(corpo, true);
+      if (problema) return recusar(res, 'invalid_object', problema);
+      const webhook: WebhookFalso = {
+        id: randomUUID(),
+        name: corpo.name as string,
+        url: corpo.url as string,
+        email: typeof corpo.email === 'string' ? corpo.email : null,
+        enabled: corpo.enabled as boolean,
+        interrupted: corpo.interrupted as boolean,
+        authToken: typeof corpo.authToken === 'string' ? corpo.authToken : null,
+        sendType: corpo.sendType as string,
+        events: corpo.events as string[],
+      };
+      conta.webhooks.set(webhook.id, webhook);
+      return responder(res, 200, webhookPublico(webhook));
+    }
+    if (req.method === 'PUT' && webhookId) {
+      const webhook = conta.webhooks.get(webhookId[1]!);
+      if (!webhook) return responder(res, 404, {});
+      const problema = problemaDoWebhook(corpo, false);
+      if (problema) return recusar(res, 'invalid_object', problema);
+      // Atualização parcial: o que não veio fica como estava.
+      for (const campo of [
+        'name',
+        'url',
+        'enabled',
+        'interrupted',
+        'authToken',
+        'sendType',
+        'events',
+      ] as const) {
+        if (corpo[campo] !== undefined)
+          (webhook as unknown as Record<string, unknown>)[campo] = corpo[campo];
+      }
+      return responder(res, 200, webhookPublico(webhook));
+    }
     if (rota === 'GET /v3/customers') {
       const cpf = url.searchParams.get('cpfCnpj');
       return responder(
@@ -257,6 +337,40 @@ export class AsaasFalso {
     }
     return responder(res, 404, {});
   }
+}
+
+/** Validação do corpo de criação (todos os campos obrigatórios da doc, menos o e-mail) ou de atualização. */
+function problemaDoWebhook(corpo: Record<string, unknown>, criacao: boolean): string | null {
+  const exigir = (campo: string, ok: (v: unknown) => boolean) =>
+    corpo[campo] === undefined
+      ? criacao
+        ? `${campo} obrigatório`
+        : null
+      : ok(corpo[campo])
+        ? null
+        : `${campo} inválido`;
+  return (
+    exigir('name', (v) => typeof v === 'string' && v.length > 0) ??
+    exigir('url', (v) => typeof v === 'string' && /^https?:\/\//.test(v)) ??
+    exigir('enabled', (v) => typeof v === 'boolean') ??
+    exigir('interrupted', (v) => typeof v === 'boolean') ??
+    exigir('sendType', (v) => v === 'SEQUENTIALLY' || v === 'NON_SEQUENTIALLY') ??
+    exigir(
+      'events',
+      (v) =>
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((e) => typeof e === 'string' && EVENTOS.test(e)),
+    ) ??
+    (corpo.authToken === undefined
+      ? null
+      : typeof corpo.authToken === 'string' &&
+          corpo.authToken.length >= 32 &&
+          corpo.authToken.length <= 255 &&
+          !/\s/.test(corpo.authToken)
+        ? null
+        : 'authToken inválido')
+  );
 }
 
 function lista(itens: unknown[]) {

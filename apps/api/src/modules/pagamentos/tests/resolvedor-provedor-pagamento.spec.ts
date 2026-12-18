@@ -124,7 +124,8 @@ describe('FabricasPagamento', () => {
       new FabricaPagamentoAsaas({
         NODE_ENV: 'development',
         PERMITIR_ADAPTADORES_FALSOS: 'nao',
-        PERMITIR_ASAAS_EM_PRODUCAO: 'nao',
+        API_URL_PUBLICA: undefined,
+        IPS_WEBHOOK_ASAAS: [],
         ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
         ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
         ASAAS_TIMEOUT_MS: 1_000,
@@ -149,7 +150,8 @@ describe('ResolvedorProvedorPagamento com o Asaas', () => {
         new FabricaPagamentoAsaas({
           NODE_ENV: 'development',
           PERMITIR_ADAPTADORES_FALSOS: 'nao',
-          PERMITIR_ASAAS_EM_PRODUCAO: 'nao',
+          API_URL_PUBLICA: undefined,
+          IPS_WEBHOOK_ASAAS: [],
           ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
           ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
           ASAAS_TIMEOUT_MS: 1_000,

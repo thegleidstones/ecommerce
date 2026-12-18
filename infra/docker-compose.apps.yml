@@ -39,6 +39,9 @@ x-ambiente-api: &ambiente-api
   ASAAS_URL_SANDBOX: ${ASAAS_URL_SANDBOX:-https://api-sandbox.asaas.com/v3}
   ASAAS_URL_PRODUCAO: ${ASAAS_URL_PRODUCAO:-https://api.asaas.com/v3}
   ASAAS_TIMEOUT_MS: ${ASAAS_TIMEOUT_MS:-10000}
+  # Fatia 3c: endereço público da API (URL do webhook criado no Asaas). Aqui, o do proxy local, que
+  # o Asaas não alcança: para receber webhooks do sandbox, defina o endereço de um túnel em infra/.env.
+  API_URL_PUBLICA: ${API_URL_PUBLICA:-http://api.localhost:8080}
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
 x-ambiente-so-api: &ambiente-so-api

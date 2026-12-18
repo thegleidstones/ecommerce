@@ -8,6 +8,15 @@ import { FabricasPagamento } from './fabricas-pagamento.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 
 /**
+ * Adaptador da loja, ou por que não há: `semIntegracao` só quando a loja não tem a integração (não
+ * quando o provedor não vale neste ambiente ou a credencial está ilegível). O webhook usa a
+ * diferença para o cache negativo.
+ */
+export type ResolucaoProvedor =
+  | { adaptador: ProvedorPagamento; semIntegracao: false }
+  | { adaptador: null; semIntegracao: boolean };
+
+/**
  * Provedor de pagamento de cada loja (etapa 5, fatia 1; decisão 0008). Substitui o provedor global
  * da etapa 4: cada loja liga o seu em Integrações, com as próprias credenciais.
  *   - `daLoja(tenantId)`: o da integração ativa (checkout e cobrança de pedido novo).
@@ -34,6 +43,11 @@ export class ResolvedorProvedorPagamento {
   }
 
   async daLoja(tenantId: string, provedor?: string): Promise<ProvedorPagamento | null> {
+    return (await this.resolver(tenantId, provedor)).adaptador;
+  }
+
+  /** Como `daLoja`, dizendo se faltou a integração (para o cache negativo do webhook). */
+  async resolver(tenantId: string, provedor?: string): Promise<ResolucaoProvedor> {
     let integracao: IntegracaoParaAdaptador | null;
     let adaptador: ProvedorPagamento | null;
     try {
@@ -41,20 +55,21 @@ export class ResolvedorProvedorPagamento {
         provedor === undefined
           ? await this.leitura.ativa(tenantId, 'pagamento')
           : await this.leitura.doProvedor(tenantId, 'pagamento', provedor);
-      if (!integracao) return null;
+      if (!integracao) return { adaptador: null, semIntegracao: true };
       // A fábrica também recusa credencial fora do formato do provedor (como ilegível).
       adaptador = this.fabricas.montar(integracao);
     } catch (erro) {
       if (!(erro instanceof CredenciaisIlegiveisError)) throw erro;
       this.logger.warn({ provedor: provedor ?? 'ativo' }, 'credencial da integração ilegível');
-      return null;
+      return { adaptador: null, semIntegracao: false };
     }
     if (!adaptador) {
       this.logger.warn(
         { provedor: integracao.provedor },
         'integração de pagamento com provedor indisponível neste ambiente',
       );
+      return { adaptador: null, semIntegracao: false };
     }
-    return adaptador;
+    return { adaptador, semIntegracao: false };
   }
 }

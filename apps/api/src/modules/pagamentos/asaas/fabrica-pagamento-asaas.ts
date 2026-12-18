@@ -11,6 +11,7 @@ import { CredenciaisIlegiveisError, dicaDaCredencial } from '../../integracoes/c
 import type { IntegracaoParaAdaptador } from '../../integracoes/integracoes.leitura.js';
 import type { CredenciaisPreparadas, FabricaProvedorPagamento } from '../fabricas-pagamento.js';
 import type { ProvedorPagamento } from '../provedor-pagamento.js';
+import { redeDoIp } from '../../vitrine/rede-ip.js';
 import { ClienteAsaas } from './cliente-asaas.js';
 import { ProvedorPagamentoAsaas } from './provedor-pagamento-asaas.js';
 
@@ -33,7 +34,8 @@ type ConfiguracaoAsaas = Pick<
   Configuracao,
   | 'NODE_ENV'
   | 'PERMITIR_ADAPTADORES_FALSOS'
-  | 'PERMITIR_ASAAS_EM_PRODUCAO'
+  | 'API_URL_PUBLICA'
+  | 'IPS_WEBHOOK_ASAAS'
   | 'ASAAS_URL_SANDBOX'
   | 'ASAAS_URL_PRODUCAO'
   | 'ASAAS_TIMEOUT_MS'
@@ -41,25 +43,25 @@ type ConfiguracaoAsaas = Pick<
 >;
 
 /**
- * Fábrica do Asaas (etapa 5, fatia 3b). O ambiente da integração (sandbox ou produção) escolhe a
- * URL. Credencial fora do formato conta como ilegível (o resolvedor a trata como "sem integração").
- * Em produção:
- *   - só disponível com PERMITIR_ASAAS_EM_PRODUCAO=sim (sem webhook até a 3c);
- *   - o sandbox só vale onde os adaptadores falsos valem: no sandbox do Asaas qualquer um confirma
- *     uma cobrança sem dinheiro, o que numa loja real seria um pagamento falso.
+ * Fábrica do Asaas (etapa 5, fatias 3b e 3c). O ambiente da integração (sandbox ou produção) escolhe
+ * a URL. Credencial fora do formato conta como ilegível (o resolvedor a trata como "sem integração").
+ * A URL do webhook leva a loja (`API_URL_PUBLICA/webhooks/pagamentos/asaas/<loja>`). Em produção, o
+ * sandbox só vale onde os adaptadores falsos valem: no sandbox do Asaas qualquer um confirma uma
+ * cobrança sem dinheiro, o que numa loja real seria um pagamento falso.
  */
 @Injectable()
 export class FabricaPagamentoAsaas implements FabricaProvedorPagamento {
   readonly nome = 'asaas' as const;
   readonly semCredenciais = false;
-  readonly disponivel: boolean;
+  readonly disponivel = true;
+  /** IPs oficiais do Asaas, já normalizados como os dos tetos (rede /64 no IPv6). */
+  readonly ipsWebhook: ReadonlySet<string>;
   private readonly sandboxPermitido: boolean;
   private readonly log = new Logger('ClienteAsaas');
 
   constructor(@Inject(CONFIGURACAO) private readonly config: ConfiguracaoAsaas) {
-    this.disponivel =
-      config.NODE_ENV !== 'production' || config.PERMITIR_ASAAS_EM_PRODUCAO === 'sim';
     this.sandboxPermitido = adaptadoresFalsosPermitidos(config);
+    this.ipsWebhook = new Set(config.IPS_WEBHOOK_ASAAS.map(redeDoIp));
   }
 
   ambientePermitido(ambiente: AmbienteIntegracao): boolean {
@@ -76,6 +78,9 @@ export class FabricaPagamentoAsaas implements FabricaProvedorPagamento {
   montar(integracao: IntegracaoParaAdaptador): ProvedorPagamento {
     const credenciais = credenciaisAsaasSchema.safeParse(integracao.credenciais);
     if (!credenciais.success) throw new CredenciaisIlegiveisError();
+    const log = {
+      warn: (dados: Record<string, unknown>, mensagem: string) => this.log.warn(dados, mensagem),
+    };
     const cliente = new ClienteAsaas({
       urlBase:
         integracao.ambiente === 'producao'
@@ -84,8 +89,17 @@ export class FabricaPagamentoAsaas implements FabricaProvedorPagamento {
       chaveApi: credenciais.data.chaveApi,
       timeoutMs: this.config.ASAAS_TIMEOUT_MS,
       versao: this.config.APP_VERSION,
-      log: { warn: (dados, mensagem) => this.log.warn(dados, mensagem) },
+      log,
     });
-    return new ProvedorPagamentoAsaas(integracao.tenantId, cliente);
+    const base = this.config.API_URL_PUBLICA;
+    return new ProvedorPagamentoAsaas(
+      integracao.tenantId,
+      cliente,
+      {
+        url: base ? `${base}/webhooks/pagamentos/asaas/${integracao.tenantId}` : null,
+        token: credenciais.data.tokenWebhook,
+      },
+      log,
+    );
   }
 }

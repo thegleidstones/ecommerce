@@ -154,6 +154,7 @@ const MENSAGENS_ERRO_CONEXAO: Record<string, string> = {
   provedor_indisponivel: 'O provedor não respondeu agora. Tente testar de novo em alguns minutos.',
   requisicao_recusada: 'O provedor recusou o pedido. Confira os dados da sua conta no provedor.',
   resposta_invalida: 'O provedor respondeu de um jeito inesperado. Tente testar de novo.',
+  webhooks_esgotados: 'Sua conta do Asaas já tem 10 webhooks. Apague um no Asaas e teste de novo.',
 };
 
 /** Texto da última falha do teste (o código já vem normalizado pela API). */

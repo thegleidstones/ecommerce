@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AsaasFalso } from '../../../../../test/apoio/asaas-falso.js';
+import { AsaasFalso, eventoWebhook } from '../../../../../test/apoio/asaas-falso.js';
 import { validarBrCode } from '../../br-code.js';
 import { chaveCobranca } from '../../chave-cobranca.js';
 import { ErroProvedorPagamento, type NovaCobranca } from '../../provedor-pagamento.js';
 import { ClienteAsaas, TETO_RESPOSTA_ASAAS } from '../cliente-asaas.js';
-import { ProvedorPagamentoAsaas } from '../provedor-pagamento-asaas.js';
+import {
+  EVENTOS_WEBHOOK_ASAAS,
+  ProvedorPagamentoAsaas,
+  type WebhookAsaas,
+} from '../provedor-pagamento-asaas.js';
 
 const LOJA = '11111111-1111-4111-8111-111111111111';
 const CPF = '52998224725';
 const NOME = 'Ana Souza Pereira';
 const EMAIL = 'ana.souza@exemplo.com';
+const TOKEN = 'tK9_x2'.repeat(7) + 'z';
+const URL_WEBHOOK = `https://api.teste/webhooks/pagamentos/asaas/${LOJA}`;
+const SEM_WEBHOOK: WebhookAsaas = { url: null, token: TOKEN };
 
 let asaas: AsaasFalso;
 let logs: { dados: Record<string, unknown>; mensagem: string }[];
@@ -21,7 +28,7 @@ beforeAll(async () => {
 afterAll(() => asaas?.fechar());
 afterEach(() => asaas.limparAlavancas());
 
-function provedor(chaveApi: string, timeoutMs = 2_000) {
+function provedor(chaveApi: string, timeoutMs = 2_000, webhook: WebhookAsaas = SEM_WEBHOOK) {
   logs = [];
   const cliente = new ClienteAsaas({
     urlBase: asaas.url,
@@ -30,7 +37,7 @@ function provedor(chaveApi: string, timeoutMs = 2_000) {
     versao: '1.2.3',
     log: { warn: (dados, mensagem) => logs.push({ dados, mensagem }) },
   });
-  return new ProvedorPagamentoAsaas(LOJA, cliente);
+  return new ProvedorPagamentoAsaas(LOJA, cliente, webhook);
 }
 
 function novaCobranca(extra: Partial<NovaCobranca> = {}): NovaCobranca {
@@ -224,7 +231,9 @@ describe('ProvedorPagamentoAsaas: erros normalizados (sem CPF, corpo nem mensage
       log: { warn: (dados, mensagem) => logs.push({ dados, mensagem }) },
     });
     logs = [];
-    const erro = await erroDe(new ProvedorPagamentoAsaas(LOJA, cliente).testarConexao());
+    const erro = await erroDe(
+      new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK).testarConexao(),
+    );
     expect(erro).toMatchObject({ codigo: 'provedor_indisponivel', repetivel: true });
   });
 
@@ -304,20 +313,176 @@ describe('ProvedorPagamentoAsaas: consulta e o resto da interface', () => {
     expect(asaas.conta(chaveB).cobrancas.size).toBe(0);
   });
 
-  it('teste de conexão: lista de webhooks, leve e autenticada', async () => {
+  it('estorno não suportado', async () => {
+    const p = provedor(asaas.novaConta());
+    expect(await erroDe(p.estornar())).toMatchObject({ codigo: 'nao_suportado', repetivel: false });
+  });
+});
+
+describe('ProvedorPagamentoAsaas: teste de conexão e webhook na conta (fatia 3c)', () => {
+  const comWebhook = (chave: string, token = TOKEN) =>
+    provedor(chave, 2_000, { url: URL_WEBHOOK, token });
+
+  it('sem URL pública: só a lista de webhooks, leve e autenticada (nada criado)', async () => {
     const chave = asaas.novaConta();
+    const inicio = asaas.requisicoes.length;
     await provedor(chave).testarConexao();
-    expect(asaas.requisicoes.at(-1)).toMatchObject({
-      metodo: 'GET',
-      caminho: '/v3/webhooks',
-      consulta: { limit: '1' },
-      chave,
-    });
+    expect(asaas.requisicoes.slice(inicio)).toMatchObject([
+      { metodo: 'GET', caminho: '/v3/webhooks', consulta: { limit: '1' }, chave },
+    ]);
+    expect(asaas.conta(chave).webhooks.size).toBe(0);
   });
 
-  it('webhook sempre recusado até a 3c; estorno não suportado', async () => {
-    const p = provedor(asaas.novaConta());
-    expect(p.validarWebhook()).toBeNull();
-    expect(await erroDe(p.estornar())).toMatchObject({ codigo: 'nao_suportado', repetivel: false });
+  it('cria o webhook da loja: URL, token, eventos de cobrança, envio em ordem, sem e-mail', async () => {
+    const chave = asaas.novaConta();
+    await comWebhook(chave).testarConexao();
+    const [webhook, ...outros] = [...asaas.conta(chave).webhooks.values()];
+    expect(outros).toHaveLength(0);
+    expect(webhook).toMatchObject({
+      url: URL_WEBHOOK,
+      authToken: TOKEN,
+      enabled: true,
+      interrupted: false,
+      sendType: 'SEQUENTIALLY',
+      email: null,
+      events: [...EVENTOS_WEBHOOK_ASAAS],
+    });
+    expect(asaas.requisicoes.at(-2)).toMatchObject({ consulta: { limit: '100' } });
+  });
+
+  it('testar de novo atualiza o existente (token novo, fila destravada), sem criar outro', async () => {
+    const chave = asaas.novaConta();
+    await comWebhook(chave).testarConexao();
+    const [criado] = [...asaas.conta(chave).webhooks.values()];
+    criado!.interrupted = true;
+    criado!.enabled = false;
+    const novoToken = 'nOv0-'.repeat(8) + 'xy';
+    await comWebhook(chave, novoToken).testarConexao();
+    expect(asaas.conta(chave).webhooks.size).toBe(1);
+    expect(asaas.requisicoes.at(-1)).toMatchObject({
+      metodo: 'PUT',
+      caminho: `/v3/webhooks/${criado!.id}`,
+    });
+    expect(criado).toMatchObject({ authToken: novoToken, interrupted: false, enabled: true });
+  });
+
+  it('10 webhooks na conta sem o nosso: webhooks_esgotados, não repetível', async () => {
+    const chave = asaas.novaConta();
+    for (let i = 0; i < 10; i++) {
+      asaas.conta(chave).webhooks.set(`w${i}`, {
+        id: `w${i}`,
+        name: 'Outro sistema',
+        url: `https://outro.teste/${i}`,
+        email: 'ti@outro.teste',
+        enabled: true,
+        interrupted: false,
+        authToken: null,
+        sendType: 'SEQUENTIALLY',
+        events: ['PAYMENT_CREATED'],
+      });
+    }
+    const erro = await erroDe(comWebhook(chave).testarConexao());
+    expect(erro).toMatchObject({ codigo: 'webhooks_esgotados', repetivel: false });
+    expect(asaas.conta(chave).webhooks.size).toBe(10);
+
+    // Com o nosso entre os 10, atualiza normalmente.
+    asaas.conta(chave).webhooks.get('w3')!.url = URL_WEBHOOK;
+    await comWebhook(chave).testarConexao();
+    expect(asaas.conta(chave).webhooks.get('w3')!.authToken).toBe(TOKEN);
+  });
+
+  it('erros normalizados: chave recusada, Asaas fora do ar e recusa da criação', async () => {
+    expect(await erroDe(comWebhook(`$aact_hmlg_${'0'.repeat(48)}`).testarConexao())).toMatchObject({
+      codigo: 'credenciais_invalidas',
+    });
+    const chave = asaas.novaConta();
+    asaas.falhar(503);
+    expect(await erroDe(comWebhook(chave).testarConexao())).toMatchObject({
+      codigo: 'provedor_indisponivel',
+      repetivel: true,
+    });
+    // Token fora das regras do Asaas (curto): a criação é recusada (400).
+    expect(await erroDe(comWebhook(chave, 'curto').testarConexao())).toMatchObject({
+      codigo: 'requisicao_recusada',
+      repetivel: false,
+    });
+  });
+});
+
+describe('ProvedorPagamentoAsaas: validarWebhook (fatia 3c)', () => {
+  const p = () => provedor(asaas.novaConta());
+  const corpo = (dados: unknown) => Buffer.from(JSON.stringify(dados));
+  const valido = eventoWebhook('pay_080225913252');
+
+  it('token certo e evento de cobrança: o id do evento e o da cobrança', () => {
+    expect(p().validarWebhook({ 'asaas-access-token': TOKEN }, corpo(valido))).toEqual({
+      eventoExternoId: valido.id,
+      idExterno: 'pay_080225913252',
+    });
+    // Qualquer evento com payment.id: nada é confiado sem a consulta.
+    const outro = eventoWebhook('pay_1', 'PAYMENT_OVERDUE');
+    expect(p().validarWebhook({ 'asaas-access-token': TOKEN }, corpo(outro))).not.toBeNull();
+  });
+
+  it('token errado, de outro tamanho, vazio, ausente ou em lista: null', () => {
+    for (const token of [
+      `${TOKEN.slice(0, -1)}Z`,
+      `${TOKEN}x`,
+      TOKEN.slice(0, 10),
+      '',
+      undefined,
+      [TOKEN],
+      [TOKEN, TOKEN],
+    ]) {
+      expect(
+        p().validarWebhook({ 'asaas-access-token': token }, corpo(valido)),
+        JSON.stringify(token),
+      ).toBeNull();
+    }
+    expect(p().validarWebhook({}, corpo(valido))).toBeNull();
+    // A chave de API no lugar do token não serve.
+    expect(p().validarWebhook({ access_token: TOKEN }, corpo(valido))).toBeNull();
+  });
+
+  it('o log diz o motivo (token ou corpo, com os nomes dos campos), nunca valores', () => {
+    const registros: { dados: Record<string, unknown>; mensagem: string }[] = [];
+    const cliente = new ClienteAsaas({
+      urlBase: asaas.url,
+      chaveApi: asaas.novaConta(),
+      timeoutMs: 2_000,
+      versao: 'x',
+      log: { warn: () => undefined },
+    });
+    const comLog = new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK, {
+      warn: (dados, mensagem) => registros.push({ dados, mensagem }),
+    });
+    comLog.validarWebhook({ 'asaas-access-token': 'errado'.repeat(8) }, corpo(valido));
+    comLog.validarWebhook({ 'asaas-access-token': TOKEN }, corpo({ ...valido, id: 'x.y' }));
+    expect(registros.map((r) => r.dados)).toEqual([
+      { motivo: 'token' },
+      { motivo: 'corpo', campos: ['id'] },
+    ]);
+    expect(JSON.stringify(registros)).not.toContain('errado');
+    expect(JSON.stringify(registros)).not.toContain(TOKEN);
+  });
+
+  it('corpo malformado, id sem evt_, sem payment ou com payment.id inválido: null', () => {
+    const h = { 'asaas-access-token': TOKEN };
+    for (const bruto of [
+      Buffer.from('não é json'),
+      Buffer.from('null'),
+      corpo([valido]),
+      corpo({ ...valido, id: '05b708f961d739ea7eba7e4db318f621' }),
+      corpo({ ...valido, id: 'evt_' }),
+      corpo({ ...valido, id: `evt_${'a'.repeat(151)}` }),
+      corpo({ ...valido, id: 'evt_a/../b' }),
+      corpo({ ...valido, event: 'payment received' }),
+      corpo({ id: valido.id, event: valido.event }),
+      corpo({ ...valido, payment: { id: '../pay_1' } }),
+      corpo({ ...valido, payment: { id: 123 } }),
+      corpo({ ...valido, payment: { id: '' } }),
+    ]) {
+      expect(p().validarWebhook(h, bruto), bruto.toString().slice(0, 60)).toBeNull();
+    }
   });
 });

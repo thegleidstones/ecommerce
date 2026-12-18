@@ -13,6 +13,7 @@ import { BancoLoja } from '../../src/infra/banco/banco-loja.service.js';
 import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
 import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
+import { AusenciaIntegracao } from '../../src/modules/integracoes/ausencia-integracao.js';
 import { IntegracoesLeitura } from '../../src/modules/integracoes/integracoes.leitura.js';
 import { EVENTO_TESTE_SOLICITADO } from '../../src/modules/integracoes/integracoes.service.js';
 import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-conexao.consumidor.js';
@@ -25,13 +26,17 @@ import { ErroProvedorPagamento } from '../../src/modules/pagamentos/provedor-pag
 import { ResolvedorProvedorPagamento } from '../../src/modules/pagamentos/resolvedor-provedor-pagamento.js';
 import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
-import { AsaasFalso } from '../apoio/asaas-falso.js';
+import { AsaasFalso, eventoWebhook } from '../apoio/asaas-falso.js';
 import { naLoja } from '../apoio/banco.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
-// Adaptador Asaas (etapa 5, fatia 3b) contra o servidor falso do Asaas. Lojas novas: as da semente
-// seguem com o falso ativo para os outros arquivos.
+// Adaptador Asaas (etapa 5, fatias 3b e 3c) contra o servidor falso do Asaas. Lojas novas: as da
+// semente seguem com o falso ativo para os outros arquivos.
 const ASAAS = '/painel/integracoes/pagamento/asaas';
+/** API_URL_PUBLICA de teste: o teste de conexão cria o webhook com ela. */
+const API_PUBLICA = 'https://api.teste.local';
+/** Um dos IPs oficiais do Asaas (IPS_WEBHOOK_ASAAS padrão). */
+const IP_ASAAS = '54.94.183.101';
 const MEDIDAS = { pesoG: 450, alturaMm: 40, larguraMm: 280, comprimentoMm: 350 };
 const TOTAL = 7000; // 5000 do produto + 2000 do frete fixo falso
 
@@ -52,6 +57,7 @@ let resolvedor: ResolvedorProvedorPagamento;
 let testeConexao: TesteConexaoConsumidor;
 let cobranca: CobrancaPedidoConsumidor;
 let expiracao: ExpiracaoPedidosService;
+let confirmacao: ConfirmacaoPagamentoService;
 
 /** CPF válido ao acaso: o teto por CPF do checkout fica no Redis, que sobrevive entre execuções. */
 function novoCpf(): string {
@@ -264,6 +270,7 @@ beforeAll(async () => {
   process.env.ASAAS_URL_SANDBOX = asaas.url;
   process.env.ASAAS_URL_PRODUCAO = asaas.url;
   process.env.ASAAS_TIMEOUT_MS = '1000';
+  process.env.API_URL_PUBLICA = API_PUBLICA;
   app = await criarApp();
   const bancoE2E = inject('bancoE2E');
   poolApp = new pg.Pool({ connectionString: bancoE2E.urlApp, max: 3 });
@@ -276,15 +283,12 @@ beforeAll(async () => {
     contexto,
     app.get(IntegracoesLeitura, { strict: false }),
     app.get(FabricasPagamento, { strict: false }),
+    app.get(AusenciaIntegracao, { strict: false }),
   );
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedor);
   const pedidos = app.get(PedidosService, { strict: false });
-  expiracao = new ExpiracaoPedidosService(
-    banco,
-    contexto,
-    pedidos,
-    new ConfirmacaoPagamentoService(banco, pedidos, resolvedor),
-  );
+  confirmacao = new ConfirmacaoPagamentoService(banco, pedidos, resolvedor);
+  expiracao = new ExpiracaoPedidosService(banco, contexto, pedidos, confirmacao);
 });
 
 afterEach(() => asaas.limparAlavancas());
@@ -297,6 +301,7 @@ afterAll(async () => {
   delete process.env.ASAAS_URL_SANDBOX;
   delete process.env.ASAAS_URL_PRODUCAO;
   delete process.env.ASAAS_TIMEOUT_MS;
+  delete process.env.API_URL_PUBLICA;
 });
 
 describe('Asaas: conectar e testar', () => {
@@ -477,7 +482,7 @@ describe('Asaas: cobrança Pix do pedido', () => {
   });
 });
 
-describe('Asaas: confirmação pela expiração (sem webhook até a 3c)', () => {
+describe('Asaas: confirmação pela expiração (a rede de segurança do webhook)', () => {
   it('pago no Asaas: a expiração consulta e confirma o pedido', async () => {
     const loja = await novaLoja();
     await ligarAsaas(loja);
@@ -515,18 +520,218 @@ describe('Asaas: confirmação pela expiração (sem webhook até a 3c)', () => 
     expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('expirado');
     expect(await statusPedido(loja, pedido.id)).toBe('expirado');
   });
+});
 
-  it('webhook do Asaas: 401 até a 3c, mesmo com a integração ligada', async () => {
+/** Webhook como o Asaas manda: corpo do evento e o token no cabeçalho. */
+function webhook(
+  lojaId: string,
+  corpo: unknown,
+  token: string | undefined,
+  ip: string = ipAleatorio(),
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/webhooks/pagamentos/asaas/${lojaId}`,
+    headers: {
+      'content-type': 'application/json',
+      ...(token === undefined ? {} : { 'asaas-access-token': token }),
+    },
+    payload: JSON.stringify(corpo),
+    remoteAddress: ip,
+  });
+}
+
+/** O webhook que o teste de conexão criou na conta da loja (com o token guardado). */
+function webhookDaConta(loja: LojaTeste) {
+  const webhooks = [...asaas.conta(loja.chave).webhooks.values()];
+  expect(webhooks).toHaveLength(1);
+  return webhooks[0]!;
+}
+
+/** Entrega os `pagamento.notificado` da loja ainda não confirmados, como o despachante. */
+async function confirmarNotificados(loja: LojaTeste) {
+  const eventos = await consultar<{ dados: { provedor: string; idExterno: string } }>(
+    loja.id,
+    "select dados from outbox_eventos where tipo = 'pagamento.notificado'",
+  );
+  for (const { dados } of eventos) {
+    await comoJob(loja.id, () =>
+      confirmacao.confirmarCobranca(loja.id, dados.provedor, dados.idExterno),
+    );
+  }
+  return eventos.length;
+}
+
+describe('Asaas: webhook criado no teste de conexão (fatia 3c)', () => {
+  it('cria o webhook com a URL da loja, o token guardado e os 5 eventos de cobrança', async () => {
+    const loja = await novaLoja();
+    await conectar(loja);
+    expect(await testar(loja)).toBe('ok');
+    const criado = webhookDaConta(loja);
+    expect(criado).toMatchObject({
+      url: `${API_PUBLICA}/webhooks/pagamentos/asaas/${loja.id}`,
+      enabled: true,
+      interrupted: false,
+      sendType: 'SEQUENTIALLY',
+      events: [
+        'PAYMENT_RECEIVED',
+        'PAYMENT_CONFIRMED',
+        'PAYMENT_REFUNDED',
+        'PAYMENT_DELETED',
+        'PAYMENT_CHARGEBACK_REQUESTED',
+      ],
+    });
+    expect(criado.authToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('reconectar e testar de novo atualiza o token (não cria outro webhook)', async () => {
+    const loja = await novaLoja();
+    await conectar(loja);
+    expect(await testar(loja)).toBe('ok');
+    const primeiro = webhookDaConta(loja).authToken;
+    await conectar(loja);
+    expect(await testar(loja)).toBe('ok');
+    const atualizado = webhookDaConta(loja);
+    expect(atualizado.authToken).not.toBe(primeiro);
+    // O token antigo deixa de valer.
+    const resposta = await webhook(loja.id, eventoWebhook('pay_123'), primeiro!);
+    expect(resposta.statusCode).toBe(401);
+  });
+
+  it('conta já com 10 webhooks: falhou com webhooks_esgotados', async () => {
+    const loja = await novaLoja();
+    for (let i = 0; i < 10; i++) {
+      asaas.conta(loja.chave).webhooks.set(`w${i}`, {
+        id: `w${i}`,
+        name: 'Outro',
+        url: `https://outro.teste/${i}`,
+        email: null,
+        enabled: true,
+        interrupted: false,
+        authToken: null,
+        sendType: 'SEQUENTIALLY',
+        events: ['PAYMENT_CREATED'],
+      });
+    }
+    await conectar(loja);
+    expect(await testar(loja)).toBe('falhou');
+    const [linha] = await consultar<{ erro_codigo: string }>(
+      loja.id,
+      "select erro_codigo from integracoes_loja where provedor = 'asaas'",
+    );
+    expect(linha!.erro_codigo).toBe('webhooks_esgotados');
+  });
+});
+
+describe('Asaas: webhook recebido (fatia 3c)', () => {
+  it('pago no Asaas e webhook com o token: 200, pagamento.notificado gravado e pedido confirmado', async () => {
     const loja = await novaLoja();
     await ligarAsaas(loja);
-    const resposta = await app.inject({
-      method: 'POST',
-      url: `/webhooks/pagamentos/asaas/${loja.id}`,
-      headers: { 'content-type': 'application/json', 'asaas-access-token': 'x'.repeat(43) },
-      payload: JSON.stringify({ id: 'evt_1', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_1' } }),
-      remoteAddress: ipAleatorio(),
-    });
-    expect(resposta.statusCode).toBe(401);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo!, 'RECEIVED');
+    const evento = eventoWebhook(pagamento!.id_externo!);
+    const token = webhookDaConta(loja).authToken!;
+
+    const resposta = await webhook(loja.id, evento, token);
+    expect(resposta.statusCode, resposta.body).toBe(200);
+    const recebidos = await consultar<{ evento_externo_id: string }>(
+      loja.id,
+      "select evento_externo_id from webhooks_recebidos where provedor = 'asaas'",
+    );
+    expect(recebidos.map((r) => r.evento_externo_id)).toEqual([evento.id]);
+
+    expect(await confirmarNotificados(loja)).toBe(1);
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('aprovado');
+
+    // O Asaas reenvia (entrega "pelo menos uma vez"): 200, sem segundo registro.
+    expect((await webhook(loja.id, evento, token)).statusCode).toBe(200);
+    const [{ total }] = (await consultar<{ total: number }>(
+      loja.id,
+      "select count(*)::int as total from webhooks_recebidos where provedor = 'asaas'",
+    )) as [{ total: number }];
+    expect(total).toBe(1);
+  });
+
+  it('token errado, ausente ou corpo malformado: 401, nada gravado', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const token = webhookDaConta(loja).authToken!;
+    expect((await webhook(loja.id, eventoWebhook('pay_1'), 'y'.repeat(43))).statusCode).toBe(401);
+    expect((await webhook(loja.id, eventoWebhook('pay_1'), undefined)).statusCode).toBe(401);
+    expect((await webhook(loja.id, { id: 'evt_1', event: 'X' }, token)).statusCode).toBe(401);
+    const recebidos = await consultar(loja.id, 'select 1 from webhooks_recebidos');
+    expect(recebidos).toHaveLength(0);
+  });
+
+  it('cobrança de outra loja na mesma conta: aceito, mas não confirma nada', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo!, 'RECEIVED');
+    // A cobrança é de outra loja do mesmo lojista (outra chave de idempotência).
+    asaas.conta(loja.chave).cobrancas.get(pagamento!.id_externo!)!.externalReference = randomUUID();
+    const token = webhookDaConta(loja).authToken!;
+
+    const resposta = await webhook(loja.id, eventoWebhook(pagamento!.id_externo!), token);
+    expect(resposta.statusCode).toBe(200);
+    await confirmarNotificados(loja);
+    expect(await statusPedido(loja, pedido.id)).not.toBe('pago');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('pendente');
+  });
+
+  it('loja sem integração: 404; a segunda vez não vai ao banco (cache); conectar limpa o cache', async () => {
+    const loja = await novaLoja();
+    const evento = eventoWebhook('pay_1');
+    const espiao = vi.spyOn(resolvedor, 'resolver');
+    try {
+      expect((await webhook(loja.id, evento, 'x'.repeat(43))).statusCode).toBe(404);
+      expect(espiao).toHaveBeenCalledTimes(1);
+      expect((await webhook(loja.id, evento, 'x'.repeat(43))).statusCode).toBe(404);
+      expect(espiao).toHaveBeenCalledTimes(1);
+
+      await conectar(loja);
+      // Conectada (token novo, ainda não testada): o webhook volta a ler o banco e confere o token.
+      expect((await webhook(loja.id, evento, 'x'.repeat(43))).statusCode).toBe(401);
+      expect(espiao).toHaveBeenCalledTimes(2);
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it('loja inexistente: 404 e marcada no cache', async () => {
+    const inexistente = randomUUID();
+    const ausencia = app.get(AusenciaIntegracao, { strict: false });
+    expect((await webhook(inexistente, eventoWebhook('pay_1'), 'x'.repeat(43))).statusCode).toBe(
+      404,
+    );
+    expect(await ausencia.marcada(inexistente, 'asaas')).toBe(true);
+  });
+
+  it('o teste ok limpa o cache (webhook que marcou a ausência depois do commit da conexão)', async () => {
+    const loja = await novaLoja();
+    const ausencia = app.get(AusenciaIntegracao, { strict: false });
+    await conectar(loja);
+    await ausencia.marcar(loja.id, 'asaas');
+    expect(await testar(loja)).toBe('ok');
+    expect(await ausencia.marcada(loja.id, 'asaas')).toBe(false);
+  });
+
+  it('falhas vindas de um IP do Asaas não barram webhooks de outra loja', async () => {
+    const [visada, outra] = [await novaLoja(), await novaLoja()];
+    await ligarAsaas(visada);
+    await ligarAsaas(outra);
+    // Uma conta do Asaas aponta para a loja visada com o token errado: muito além do teto global.
+    for (let i = 0; i < 40; i++) {
+      await webhook(visada.id, eventoWebhook('pay_1'), 'z'.repeat(43), IP_ASAAS);
+    }
+    const token = webhookDaConta(outra).authToken!;
+    const resposta = await webhook(outra.id, eventoWebhook('pay_2'), token, IP_ASAAS);
+    expect(resposta.statusCode, resposta.body).toBe(200);
   });
 });
 
@@ -547,6 +752,21 @@ describe('Asaas: isolamento entre lojas', () => {
     );
     expect(await comoJob(B.id, () => resolvedor.daLoja(B.id, 'asaas'))).toBeNull();
     expect(await testar(B)).toBe('falhou');
+    // O webhook da B responde 404, mas sem a marca de "sem integração" (a integração existe).
+    expect((await webhook(B.id, eventoWebhook('pay_1'), 'x'.repeat(43))).statusCode).toBe(404);
+    expect(await app.get(AusenciaIntegracao, { strict: false }).marcada(B.id, 'asaas')).toBe(false);
+  });
+
+  it('o token do webhook da A não passa no webhook da B', async () => {
+    const A = await novaLoja();
+    const B = await novaLoja();
+    await ligarAsaas(A);
+    await ligarAsaas(B);
+    const tokenA = webhookDaConta(A).authToken!;
+    expect(webhookDaConta(B).url).toBe(`${API_PUBLICA}/webhooks/pagamentos/asaas/${B.id}`);
+    expect((await webhook(A.id, eventoWebhook('pay_1'), tokenA)).statusCode).toBe(200);
+    expect((await webhook(B.id, eventoWebhook('pay_1'), tokenA)).statusCode).toBe(401);
+    expect(await consultar(B.id, 'select 1 from webhooks_recebidos')).toHaveLength(0);
   });
 
   it('a cobrança da Brisa usa a chave da Brisa (o Asaas confere a chave por requisição)', async () => {

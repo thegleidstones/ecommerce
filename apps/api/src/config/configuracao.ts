@@ -129,10 +129,23 @@ export const configuracaoSchema = z.object({
   /** Tempo máximo de cada chamada ao Asaas; estourou, a fila repete (provedor_indisponivel). */
   ASAAS_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(10_000),
   /**
-   * "sim" libera o Asaas com NODE_ENV=production. Sem o webhook (fatia 3c), o pagamento só é
-   * confirmado na expiração: não liberar com lojas reais antes da 3c. Fora de produção vale sempre.
+   * Endereço público da API, sem barra no fim (ex.: https://api.exemplo.com.br). O worker monta com
+   * ele a URL do webhook que cria na conta do Asaas do lojista (fatia 3c). Em produção, obrigatória
+   * e https (salvo no compose local, onde os adaptadores falsos valem). Fora de produção, sem ela o
+   * teste de conexão só confere a chave e não cria o webhook.
    */
-  PERMITIR_ASAAS_EM_PRODUCAO: z.enum(['sim', 'nao']).default('nao'),
+  API_URL_PUBLICA: z
+    .url({ protocol: /^https?$/ })
+    .refine((valor) => !valor.endsWith('/'), 'sem barra no fim')
+    .optional(),
+  /**
+   * IPs de onde o Asaas envia os webhooks (fatia 3c; docs.asaas.com, "IPs oficiais"). As falhas
+   * vindas deles não contam no balde global de falhas por IP (qualquer conta do Asaas cadastra a
+   * URL de qualquer loja), só no da loja. Padrão: os de produção da documentação.
+   */
+  IPS_WEBHOOK_ASAAS: listaSeparadaPorVirgula
+    .pipe(z.array(z.union([z.ipv4(), z.ipv6()])))
+    .default(['52.67.12.206', '18.230.8.159', '54.94.136.112', '54.94.183.101']),
   /**
    * "sim" libera os adaptadores falsos com NODE_ENV=production (frete, verificação humana e o
    * pagamento falso, que cada loja liga em Integrações). Só para o compose local de réplicas; nunca
@@ -273,6 +286,23 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
         if (!config[nome].startsWith('https://')) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'use https em produção' });
         }
+      }
+      // O Asaas só chama a API por um endereço público; o token do webhook vai no cabeçalho.
+      if (!config.API_URL_PUBLICA) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['API_URL_PUBLICA'],
+          message: 'obrigatória em produção',
+        });
+      } else if (
+        !config.API_URL_PUBLICA.startsWith('https://') &&
+        config.PERMITIR_ADAPTADORES_FALSOS !== 'sim'
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['API_URL_PUBLICA'],
+          message: 'use https em produção',
+        });
       }
       for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {

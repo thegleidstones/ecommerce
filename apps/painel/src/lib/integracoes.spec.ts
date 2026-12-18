@@ -137,6 +137,8 @@ describe('mensagens', () => {
     expect(mensagemErroConexao('limite_provedor')).toMatch(/esperar/);
     expect(mensagemErroConexao('provedor_indisponivel')).toMatch(/não respondeu/);
     expect(mensagemErroConexao('requisicao_recusada')).toMatch(/recusou o pedido/);
+    // Fatia 3c: o teste de conexão cria o webhook na conta do Asaas (até 10 por conta).
+    expect(mensagemErroConexao('webhooks_esgotados')).toMatch(/10 webhooks/);
   });
 
   it('mostra o código quando não o conhece', () => {

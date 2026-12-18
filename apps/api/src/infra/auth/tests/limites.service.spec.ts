@@ -59,7 +59,7 @@ describe('tetos do webhook de pagamento', () => {
   /** Webhook aceito: conta e desconta. */
   const aceitar = async (loja: string, ip: string | null) => {
     await limites.antesDoWebhook(loja, ip);
-    await limites.webhookAceito(ip);
+    await limites.webhookAceito(loja, ip);
   };
 
   it('só as falhas ficam contadas: webhooks aceitos nunca barram o provedor', async () => {
@@ -99,7 +99,8 @@ describe('tetos do webhook de pagamento', () => {
   });
 
   it('desconto sem balde (venceu a janela) não cria chave', async () => {
-    await limites.webhookAceito('203.0.113.12');
+    await limites.webhookAceito(randomUUID(), '203.0.113.12');
+    await limites.webhookAceito(randomUUID(), '203.0.113.12', { provedorDoIp: 'asaas' });
     expect(valores.size).toBe(0);
   });
 
@@ -122,6 +123,65 @@ describe('tetos do webhook de pagamento', () => {
     expect(chaves.some((c) => c.startsWith(`tenant:${loja}:limite:webhook:`))).toBe(true);
     expect(chaves.some((c) => c.startsWith('limite:webhook-falhas:'))).toBe(true);
     expect(chaves.join(' ')).not.toContain(ip);
+  });
+});
+
+describe('tetos do webhook vindo dos IPs do provedor (A1 da 0008)', () => {
+  const DO_PROVEDOR = { provedorDoIp: 'asaas' };
+  const ip = '52.67.12.206';
+
+  it('falhas do IP do provedor não contam no balde global: as outras lojas seguem livres', async () => {
+    // Uma conta do Asaas com o token errado mira várias lojas: muito além do teto global (30).
+    for (let i = 0; i < 200; i++) await limites.antesDoWebhook(randomUUID(), ip, DO_PROVEDOR);
+    await expect(limites.antesDoWebhook(randomUUID(), ip, DO_PROVEDOR)).resolves.toBeUndefined();
+    expect([...valores.keys()].some((c) => c.startsWith('limite:webhook-falhas:'))).toBe(false);
+  });
+
+  it('nem no teto total da loja: entregas aceitas além de 600 passam', async () => {
+    const loja = randomUUID();
+    for (let i = 0; i < 700; i++) {
+      await limites.antesDoWebhook(loja, ip, DO_PROVEDOR);
+      await limites.webhookAceito(loja, ip, DO_PROVEDOR);
+    }
+    await expect(limites.antesDoWebhook(loja, ip, DO_PROVEDOR)).resolves.toBeUndefined();
+  });
+
+  it('as falhas contam só na loja visada: a 101ª é barrada, outra loja não é afetada', async () => {
+    const [visada, outra] = [randomUUID(), randomUUID()];
+    await vezes(100, () => limites.antesDoWebhook(visada, ip, DO_PROVEDOR));
+    await expect(limites.antesDoWebhook(visada, ip, DO_PROVEDOR)).rejects.toBeInstanceOf(
+      MuitasTentativasException,
+    );
+    await expect(limites.antesDoWebhook(outra, ip, DO_PROVEDOR)).resolves.toBeUndefined();
+    expect(
+      [...valores.keys()].some(
+        (c) => c === `tenant:${visada}:limite:webhook-falhas-provedor:asaas`,
+      ),
+    ).toBe(true);
+    // Outro provedor com IPs próprios não é afetado pelas falhas do Asaas na mesma loja.
+    await expect(
+      limites.antesDoWebhook(visada, ip, { provedorDoIp: 'outro' }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('teto alto do provedor em todas as lojas (varredura com IP forjado): a 5001ª é barrada', async () => {
+    for (let i = 0; i < 5000; i++) await limites.antesDoWebhook(randomUUID(), ip, DO_PROVEDOR);
+    await expect(limites.antesDoWebhook(randomUUID(), ip, DO_PROVEDOR)).rejects.toBeInstanceOf(
+      MuitasTentativasException,
+    );
+    // Entregas aceitas descontam: o provedor legítimo não chega ao teto.
+    const loja = randomUUID();
+    await limites.webhookAceito(loja, ip, DO_PROVEDOR);
+    await limites.webhookAceito(loja, ip, DO_PROVEDOR);
+    await expect(limites.antesDoWebhook(loja, ip, DO_PROVEDOR)).resolves.toBeUndefined();
+  });
+
+  it('o mesmo IP fora da lista segue no balde global', async () => {
+    await vezes(30, () => limites.antesDoWebhook(randomUUID(), ip));
+    await expect(limites.antesDoWebhook(randomUUID(), ip)).rejects.toBeInstanceOf(
+      MuitasTentativasException,
+    );
+    await expect(limites.antesDoWebhook(randomUUID(), ip, DO_PROVEDOR)).resolves.toBeUndefined();
   });
 });
 

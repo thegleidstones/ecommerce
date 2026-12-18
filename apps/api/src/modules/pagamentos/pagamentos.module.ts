@@ -29,7 +29,13 @@ import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js'
     FabricasPagamento,
     ResolvedorProvedorPagamento,
   ],
-  // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker).
-  exports: [ResolvedorProvedorPagamento, FabricasPagamento, ProvedorPagamentoFalso],
+  // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker). O núcleo
+  // das integrações vai junto (webhook e rotas do painel usam o cache negativo).
+  exports: [
+    ResolvedorProvedorPagamento,
+    FabricasPagamento,
+    ProvedorPagamentoFalso,
+    IntegracoesModule,
+  ],
 })
 export class PagamentosModule {}

@@ -9,6 +9,7 @@ import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
 import { FabricasPagamento } from '../pagamentos/fabricas-pagamento.js';
 import { ErroProvedorPagamento } from '../pagamentos/provedor-pagamento.js';
+import { AusenciaIntegracao } from './ausencia-integracao.js';
 import { CredenciaisIlegiveisError } from './credenciais.js';
 import { IntegracoesLeitura } from './integracoes.leitura.js';
 import { EVENTO_TESTE_SOLICITADO } from './integracoes.service.js';
@@ -39,6 +40,7 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
     private readonly contexto: ContextoRequisicao,
     private readonly leitura: IntegracoesLeitura,
     private readonly fabricas: FabricasPagamento,
+    private readonly ausencia: AusenciaIntegracao,
   ) {}
 
   async tratar(evento: DadosJobEvento): Promise<void> {
@@ -73,7 +75,7 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
     const codigo = await this.chamarProvedor(tenantId, linha.provedor);
     const status = codigo ? 'falhou' : 'ok';
 
-    return this.banco.transacao(async (tx) => {
+    const desfecho = await this.banco.transacao(async (tx): Promise<DesfechoTeste> => {
       const [gravada] = await tx
         .update(integracoesLoja)
         .set({ statusConexao: status, erroCodigo: codigo, testadaEm: sql`now()` })
@@ -98,6 +100,9 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
       });
       return status;
     });
+    // Cobre o webhook que leu o banco antes do commit da conexão e marcou a ausência depois.
+    if (desfecho === 'ok') await this.ausencia.limpar(tenantId, linha.provedor);
+    return desfecho;
   }
 
   /** null se a conexão funcionou; senão, o código normalizado da falha. */

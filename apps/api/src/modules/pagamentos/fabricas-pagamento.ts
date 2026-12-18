@@ -23,6 +23,11 @@ export interface FabricaProvedorPagamento {
    * todos os que o contrato aceita.
    */
   ambientePermitido?(ambiente: AmbienteIntegracao): boolean;
+  /**
+   * IPs de onde o provedor envia webhooks (já normalizados como os tetos: rede /64 no IPv6). Falhas
+   * vindas deles contam só no teto da loja, nunca no balde global (decisão 0008, A1).
+   */
+  readonly ipsWebhook?: ReadonlySet<string>;
   /** CredenciaisIlegiveisError se as credenciais guardadas não servem a este provedor. */
   montar(integracao: IntegracaoParaAdaptador): ProvedorPagamento;
 }
@@ -53,6 +58,11 @@ export class FabricasPagamento {
   fabrica(nome: string): FabricaProvedorPagamento | null {
     const fabrica = this.porNome.get(nome);
     return fabrica?.disponivel ? fabrica : null;
+  }
+
+  /** O IP (já normalizado) é de onde o provedor envia webhooks. */
+  ipDoProvedor(nome: string, ip: string | null): boolean {
+    return ip !== null && (this.porNome.get(nome)?.ipsWebhook?.has(ip) ?? false);
   }
 
   /** O provedor não exige credencial (vale mesmo fora do ambiente em que está disponível). */

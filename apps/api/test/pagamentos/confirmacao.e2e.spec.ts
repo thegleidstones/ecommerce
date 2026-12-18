@@ -463,7 +463,7 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
       // Cada um como webhook aceito (conta e desconta a falha), como faria o provedor legítimo.
       for (let i = 0; i < 600; i++) {
         await limites.antesDoWebhook(aurora.id, ip);
-        await limites.webhookAceito(ip);
+        await limites.webhookAceito(aurora.id, ip);
       }
 
       const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };

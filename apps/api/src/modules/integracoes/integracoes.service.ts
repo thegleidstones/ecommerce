@@ -24,6 +24,7 @@ import { integracoesLoja } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
 import { FabricasPagamento } from '../pagamentos/fabricas-pagamento.js';
+import { AusenciaIntegracao } from './ausencia-integracao.js';
 import { cifrarCredenciais } from './credenciais.js';
 
 type LinhaIntegracao = typeof integracoesLoja.$inferSelect;
@@ -57,6 +58,7 @@ export class IntegracoesService {
     private readonly fabricas: FabricasPagamento,
     @Inject(COFRE_SEGREDOS) private readonly cofre: CofreSegredos,
     private readonly limites: LimitesService,
+    private readonly ausencia: AusenciaIntegracao,
   ) {}
 
   async listar(): Promise<ListaIntegracoesResposta> {
@@ -101,7 +103,7 @@ export class IntegracoesService {
     const credencialDica = preparadas?.dica ?? null;
 
     try {
-      return await this.banco.transacao(async (tx) => {
+      const resposta = await this.banco.transacao(async (tx) => {
         const atual = await this.travar(tx, tenantId, entrada.provedor);
         if (
           atual &&
@@ -136,6 +138,9 @@ export class IntegracoesService {
         });
         return this.paraResposta(linha!);
       });
+      // Depois do commit: o webhook do provedor deixa de responder 404 pelo cache negativo.
+      await this.ausencia.limpar(tenantId, entrada.provedor);
+      return resposta;
     } catch (erro) {
       // Primeira conexão do mesmo provedor em duas requisições ao mesmo tempo.
       if (violouUnicidade(erro, 'integracoes_loja_provedor_key')) throw conflito('em_andamento');

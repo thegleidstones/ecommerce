@@ -20,6 +20,7 @@ import {
   cifrarCredenciais,
   CredenciaisIlegiveisError,
 } from '../../src/modules/integracoes/credenciais.js';
+import { AusenciaIntegracao } from '../../src/modules/integracoes/ausencia-integracao.js';
 import { IntegracoesLeitura } from '../../src/modules/integracoes/integracoes.leitura.js';
 import { EVENTO_TESTE_SOLICITADO } from '../../src/modules/integracoes/integracoes.service.js';
 import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-conexao.consumidor.js';
@@ -166,6 +167,7 @@ beforeAll(async () => {
     contexto,
     app.get(IntegracoesLeitura, { strict: false }),
     app.get(FabricasPagamento, { strict: false }),
+    app.get(AusenciaIntegracao, { strict: false }),
   );
   A = await novaLoja();
   B = await novaLoja();

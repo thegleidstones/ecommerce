@@ -241,8 +241,51 @@ describe('carregarConfiguracao: Asaas', () => {
     expect(config.ASAAS_URL_SANDBOX).toBe('https://api-sandbox.asaas.com/v3');
     expect(config.ASAAS_URL_PRODUCAO).toBe('https://api.asaas.com/v3');
     expect(config.ASAAS_TIMEOUT_MS).toBe(10_000);
-    // Sem webhook até a fatia 3c: em produção, só com a liberação explícita.
-    expect(config.PERMITIR_ASAAS_EM_PRODUCAO).toBe('nao');
+    expect(config.API_URL_PUBLICA).toBeUndefined();
+    expect(config.IPS_WEBHOOK_ASAAS).toEqual([
+      '52.67.12.206',
+      '18.230.8.159',
+      '54.94.136.112',
+      '54.94.183.101',
+    ]);
+  });
+
+  it('API_URL_PUBLICA: obrigatória e https em produção (http só com os falsos), sem barra no fim', () => {
+    const producao = { ...BASE, NODE_ENV: 'production' };
+    expect(() => carregarConfiguracao(producao)).toThrow(
+      /API_URL_PUBLICA: obrigatória em produção/,
+    );
+    expect(() =>
+      carregarConfiguracao({ ...producao, API_URL_PUBLICA: 'http://api.exemplo.com' }),
+    ).toThrow(/API_URL_PUBLICA: use https em produção/);
+    expect(() =>
+      carregarConfiguracao({
+        ...producao,
+        API_URL_PUBLICA: 'http://api.localhost:8080',
+        PERMITIR_ADAPTADORES_FALSOS: 'sim',
+      }),
+    ).not.toThrow(/API_URL_PUBLICA/);
+    expect(() =>
+      carregarConfiguracao({ ...producao, API_URL_PUBLICA: 'https://api.exemplo.com' }),
+    ).not.toThrow(/API_URL_PUBLICA/);
+    expect(() =>
+      carregarConfiguracao({ ...BASE, API_URL_PUBLICA: 'https://api.exemplo.com/' }),
+    ).toThrow(/API_URL_PUBLICA: sem barra no fim/);
+    expect(() => carregarConfiguracao({ ...BASE, API_URL_PUBLICA: 'ftp://api' })).toThrow(
+      /API_URL_PUBLICA/,
+    );
+  });
+
+  it('IPS_WEBHOOK_ASAAS: lista de IPs; recusa item inválido', () => {
+    expect(
+      carregarConfiguracao({ ...BASE, IPS_WEBHOOK_ASAAS: ' 203.0.113.1 , 2001:db8::1 ' })
+        .IPS_WEBHOOK_ASAAS,
+    ).toEqual(['203.0.113.1', '2001:db8::1']);
+    for (const invalido of ['203.0.113.300', '203.0.113.0/24', 'asaas.com']) {
+      expect(() => carregarConfiguracao({ ...BASE, IPS_WEBHOOK_ASAAS: invalido })).toThrow(
+        /IPS_WEBHOOK_ASAAS/,
+      );
+    }
   });
 
   it('em produção, só https (a chave do lojista vai no cabeçalho)', () => {
