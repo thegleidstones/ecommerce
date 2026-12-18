@@ -71,6 +71,8 @@ x-ambiente-worker: &ambiente-worker
   # Expiração dos pedidos (scheduler do BullMQ, uma varredura por intervalo com N workers).
   EXPIRACAO_LIGADA: ${EXPIRACAO_LIGADA:-sim}
   EXPIRACAO_INTERVALO_MS: ${EXPIRACAO_INTERVALO_MS:-60000}
+  # Conciliação diária com os provedores de pagamento (scheduler cron, uma rodada por dia).
+  CONCILIACAO_LIGADA: ${CONCILIACAO_LIGADA:-sim}
 
 x-saude: &saude
   interval: 5s

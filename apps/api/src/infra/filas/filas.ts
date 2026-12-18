@@ -76,3 +76,22 @@ export const dadosJobReconsultarCobrancaSchema = z.object({
   pagamentoId: z.uuid(),
 });
 export type DadosJobReconsultarCobranca = z.infer<typeof dadosJobReconsultarCobrancaSchema>;
+
+/*
+ * Fila `conciliacao` (etapa 5, fatia 6a): conciliação diária com os provedores de pagamento. Fila
+ * própria (e não a `tarefas`) para não depender da expiração estar ligada nem dividir o consumidor.
+ * Um job scheduler (`varrer-conciliacao`, cron no fuso de São Paulo) é o lock com N workers; a
+ * varredura enfileira um job por loja e provedor (`conciliar-loja`), com a loja nos dados e id
+ * determinístico por dia. Mesma exceção das outras filas: as chaves são da plataforma.
+ */
+export const FILA_CONCILIACAO = Symbol('FILA_CONCILIACAO');
+export const NOME_FILA_CONCILIACAO = 'conciliacao';
+
+export const TAREFA_VARRER_CONCILIACAO = 'varrer-conciliacao';
+export const TAREFA_CONCILIAR_LOJA = 'conciliar-loja';
+
+export const dadosJobConciliarLojaSchema = z.object({
+  tenantId: z.uuid(),
+  provedor: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
+});
+export type DadosJobConciliarLoja = z.infer<typeof dadosJobConciliarLojaSchema>;

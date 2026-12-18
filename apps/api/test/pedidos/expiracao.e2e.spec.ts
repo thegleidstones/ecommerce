@@ -342,6 +342,7 @@ describe('expiração de pedidos', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve('solicitado' as const),
+      listarCobrancas: () => Promise.resolve({ cobrancas: [], temMais: false }),
     };
     const servico = new ExpiracaoPedidosService(
       banco,
@@ -365,6 +366,7 @@ describe('expiração de pedidos', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve('solicitado' as const),
+      listarCobrancas: () => Promise.resolve({ cobrancas: [], temMais: false }),
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(
@@ -392,6 +394,7 @@ describe('expiração de pedidos', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve('solicitado' as const),
+      listarCobrancas: () => Promise.resolve({ cobrancas: [], temMais: false }),
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(

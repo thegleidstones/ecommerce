@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { listaPaginadaSchema, paginacaoConsultaSchema } from '../catalogo/comum.js';
 import { enderecoEntregaSchema } from './checkout.js';
 import {
+  estadoContestacaoSchema,
   estadoEstornoSchema,
   itemPedidoSchema,
   motivoDivergenciaSchema,
@@ -99,6 +100,15 @@ export const pagamentoPainelSchema = z.object({
    * pagamento ainda disponível na loja. Quem pode estornar é outra pergunta (`pagamentos.estornar`).
    */
   estornavel: z.boolean(),
+  /**
+   * O provedor devolveu o dinheiro sem estorno pedido pelo painel (estorno feito à mão na conta do
+   * provedor; etapa 5, fatia 6a). O pedido continua como estava.
+   */
+  estornadoForaEm: z.iso.datetime().nullable(),
+  /** Contestação (chargeback) do pagamento, vista pela conciliação (fatia 6a). */
+  contestacao: estadoContestacaoSchema.nullable(),
+  /** Quando a contestação foi aberta (só com `contestacao`). */
+  contestacaoEm: z.iso.datetime().nullable(),
 });
 export type PagamentoPainel = z.infer<typeof pagamentoPainelSchema>;
 

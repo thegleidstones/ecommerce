@@ -23,6 +23,9 @@ const PAGAMENTO: PagamentoPainel = {
   valorRecebidoCentavos: 7000,
   estorno: null,
   estornavel: true,
+  estornadoForaEm: null,
+  contestacao: null,
+  contestacaoEm: null,
 };
 
 const comEstorno = (

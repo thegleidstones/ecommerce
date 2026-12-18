@@ -46,4 +46,16 @@ export class VarredorPedidos {
     );
     return rows.map((r) => ({ tenantId: r.tenant_id, pagamentoId: r.pagamento_id }));
   }
+
+  /**
+   * Lojas com algum pagamento do provedor criado nos últimos `dias` (conciliação diária; etapa 5,
+   * fatia 6a). Só a loja: o job relê a integração e os pagamentos sob RLS.
+   */
+  async lojasAConciliar(provedor: string, dias: number, limite: number): Promise<string[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string }>(
+      'select tenant_id from lojas_a_conciliar($1, $2, $3)',
+      [provedor, dias, limite],
+    );
+    return rows.map((r) => r.tenant_id);
+  }
 }

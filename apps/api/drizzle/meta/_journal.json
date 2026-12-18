@@ -169,6 +169,13 @@
       "when": 1797602301539,
       "tag": "0023_valor_recebido_divergencia",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797608075164,
+      "tag": "0024_conciliacao",
+      "breakpoints": true
     }
   ]
 }

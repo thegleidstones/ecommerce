@@ -305,3 +305,26 @@ describe('carregarConfiguracao: Asaas', () => {
     );
   });
 });
+
+describe('conciliação com os provedores (etapa 5, fatia 6a)', () => {
+  it('ligada por padrão às 4 h, janela de 30 dias e até 50 páginas; valores com limites', () => {
+    expect(carregarConfiguracao({ ...BASE })).toMatchObject({
+      CONCILIACAO_LIGADA: 'sim',
+      CONCILIACAO_CRON: '0 4 * * *',
+      CONCILIACAO_JANELA_DIAS: 30,
+      CONCILIACAO_MAX_PAGINAS: 50,
+    });
+    expect(carregarConfiguracao({ ...BASE, CONCILIACAO_CRON: '30 3 * * 1-5' })).toMatchObject({
+      CONCILIACAO_CRON: '30 3 * * 1-5',
+    });
+    expect(() => carregarConfiguracao({ ...BASE, CONCILIACAO_CRON: 'todo dia' })).toThrow(
+      /CONCILIACAO_CRON/,
+    );
+    expect(() => carregarConfiguracao({ ...BASE, CONCILIACAO_JANELA_DIAS: '91' })).toThrow(
+      /CONCILIACAO_JANELA_DIAS/,
+    );
+    expect(() => carregarConfiguracao({ ...BASE, CONCILIACAO_MAX_PAGINAS: '0' })).toThrow(
+      /CONCILIACAO_MAX_PAGINAS/,
+    );
+  });
+});

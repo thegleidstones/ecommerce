@@ -10,7 +10,7 @@ import { crc16Ccitt } from '../../src/modules/pagamentos/br-code.js';
  * clientes, cobranças Pix e cartão (com a fatura `invoiceUrl`), remoção de cobrança e QR Pix. Cada
  * chave de API é uma conta separada (o estado de uma loja não aparece na outra), e chave
  * desconhecida dá 401. Alavancas: falhar com um status, atrasar além do timeout, devolver QR
- * inválido, trocar o host da fatura, recusar a remoção e recusar o estorno (fatia 5a: o estorno
+ * inválido, trocar o host da fatura, recusar a remoção, contestar (chargeback, fatia 6a) e recusar o estorno (fatia 5a: o estorno
  * total por `POST /payments/{id}/refund`, que deixa a cobrança em REFUND_REQUESTED com um estorno
  * PENDING em `refunds`; `concluirEstorno` faz o Asaas terminá-lo). `eventoWebhook` monta o corpo de um evento como o Asaas envia.
  */
@@ -36,6 +36,8 @@ export interface CobrancaFalsa {
   deleted: boolean;
   /** Fatura hospedada (página de pagamento), como o Asaas devolve em toda cobrança. */
   invoiceUrl: string;
+  /** Dia da criação (AAAA-MM-DD, fuso de Brasília), como o Asaas devolve; filtro da listagem. */
+  dateCreated: string;
   /** Estornos pedidos (fatia 5a), como na resposta do Asaas. */
   refunds: { status: string; value: number; description: string | null }[] | null;
 }
@@ -209,6 +211,42 @@ export class AsaasFalso {
     this.conta(chave).cobrancas.get(id)!.status = status;
   }
 
+  /**
+   * Cobrança posta direto na conta (fatia 6a): duplicata com a nossa chave, criada à mão ou em
+   * outro dia. Devolve o id.
+   */
+  cobrancaDireta(
+    chave: string,
+    dados: Partial<Omit<CobrancaFalsa, 'id'>> & { value: number },
+  ): string {
+    const cobranca: CobrancaFalsa = {
+      id: novoId('pay'),
+      customer: novoId('cus'),
+      billingType: 'PIX',
+      dueDate: diaDe(new Date()),
+      externalReference: null,
+      description: null,
+      status: 'PENDING',
+      deleted: false,
+      invoiceUrl: `https://${this.hostFatura}/i/${randomBytes(6).toString('hex')}`,
+      dateCreated: diaDe(new Date()),
+      refunds: null,
+      ...dados,
+    };
+    this.conta(chave).cobrancas.set(cobranca.id, cobranca);
+    return cobranca.id;
+  }
+
+  /** O comprador contesta a compra (chargeback, fatia 6a); depois `mudarStatus` dá o desfecho. */
+  contestar(chave: string, id: string): void {
+    this.mudarStatus(chave, id, 'CHARGEBACK_REQUESTED');
+  }
+
+  /** Muda o dia de criação (cobrança antiga, fora da janela da conciliação). */
+  mudarDataCriacao(chave: string, id: string, dia: string): void {
+    this.conta(chave).cobrancas.get(id)!.dateCreated = dia;
+  }
+
   apagar(chave: string, id: string): void {
     this.conta(chave).cobrancas.get(id)!.deleted = true;
   }
@@ -328,15 +366,32 @@ export class AsaasFalso {
     }
     if (rota === 'GET /v3/payments') {
       const referencia = url.searchParams.get('externalReference');
-      return responder(
-        res,
-        200,
-        lista(
-          [...conta.cobrancas.values()].filter(
-            (c) => c.externalReference === referencia && !c.deleted,
+      if (referencia !== null) {
+        return responder(
+          res,
+          200,
+          lista(
+            [...conta.cobrancas.values()].filter(
+              (c) => c.externalReference === referencia && !c.deleted,
+            ),
           ),
-        ),
+        );
+      }
+      // Listagem da conciliação (fatia 6a): criadas desde o dia, sem as apagadas, em páginas.
+      const desde = url.searchParams.get('dateCreated[ge]') ?? '0000-00-00';
+      const offset = Math.max(Number(url.searchParams.get('offset') ?? 0), 0);
+      const limite = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 10), 1), 100);
+      const todas = [...conta.cobrancas.values()].filter(
+        (c) => !c.deleted && c.dateCreated >= desde,
       );
+      return responder(res, 200, {
+        object: 'list',
+        hasMore: offset + limite < todas.length,
+        totalCount: todas.length,
+        limit: limite,
+        offset,
+        data: todas.slice(offset, offset + limite),
+      });
     }
     if (rota === 'POST /v3/payments') {
       const cliente = conta.clientes.get(String(corpo.customer));
@@ -363,6 +418,7 @@ export class AsaasFalso {
         status: 'PENDING',
         deleted: false,
         invoiceUrl: `https://${this.hostFatura}/i/${randomBytes(6).toString('hex')}`,
+        dateCreated: diaDe(new Date()),
         refunds: null,
       };
       conta.cobrancas.set(cobranca.id, cobranca);
@@ -456,6 +512,16 @@ function problemaDoWebhook(corpo: Record<string, unknown>, criacao: boolean): st
         ? null
         : 'authToken inválido')
   );
+}
+
+/** Dia no fuso de Brasília, como as datas do Asaas. */
+function diaDe(instante: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(instante);
 }
 
 function lista(itens: unknown[]) {

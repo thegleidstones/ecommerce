@@ -71,6 +71,25 @@ export interface CobrancaConsultada {
   estornoEmAndamento: boolean | null;
 }
 
+/** Página da listagem de cobranças (conciliação diária; etapa 5, fatia 6a). */
+export interface ConsultaListagemCobrancas {
+  /** Só cobranças criadas a partir deste instante (o provedor pode arredondar para o dia). */
+  criadasDesde: Date;
+  offset: number;
+  /** Até 100. */
+  limite: number;
+}
+
+export interface PaginaCobrancas {
+  /**
+   * Só cobranças com a nossa chave (criadas pela plataforma): as criadas à mão na conta do provedor
+   * ficam de fora. Mesmo formato e mapeamento de consultarCobranca.
+   */
+  cobrancas: CobrancaConsultada[];
+  /** Há mais páginas depois desta. */
+  temMais: boolean;
+}
+
 /** Evento de webhook já validado (assinatura) e normalizado. Nada nele é confiado sem consulta. */
 export interface EventoWebhookPagamento {
   eventoExternoId: string;
@@ -129,6 +148,11 @@ export interface ProvedorPagamento {
    * loja, recusada pelo provedor): ErroProvedorPagamento não repetível com o código normalizado.
    */
   estornar(dados: EstornoPagamento): Promise<DesfechoEstorno>;
+  /**
+   * Lista as cobranças da conta criadas desde uma data, em páginas (conciliação diária; etapa 5,
+   * fatia 6a). Fora de transação, numa fila. Erro sobe e a fila repete.
+   */
+  listarCobrancas(consulta: ConsultaListagemCobrancas): Promise<PaginaCobrancas>;
 }
 
 /**

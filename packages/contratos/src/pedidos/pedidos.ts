@@ -62,6 +62,29 @@ export const ESTADOS_ESTORNO = ['solicitado', 'concluido', 'falhou'] as const;
 export const estadoEstornoSchema = z.enum(ESTADOS_ESTORNO);
 export type EstadoEstorno = z.infer<typeof estadoEstornoSchema>;
 
+/**
+ * Contestação (chargeback) de um pagamento aprovado, vista pela conciliação com o provedor (etapa 5,
+ * fatia 6a): `aberta` enquanto a disputa corre, `ganha` (o dinheiro ficou com a loja) ou `perdida`
+ * (o dinheiro voltou ao comprador e o pagamento fica `estornado`).
+ */
+export const ESTADOS_CONTESTACAO = ['aberta', 'ganha', 'perdida'] as const;
+export const estadoContestacaoSchema = z.enum(ESTADOS_CONTESTACAO);
+export type EstadoContestacao = z.infer<typeof estadoContestacaoSchema>;
+
+/**
+ * Quem originou o estorno do evento `pagamento.estornado` (fatia 6a): o dono pelo painel (pagamento
+ * divergente) ou o próprio provedor (estorno feito à mão na conta do provedor, achado pela
+ * conciliação ou pelo webhook).
+ */
+export const ORIGENS_ESTORNO = ['painel', 'provedor'] as const;
+export const origemEstornoSchema = z.enum(ORIGENS_ESTORNO);
+export type OrigemEstorno = z.infer<typeof origemEstornoSchema>;
+
+/** Desfecho da contestação encerrada (evento `pagamento.contestacao_encerrada`). */
+export const DESFECHOS_CONTESTACAO = ['ganha', 'perdida'] as const;
+export const desfechoContestacaoSchema = z.enum(DESFECHOS_CONTESTACAO);
+export type DesfechoContestacao = z.infer<typeof desfechoContestacaoSchema>;
+
 /** Item do pedido: foto do produto no momento da compra (não muda se o catálogo mudar). */
 export const itemPedidoSchema = z.object({
   variacaoId: z.uuid(),

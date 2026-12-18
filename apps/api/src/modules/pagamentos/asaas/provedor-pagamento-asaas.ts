@@ -11,7 +11,9 @@ import {
   type EstornoPagamento,
   type MetodoCobranca,
   type EventoWebhookPagamento,
+  type ConsultaListagemCobrancas,
   type NovaCobranca,
+  type PaginaCobrancas,
   type ProvedorPagamento,
 } from '../provedor-pagamento.js';
 import type { ClienteAsaas, LogAsaas } from './cliente-asaas.js';
@@ -46,6 +48,21 @@ const clienteSchema = z.object({
   notificationDisabled: z.boolean().optional().default(false),
 });
 const lista = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item) });
+/** Página da listagem (`GET /payments`): `hasMore` diz se há mais depois desta. */
+const paginaSchema = z.object({ data: z.array(cobrancaSchema).max(100), hasMore: z.boolean() });
+
+/** Itens por página na listagem (o máximo do Asaas). */
+export const LIMITE_PAGINA_ASAAS = 100;
+
+/** Dia (AAAA-MM-DD) no fuso do Asaas (o de Brasília), para os filtros de data da listagem. */
+export function diaAsaas(instante: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(instante);
+}
 const qrPixSchema = z.object({ payload: z.string().min(1).max(512) });
 const remocaoSchema = z.object({ deleted: z.boolean().optional() });
 
@@ -241,9 +258,36 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
     const cobranca = await this.cliente.get(`/payments/${idExterno}`, cobrancaSchema, {
       aceita404: true,
     });
-    if (!cobranca || !cobranca.externalReference || !UUID.test(cobranca.externalReference)) {
-      return null;
+    return cobranca ? this.paraConsultada(cobranca) : null;
+  }
+
+  /**
+   * Cobranças da conta criadas desde o dia de `criadasDesde` (no fuso do Asaas), em páginas de até
+   * 100 (`GET /payments?dateCreated[ge]=…&offset=…&limit=…`; etapa 5, fatia 6a). As sem
+   * referência UUID (criadas à mão no Asaas) ficam de fora. A conta é a desta integração: duas
+   * lojas na mesma conta recebem as cobranças uma da outra, e quem compara confere a chave na loja.
+   */
+  async listarCobrancas(consulta: ConsultaListagemCobrancas): Promise<PaginaCobrancas> {
+    const limite = Math.min(Math.max(Math.trunc(consulta.limite), 1), LIMITE_PAGINA_ASAAS);
+    const offset = Math.max(Math.trunc(consulta.offset), 0);
+    const pagina = await this.cliente.get('/payments', paginaSchema, {
+      consulta: {
+        'dateCreated[ge]': diaAsaas(consulta.criadasDesde),
+        offset: String(offset),
+        limit: String(limite),
+      },
+    });
+    const cobrancas: CobrancaConsultada[] = [];
+    for (const cobranca of pagina.data) {
+      const consultada = this.paraConsultada(cobranca);
+      if (consultada) cobrancas.push(consultada);
     }
+    return { cobrancas, temMais: pagina.hasMore && pagina.data.length > 0 };
+  }
+
+  /** Só cobrança com referência UUID (chave nossa); a loja é a da integração. */
+  private paraConsultada(cobranca: CobrancaAsaas): CobrancaConsultada | null {
+    if (!cobranca.externalReference || !UUID.test(cobranca.externalReference)) return null;
     return {
       idExterno: cobranca.id,
       status: statusDoAsaas(cobranca.status, cobranca.deleted),

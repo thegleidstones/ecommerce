@@ -284,6 +284,7 @@ function provedorLento(): ProvedorPagamento {
     validarWebhook: () => null,
     testarConexao: () => Promise.resolve(),
     estornar: () => Promise.resolve('solicitado' as const),
+    listarCobrancas: () => Promise.resolve({ cobrancas: [], temMais: false }),
   };
 }
 
@@ -428,10 +429,12 @@ describe('estorno pelo dono', () => {
     const [estornado, ...outros] = await eventosDe(aurora.id, 'pagamento.estornado', pagamentoId);
     expect(outros).toHaveLength(0);
     expect(Object.keys(estornado!.dados).sort()).toEqual([
+      'origem',
       'pagamentoId',
       'pedidoId',
       'valorCentavos',
     ]);
+    expect(estornado!.dados).toMatchObject({ origem: 'painel' });
     expect((await aDevolver(LOJAS.aurora)).map((p) => p.id)).not.toContain(pedido.id);
     const consultado = await detalhe(LOJAS.aurora, pedido.id);
     expect(consultado.aDevolver).toBe(false);
@@ -566,14 +569,18 @@ describe('confirmação do estorno em andamento', () => {
     expect(await eventosDe(aurora.id, 'pagamento.estornado', pagamentoId)).toHaveLength(1);
   });
 
-  it('estornada no provedor sem estorno pedido aqui: só log, nada muda', async () => {
+  it('estornada no provedor sem estorno pedido aqui: estorno feito no provedor (fatia 6a)', async () => {
     const { pagamentoId, idExterno } = await divergente();
     await concluirNoProvedor(aurora.id, idExterno);
+    expect(await confirmar(aurora.id, idExterno)).toBe('estornado_fora');
     expect(await confirmar(aurora.id, idExterno)).toBe('ignorado');
     expect(await pagamentoDo(aurora.id, pagamentoId)).toMatchObject({
-      status: 'aprovado',
+      status: 'estornado',
       estorno_estado: null,
     });
+    const eventos = await eventosDe(aurora.id, 'pagamento.estornado', pagamentoId);
+    expect(eventos).toHaveLength(1);
+    expect(eventos[0]!.dados).toMatchObject({ pagamentoId, origem: 'provedor' });
   });
 
   it('reconsulta (webhook perdido): conclui sem webhook; paga sem estorno vira estorno_nao_confirmado', async () => {

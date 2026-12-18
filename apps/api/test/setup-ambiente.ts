@@ -13,6 +13,8 @@ process.env.DB_POOL_PLATAFORMA_MAX ??= '2';
 process.env.OUTBOX_PUBLICADOR = 'desligado';
 // Mesma ideia para a expiração dos pedidos: sem scheduler; test/pedidos/expiracao chama direto.
 process.env.EXPIRACAO_LIGADA = 'nao';
+// E para a conciliação diária: test/pagamentos/conciliacao chama direto.
+process.env.CONCILIACAO_LIGADA = 'nao';
 // Valores só de teste.
 process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
 process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';

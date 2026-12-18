@@ -84,7 +84,28 @@ describe('estorno de divergentes', () => {
     valorRecebidoCentavos: 7000,
     estorno: null,
     estornavel: true,
+    estornadoForaEm: null,
+    contestacao: null,
+    contestacaoEm: null,
   };
+
+  it('contestação e estorno feito no provedor (fatia 6a)', () => {
+    const em = pagamento.atualizadoEm;
+    expect(
+      pagamentoPainelSchema.safeParse({ ...pagamento, contestacao: 'aberta', contestacaoEm: em })
+        .success,
+    ).toBe(true);
+    expect(
+      pagamentoPainelSchema.safeParse({ ...pagamento, status: 'estornado', estornadoForaEm: em })
+        .success,
+    ).toBe(true);
+    expect(pagamentoPainelSchema.safeParse({ ...pagamento, contestacao: 'outra' }).success).toBe(
+      false,
+    );
+    expect(
+      pagamentoPainelSchema.safeParse({ ...pagamento, estornadoForaEm: 'ontem' }).success,
+    ).toBe(false);
+  });
 
   it('o filtro aDevolver só aceita true ou false', () => {
     expect(listarPedidosConsultaSchema.parse({ aDevolver: 'true' }).aDevolver).toBe(true);

@@ -52,6 +52,8 @@ interface EstadoEstornavel {
   idExterno: string | null;
   divergencia: string | null;
   estornoEstado: string | null;
+  /** Contestação aberta (chargeback; fatia 6a): o provedor decide, o dono não estorna. */
+  contestacao: string | null;
 }
 
 /**
@@ -82,7 +84,8 @@ export class EstornoPagamentoService {
       pagamento.divergencia !== null &&
       pagamento.status === 'aprovado' &&
       pagamento.idExterno !== null &&
-      (pagamento.estornoEstado === null || pagamento.estornoEstado === 'falhou')
+      (pagamento.estornoEstado === null || pagamento.estornoEstado === 'falhou') &&
+      pagamento.contestacao !== 'aberta'
     );
   }
 
@@ -118,6 +121,7 @@ export class EstornoPagamentoService {
           idExterno: pagamentos.idExterno,
           divergencia: pagamentos.divergencia,
           estornoEstado: pagamentos.estornoEstado,
+          contestacao: pagamentos.contestacao,
         })
         .from(pagamentos)
         .where(doPagamento)

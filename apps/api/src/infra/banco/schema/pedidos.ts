@@ -227,6 +227,16 @@ export const pagamentos = pgTable(
     estornoSolicitadoEm: instante('estorno_solicitado_em'),
     /** Código normalizado da falha (nunca texto do provedor). Só em 'falhou'. */
     estornoErroCodigo: text('estorno_erro_codigo'),
+    /**
+     * O provedor devolveu o dinheiro sem estorno pedido pelo painel (estorno feito à mão na conta do
+     * provedor; etapa 5, fatia 6a). Gravado pela conciliação ou pelo webhook, com `status`
+     * 'estornado'. O pedido continua como estava.
+     */
+    estornadoForaEm: instante('estornado_fora_em'),
+    /** Contestação (chargeback) do pagamento aprovado (fatia 6a): 'aberta', 'ganha' ou 'perdida'. */
+    contestacao: text('contestacao'),
+    contestacaoEm: instante('contestacao_em'),
+    contestacaoEncerradaEm: instante('contestacao_encerrada_em'),
     ...marcasDeTempo,
   },
   (t) => [
@@ -247,6 +257,12 @@ export const pagamentos = pgTable(
     index('pagamentos_estorno_solicitado_idx')
       .on(t.estornoSolicitadoEm)
       .where(sql`${t.estornoEstado} = 'solicitado'`),
+    // Filtro do painel (fatia 6b): contestação aberta ou estorno feito no provedor.
+    index('pagamentos_conciliacao_aviso_idx')
+      .on(t.tenantId, t.pedidoId)
+      .where(sql`${t.contestacao} = 'aberta' or ${t.estornadoForaEm} is not null`),
+    // Lojas a conciliar (fatia 6a), entre lojas: só pela função lojas_a_conciliar.
+    index('pagamentos_provedor_criado_idx').on(t.provedor, t.createdAt),
     foreignKey({
       name: 'pagamentos_pedido_fk',
       columns: [t.tenantId, t.pedidoId],
@@ -287,7 +303,28 @@ export const pagamentos = pgTable(
       sql`(${t.estornoEstado} is null or ${t.divergencia} is not null)
         and (${t.estornoEstado} is null) = (${t.estornoSolicitadoEm} is null)
         and (${t.estornoEstado} is not distinct from 'falhou') = (${t.estornoErroCodigo} is not null)
-        and (${t.status} <> 'estornado' or ${t.estornoEstado} = 'concluido')`,
+        and (${t.status} <> 'estornado' or ${t.estornoEstado} is not distinct from 'concluido'
+          or ${t.estornadoForaEm} is not null or ${t.contestacao} is not distinct from 'perdida')`,
+    ),
+    // Estorno feito no provedor só com o pagamento estornado e sem estorno pedido pelo painel
+    // (fatia 6a).
+    check(
+      'pagamentos_estornado_fora_coerente',
+      sql`${t.estornadoForaEm} is null or (${t.status} = 'estornado' and ${t.estornoEstado} is null)`,
+    ),
+    // Contestação (fatia 6a): estado válido, datas junto com os estados, aberta só com o pagamento
+    // aprovado, perdida só estornado.
+    check(
+      'pagamentos_contestacao_valida',
+      sql`${t.contestacao} is null or ${t.contestacao} in ('aberta', 'ganha', 'perdida')`,
+    ),
+    check(
+      'pagamentos_contestacao_coerente',
+      sql`(${t.contestacao} is null) = (${t.contestacaoEm} is null)
+        and (${t.contestacao} is not null and ${t.contestacao} <> 'aberta') = (${t.contestacaoEncerradaEm} is not null)
+        and (${t.contestacao} is distinct from 'aberta' or ${t.status} = 'aprovado')
+        and (${t.contestacao} is distinct from 'ganha' or ${t.status} in ('aprovado', 'estornado'))
+        and (${t.contestacao} is distinct from 'perdida' or ${t.status} = 'estornado')`,
     ),
     // Valor recebido junto com a divergência (fatia 5b).
     check(

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   enderecoEntregaSchema,
+  estadoContestacaoSchema,
   estadoEstornoSchema,
   FUSO_PEDIDOS_PAINEL,
   mascararCpf,
@@ -44,6 +45,9 @@ const COLUNAS_PAGAMENTO = {
   estornoEstado: pagamentos.estornoEstado,
   estornoSolicitadoEm: pagamentos.estornoSolicitadoEm,
   estornoErroCodigo: pagamentos.estornoErroCodigo,
+  estornadoForaEm: pagamentos.estornadoForaEm,
+  contestacao: pagamentos.contestacao,
+  contestacaoEm: pagamentos.contestacaoEm,
 };
 
 interface LinhaPagamento {
@@ -60,6 +64,9 @@ interface LinhaPagamento {
   estornoEstado: string | null;
   estornoSolicitadoEm: Date | null;
   estornoErroCodigo: string | null;
+  estornadoForaEm: Date | null;
+  contestacao: string | null;
+  contestacaoEm: Date | null;
 }
 
 /**
@@ -287,6 +294,9 @@ export class PedidosPainelService {
           : null,
       estornavel:
         EstornoPagamentoService.estadoEstornavel(c) && disponivel.get(c.provedor) === true,
+      estornadoForaEm: c.estornadoForaEm?.toISOString() ?? null,
+      contestacao: c.contestacao ? estadoContestacaoSchema.parse(c.contestacao) : null,
+      contestacaoEm: c.contestacao ? (c.contestacaoEm?.toISOString() ?? null) : null,
     }));
   }
 }

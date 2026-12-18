@@ -4,13 +4,18 @@ import {
   checkoutConflitoSchema,
   integracaoRespostaSchema,
   listaIntegracoesRespostaSchema,
+  pedidoDetalhePainelSchema,
   pedidoRespostaSchema,
   produtoPainelRespostaSchema,
 } from '@ecommerce/contratos';
+import type { Redis } from 'ioredis';
 import { UnrecoverableError } from 'bullmq';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { CONFIGURACAO, type Configuracao } from '../../src/config/configuracao.js';
 import { BancoLoja } from '../../src/infra/banco/banco-loja.service.js';
+import { VarredorPedidos } from '../../src/infra/banco/varredor-pedidos.service.js';
+import { REDIS } from '../../src/infra/redis/redis.module.js';
 import { executarTransacao } from '../../src/infra/banco/transacao.js';
 import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
 import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
@@ -21,6 +26,7 @@ import { EVENTO_TESTE_SOLICITADO } from '../../src/modules/integracoes/integraco
 import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-conexao.consumidor.js';
 import { validarBrCode } from '../../src/modules/pagamentos/br-code.js';
 import { CobrancaPedidoConsumidor } from '../../src/modules/pagamentos/cobranca-pedido.consumidor.js';
+import { ConciliacaoPagamentosService } from '../../src/modules/pagamentos/conciliacao-pagamentos.service.js';
 import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confirmacao-pagamento.service.js';
 import { EVENTO_ESTORNO_SOLICITADO } from '../../src/modules/pagamentos/estorno-pagamento.js';
 import { EstornoPagamentoService } from '../../src/modules/pagamentos/estorno-pagamento.service.js';
@@ -62,6 +68,7 @@ let testeConexao: TesteConexaoConsumidor;
 let cobranca: CobrancaPedidoConsumidor;
 let expiracao: ExpiracaoPedidosService;
 let confirmacao: ConfirmacaoPagamentoService;
+let conciliacao: ConciliacaoPagamentosService;
 
 /** CPF válido ao acaso: o teto por CPF do checkout fica no Redis, que sobrevive entre execuções. */
 function novoCpf(): string {
@@ -325,6 +332,14 @@ beforeAll(async () => {
   const pedidos = app.get(PedidosService, { strict: false });
   confirmacao = new ConfirmacaoPagamentoService(banco, pedidos, resolvedor, contexto);
   expiracao = new ExpiracaoPedidosService(banco, contexto, pedidos, confirmacao, resolvedor);
+  conciliacao = new ConciliacaoPagamentosService(
+    app.get<Configuracao>(CONFIGURACAO, { strict: false }),
+    app.get<Redis>(REDIS, { strict: false }),
+    banco,
+    contexto,
+    resolvedor,
+    confirmacao,
+  );
 });
 
 afterEach(() => asaas.limparAlavancas());
@@ -1094,5 +1109,329 @@ describe('Asaas: estorno de pagamento divergente (fatia 5a)', () => {
     asaas.falhar(503, 3);
     await expect(processar(loja, pagamentoId)).rejects.toBeInstanceOf(ErroProvedorPagamento);
     expect(await estado(loja, pagamentoId)).toMatchObject({ estorno_estado: 'solicitado' });
+  });
+});
+
+describe('Asaas: conciliação diária (fatia 6a)', () => {
+  let loja: LojaTeste;
+
+  beforeAll(async () => {
+    loja = await novaLoja();
+    await ligarAsaas(loja);
+  });
+
+  const conciliar = (alvo: LojaTeste = loja) =>
+    comoJob(alvo.id, () => conciliacao.conciliarLoja('asaas'));
+
+  /** Ações da rodada (só as que aconteceram). */
+  async function acoes(alvo: LojaTeste = loja) {
+    const resultado = await conciliar(alvo);
+    if (resultado.situacao !== 'concluida') throw new Error(resultado.situacao);
+    return resultado.acoes;
+  }
+
+  const pagamentoDe = async (alvo: LojaTeste, pedidoId: string) =>
+    (
+      await consultar<{
+        id: string;
+        status: string;
+        id_externo: string | null;
+        chave_idempotencia: string;
+        estornado_fora_em: Date | null;
+        contestacao: string | null;
+        contestacao_em: Date | null;
+        contestacao_encerrada_em: Date | null;
+      }>(
+        alvo.id,
+        `select id, status, id_externo, chave_idempotencia, estornado_fora_em, contestacao,
+                contestacao_em, contestacao_encerrada_em
+           from pagamentos where pedido_id = $1 order by created_at desc limit 1`,
+        [pedidoId],
+      )
+    )[0]!;
+
+  const eventos = (alvo: LojaTeste, tipo: string, agregado: string) =>
+    consultar<{ dados: Record<string, unknown> }>(
+      alvo.id,
+      'select dados from outbox_eventos where tipo = $1 and agregado_id = $2',
+      [tipo, agregado],
+    );
+
+  /** Pedido Pix com a cobrança criada no Asaas. */
+  async function comCobranca(alvo: LojaTeste = loja) {
+    const { pedido } = await pedidoPix(alvo);
+    await cobrar(alvo, pedido.id);
+    const pagamento = await pagamentoDe(alvo, pedido.id);
+    return { pedido, pagamento, idExterno: pagamento.id_externo! };
+  }
+
+  /** Pedido pago e confirmado (pagamento aprovado). */
+  async function pago(alvo: LojaTeste = loja) {
+    const dados = await comCobranca(alvo);
+    asaas.mudarStatus(alvo.chave, dados.idExterno, 'RECEIVED');
+    expect(
+      await comoJob(alvo.id, () =>
+        confirmacao.confirmarCobranca(alvo.id, 'asaas', dados.idExterno),
+      ),
+    ).toBe('aprovado');
+    return dados;
+  }
+
+  /** Pedido expirado (cobrança Pix ainda pendente) e encerrado há 3 h. */
+  async function expiradoHa3h(alvo: LojaTeste = loja) {
+    const dados = await comCobranca(alvo);
+    expect(await expirarDepoisDoPrazo(alvo, dados.pedido.id)).toBe('expirado');
+    await consultar(
+      alvo.id,
+      "update pedidos set encerrado_em = now() - interval '3 hours' where id = $1",
+      [dados.pedido.id],
+    );
+    return dados;
+  }
+
+  it('pago no Asaas depois da janela de 2 h da reconsulta: o pedido expirado fica pago', async () => {
+    const { pedido, idExterno } = await expiradoHa3h();
+    asaas.mudarStatus(loja.chave, idExterno, 'RECEIVED');
+    expect(await acoes()).toMatchObject({ aprovado: 1 });
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+    expect((await pagamentoDe(loja, pedido.id)).status).toBe('aprovado');
+    // De novo: nada muda.
+    expect((await acoes()).aprovado).toBeUndefined();
+  });
+
+  it('Pix pendente de pedido expirado há mais de 2 h: a sobra é apagada no Asaas e o pagamento cancelado', async () => {
+    const { pedido, idExterno } = await expiradoHa3h();
+    expect(await acoes()).toMatchObject({ sobra_cancelada: 1 });
+    expect(asaas.conta(loja.chave).cobrancas.get(idExterno)!.deleted).toBe(true);
+    expect((await pagamentoDe(loja, pedido.id)).status).toBe('cancelado');
+  });
+
+  it('pedido expirado há menos de 2 h ou ainda aguardando: a cobrança pendente fica', async () => {
+    const recente = await comCobranca();
+    expect(await expirarDepoisDoPrazo(loja, recente.pedido.id)).toBe('expirado');
+    const aguardando = await comCobranca();
+    await acoes();
+    for (const { pedido, idExterno } of [recente, aguardando]) {
+      expect(asaas.conta(loja.chave).cobrancas.get(idExterno)!.deleted).toBe(false);
+      expect((await pagamentoDe(loja, pedido.id)).status).toBe('pendente');
+    }
+  });
+
+  it('cobrança duplicada com a nossa chave: a pendente é apagada, a original fica', async () => {
+    const { pedido, pagamento, idExterno } = await comCobranca();
+    const duplicata = asaas.cobrancaDireta(loja.chave, {
+      value: 70,
+      externalReference: pagamento.chave_idempotencia,
+    });
+    expect(await acoes()).toMatchObject({ duplicata_cancelada: 1 });
+    expect(asaas.conta(loja.chave).cobrancas.get(duplicata)!.deleted).toBe(true);
+    expect(asaas.conta(loja.chave).cobrancas.get(idExterno)!.deleted).toBe(false);
+    expect(await pagamentoDe(loja, pedido.id)).toMatchObject({
+      status: 'pendente',
+      id_externo: idExterno,
+    });
+  });
+
+  it('duplicata paga: só conta (fica para o dono), nada muda', async () => {
+    const { pedido, pagamento } = await comCobranca();
+    asaas.cobrancaDireta(loja.chave, {
+      value: 70,
+      externalReference: pagamento.chave_idempotencia,
+      status: 'RECEIVED',
+    });
+    expect(await acoes()).toMatchObject({ duplicata_paga: 1 });
+    expect((await pagamentoDe(loja, pedido.id)).status).toBe('pendente');
+  });
+
+  it('pagamento sem id externo (resposta perdida): adota o id da cobrança da chave', async () => {
+    const { pedido, pagamento, idExterno } = await comCobranca();
+    await consultar(loja.id, 'update pagamentos set id_externo = null where id = $1', [
+      pagamento.id,
+    ]);
+    await acoes();
+    expect((await pagamentoDe(loja, pedido.id)).id_externo).toBe(idExterno);
+  });
+
+  it('estorno feito à mão no Asaas: pagamento estornado no provedor, pedido continua pago', async () => {
+    const { pedido, pagamento, idExterno } = await pago();
+    asaas.mudarStatus(loja.chave, idExterno, 'REFUNDED');
+    expect(await acoes()).toMatchObject({ estornado_fora: 1 });
+    const depois = await pagamentoDe(loja, pedido.id);
+    expect(depois.status).toBe('estornado');
+    expect(depois.estornado_fora_em).not.toBeNull();
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+    const [evento, ...outros] = await eventos(loja, 'pagamento.estornado', pagamento.id);
+    expect(outros).toHaveLength(0);
+    expect(evento!.dados).toMatchObject({ origem: 'provedor', valorCentavos: TOTAL });
+    expect((await acoes()).estornado_fora).toBeUndefined();
+    // O painel mostra o estorno feito no provedor.
+    const resposta = await pedir('GET', `/painel/pedidos/${pedido.id}`, loja);
+    expect(resposta.statusCode).toBe(200);
+    const [noPainel] = pedidoDetalhePainelSchema.parse(resposta.json()).pagamentos;
+    expect(noPainel).toMatchObject({ status: 'estornado', contestacao: null, estornavel: false });
+    expect(noPainel!.estornadoForaEm).not.toBeNull();
+  });
+
+  it('chargeback aberto e ganho: contestação aberta, depois ganha; o pagamento fica aprovado', async () => {
+    const { pedido, pagamento, idExterno } = await pago();
+    asaas.contestar(loja.chave, idExterno);
+    expect(await acoes()).toMatchObject({ contestado: 1 });
+    expect(await pagamentoDe(loja, pedido.id)).toMatchObject({
+      status: 'aprovado',
+      contestacao: 'aberta',
+    });
+    const resposta = await pedir('GET', `/painel/pedidos/${pedido.id}`, loja);
+    expect(pedidoDetalhePainelSchema.parse(resposta.json()).pagamentos[0]).toMatchObject({
+      contestacao: 'aberta',
+    });
+    expect(await eventos(loja, 'pagamento.contestado', pagamento.id)).toHaveLength(1);
+
+    asaas.mudarStatus(loja.chave, idExterno, 'RECEIVED');
+    expect(await acoes()).toMatchObject({ contestacao_ganha: 1 });
+    const depois = await pagamentoDe(loja, pedido.id);
+    expect(depois).toMatchObject({ status: 'aprovado', contestacao: 'ganha' });
+    expect(depois.contestacao_encerrada_em).not.toBeNull();
+    const [encerrada] = await eventos(loja, 'pagamento.contestacao_encerrada', pagamento.id);
+    expect(encerrada!.dados).toMatchObject({ desfecho: 'ganha' });
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+  });
+
+  it('chargeback perdido: a contestação vira perdida e o pagamento estornado', async () => {
+    const { pedido, pagamento, idExterno } = await pago();
+    asaas.contestar(loja.chave, idExterno);
+    await acoes();
+    asaas.mudarStatus(loja.chave, idExterno, 'REFUNDED');
+    expect(await acoes()).toMatchObject({ contestacao_perdida: 1 });
+    expect(await pagamentoDe(loja, pedido.id)).toMatchObject({
+      status: 'estornado',
+      contestacao: 'perdida',
+      estornado_fora_em: null,
+    });
+    const [encerrada] = await eventos(loja, 'pagamento.contestacao_encerrada', pagamento.id);
+    expect(encerrada!.dados).toMatchObject({ desfecho: 'perdida' });
+    expect(await eventos(loja, 'pagamento.estornado', pagamento.id)).toHaveLength(0);
+  });
+
+  it('estorno pedido pelo dono e depois chargeback: o estorno conclui e a contestação fica perdida (revisão A1)', async () => {
+    const { pedido, pagamento, idExterno } = await pago();
+    // Divergente com o estorno já pedido ao Asaas (como a rota do dono deixaria).
+    await consultar(
+      loja.id,
+      `update pagamentos set divergencia = 'valor', divergente_em = now(),
+         valor_recebido_centavos = valor_centavos, estorno_estado = 'solicitado',
+         estorno_solicitado_em = now() where id = $1`,
+      [pagamento.id],
+    );
+    asaas.contestar(loja.chave, idExterno);
+    expect(await acoes()).toMatchObject({ contestado: 1 });
+    asaas.mudarStatus(loja.chave, idExterno, 'REFUNDED');
+    expect(await acoes()).toMatchObject({ estornado: 1 });
+    const depois = await pagamentoDe(loja, pedido.id);
+    expect(depois).toMatchObject({ status: 'estornado', contestacao: 'perdida' });
+    expect(depois.contestacao_encerrada_em).not.toBeNull();
+  });
+
+  it('erro de uma cobrança não para as outras; o erro repetível sobe no fim (revisão A1)', async () => {
+    const tardio = await expiradoHa3h();
+    asaas.mudarStatus(loja.chave, tardio.idExterno, 'RECEIVED');
+    const comDuplicata = await comCobranca();
+    const duplicata = asaas.cobrancaDireta(loja.chave, {
+      value: 70,
+      externalReference: comDuplicata.pagamento.chave_idempotencia,
+    });
+    // O Asaas recusa apagar a duplicata pendente: cancelamento_recusado, repetível.
+    asaas.recusarRemocao = true;
+    await expect(conciliar()).rejects.toBeInstanceOf(ErroProvedorPagamento);
+    // A outra cobrança foi conciliada mesmo assim.
+    expect(await statusPedido(loja, tardio.pedido.id)).toBe('pago');
+    // A repetição apaga a duplicata.
+    expect(await acoes()).toMatchObject({ duplicata_cancelada: 1 });
+    expect(asaas.conta(loja.chave).cobrancas.get(duplicata)!.deleted).toBe(true);
+  });
+
+  it('webhook de chargeback e de estorno (o consumidor chama confirmarCobranca): mesmo efeito, sem esperar a rodada', async () => {
+    const contestada = await pago();
+    asaas.contestar(loja.chave, contestada.idExterno);
+    const confirmar = (id: string) =>
+      comoJob(loja.id, () => confirmacao.confirmarCobranca(loja.id, 'asaas', id));
+    expect(await confirmar(contestada.idExterno)).toBe('contestado');
+    expect(await confirmar(contestada.idExterno)).toBe('ignorado');
+
+    const estornada = await pago();
+    asaas.mudarStatus(loja.chave, estornada.idExterno, 'REFUNDED');
+    expect(await confirmar(estornada.idExterno)).toBe('estornado_fora');
+  });
+
+  it('isolamento: loja B na mesma conta do Asaas não é afetada pela rodada da A, nem a A pela da B', async () => {
+    const lojaB = await novaLoja();
+    lojaB.chave = loja.chave;
+    await ligarAsaas(lojaB);
+    const daB = await pago(lojaB);
+    asaas.mudarStatus(loja.chave, daB.idExterno, 'REFUNDED');
+    const daA = await pago();
+    asaas.mudarStatus(loja.chave, daA.idExterno, 'REFUNDED');
+
+    // A rodada da A vê a cobrança da B (mesma conta), mas não acha a chave na A: nada muda na B.
+    await acoes();
+    expect((await pagamentoDe(lojaB, daB.pedido.id)).status).toBe('aprovado');
+    expect((await pagamentoDe(loja, daA.pedido.id)).status).toBe('estornado');
+    // A da B só mexe na B.
+    expect(await acoes(lojaB)).toMatchObject({ estornado_fora: 1 });
+    expect((await pagamentoDe(lojaB, daB.pedido.id)).status).toBe('estornado');
+    expect(await eventos(loja, 'pagamento.estornado', daB.pagamento.id)).toHaveLength(0);
+  });
+
+  it('loja sem integração com o provedor: o job não lê nada', async () => {
+    const semAsaas = await novaLoja();
+    const antes = asaas.requisicoes.length;
+    expect(await conciliar(semAsaas)).toEqual({ situacao: 'sem_provedor' });
+    expect(asaas.requisicoes.length).toBe(antes);
+  });
+
+  it('trava no Redis: duas rodadas da mesma loja ao mesmo tempo, só uma roda', async () => {
+    asaas.atrasar(300, 1);
+    const [a, b] = await Promise.all([conciliar(), conciliar()]);
+    expect([a.situacao, b.situacao].sort()).toEqual(['concluida', 'em_andamento']);
+    // Solta a trava ao fim: a próxima roda.
+    expect((await conciliar()).situacao).toBe('concluida');
+  });
+
+  it('erro do Asaas sobe (a fila repete) e solta a trava', async () => {
+    asaas.falhar(503);
+    await expect(conciliar()).rejects.toBeInstanceOf(ErroProvedorPagamento);
+    expect((await conciliar()).situacao).toBe('concluida');
+  });
+
+  it('varredura: a loja com pagamento do Asaas na janela entra na lista', async () => {
+    const varredor = app.get(VarredorPedidos, { strict: false });
+    expect(await varredor.lojasAConciliar('asaas', 30, 1000)).toContain(loja.id);
+    expect(await varredor.lojasAConciliar('nao_existe', 30, 1000)).toEqual([]);
+  });
+
+  it('CHECKs recusam estados incoerentes', async () => {
+    const { pagamento } = await comCobranca();
+    const falha = (sql: string) =>
+      consultar(loja.id, sql, [pagamento.id]).then(
+        () => null,
+        (e: { code?: string }) => e.code,
+      );
+    // Estornado sem estorno do painel, do provedor nem contestação perdida.
+    expect(await falha("update pagamentos set status = 'estornado' where id = $1")).toBe('23514');
+    // Contestação aberta de pagamento pendente.
+    expect(
+      await falha(
+        "update pagamentos set contestacao = 'aberta', contestacao_em = now() where id = $1",
+      ),
+    ).toBe('23514');
+    // Estorno no provedor sem o pagamento estornado.
+    expect(await falha('update pagamentos set estornado_fora_em = now() where id = $1')).toBe(
+      '23514',
+    );
+    // Contestação sem a data.
+    expect(
+      await falha(
+        "update pagamentos set status = 'aprovado', contestacao = 'aberta' where id = $1",
+      ),
+    ).toBe('23514');
   });
 });

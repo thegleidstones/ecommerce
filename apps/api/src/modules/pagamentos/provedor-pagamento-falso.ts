@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { subchave } from '../../infra/auth/subchave.js';
@@ -12,12 +12,14 @@ import { uuidV5 } from './chave-cobranca.js';
 import {
   type CobrancaConsultada,
   type CobrancaCriada,
+  type ConsultaListagemCobrancas,
   type DesfechoCancelamento,
   type DesfechoEstorno,
   ErroProvedorPagamento,
   type EstornoPagamento,
   type EventoWebhookPagamento,
   type NovaCobranca,
+  type PaginaCobrancas,
   type ProvedorPagamento,
   type StatusCobranca,
 } from './provedor-pagamento.js';
@@ -193,15 +195,33 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
           and(eq(cobrancasFalsas.tenantId, tenantId), eq(cobrancasFalsas.idExterno, idExterno)),
         ),
     );
-    if (!linha) return null;
+    return linha ? paraConsultada(linha) : null;
+  }
+
+  /**
+   * Cobranças da loja do contexto criadas desde `criadasDesde`, em páginas (conciliação diária;
+   * etapa 5, fatia 6a). Ordem estável (criação, id), como a de um provedor real.
+   */
+  async listarCobrancas(consulta: ConsultaListagemCobrancas): Promise<PaginaCobrancas> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const limite = Math.min(Math.max(Math.trunc(consulta.limite), 1), 100);
+    const linhas = await this.banco.transacao((tx) =>
+      tx
+        .select()
+        .from(cobrancasFalsas)
+        .where(
+          and(
+            eq(cobrancasFalsas.tenantId, tenantId),
+            gte(cobrancasFalsas.createdAt, consulta.criadasDesde),
+          ),
+        )
+        .orderBy(asc(cobrancasFalsas.createdAt), asc(cobrancasFalsas.id))
+        .offset(Math.max(Math.trunc(consulta.offset), 0))
+        .limit(limite + 1),
+    );
     return {
-      idExterno: linha.idExterno,
-      status: statusDaLinha(linha.status),
-      valorCentavos: linha.valorCentavos,
-      tenantId: linha.tenantId,
-      chaveIdempotencia: linha.chaveIdempotencia,
-      // O estorno do falso é imediato: nunca fica em andamento.
-      estornoEmAndamento: false,
+      cobrancas: linhas.slice(0, limite).map(paraConsultada),
+      temMais: linhas.length > limite,
     };
   }
 
@@ -314,6 +334,18 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
       throw new ErroProvedorPagamento('nao_estornavel', 'A cobrança não está paga.', false);
     });
   }
+}
+
+function paraConsultada(linha: typeof cobrancasFalsas.$inferSelect): CobrancaConsultada {
+  return {
+    idExterno: linha.idExterno,
+    status: statusDaLinha(linha.status),
+    valorCentavos: linha.valorCentavos,
+    tenantId: linha.tenantId,
+    chaveIdempotencia: linha.chaveIdempotencia,
+    // O estorno do falso é imediato: nunca fica em andamento.
+    estornoEmAndamento: false,
+  };
 }
 
 function statusDaLinha(status: string): StatusCobranca {

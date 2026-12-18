@@ -74,6 +74,18 @@ export const configuracaoSchema = z.object({
   EXPIRACAO_INTERVALO_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
   EXPIRACAO_LOTE: z.coerce.number().int().min(1).max(1_000).default(200),
   /**
+   * Conciliação diária com os provedores de pagamento (etapa 5, fatia 6a), só no worker: "nao" só
+   * para testes e manutenção (os e2e chamam direto). Horário (cron, fuso de São Paulo), janela de
+   * cobranças listadas (dias de criação) e teto de páginas de 100 cobranças por loja e rodada.
+   */
+  CONCILIACAO_LIGADA: z.enum(['sim', 'nao']).default('sim'),
+  CONCILIACAO_CRON: z
+    .string()
+    .regex(/^[0-9*,/-]+( [0-9*,/-]+){4}$/, { message: 'use um cron de 5 campos' })
+    .default('0 4 * * *'),
+  CONCILIACAO_JANELA_DIAS: z.coerce.number().int().min(1).max(90).default(30),
+  CONCILIACAO_MAX_PAGINAS: z.coerce.number().int().min(1).max(500).default(50),
+  /**
    * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
    * Cifra o segredo do TOTP da equipe e as credenciais das integrações das lojas. Obrigatória na API
    * e no worker (que monta os adaptadores de pagamento). Troca pelo KMS quando a nuvem for decidida.
