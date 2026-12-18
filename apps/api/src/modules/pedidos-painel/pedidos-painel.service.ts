@@ -30,6 +30,22 @@ const A_DEVOLVER = sql`exists (select 1 from pagamentos g
   where g.tenant_id = p.tenant_id and g.pedido_id = p.id
     and g.divergencia is not null and g.estorno_estado is distinct from 'concluido')`;
 
+/** Pagamento com contestação (chargeback) aberta (etapa 5, fatia 6b). */
+const CONTESTACAO_ABERTA = sql`exists (select 1 from pagamentos g
+  where g.tenant_id = p.tenant_id and g.pedido_id = p.id and g.contestacao = 'aberta')`;
+
+/** Pagamento estornado por fora do painel, na conta do provedor (fatia 6b). */
+const ESTORNADO_FORA = sql`exists (select 1 from pagamentos g
+  where g.tenant_id = p.tenant_id and g.pedido_id = p.id and g.estornado_fora_em is not null)`;
+
+/**
+ * Problema no pagamento visto pela conciliação (fatia 6b): contestação aberta ou estorno por fora.
+ * O mesmo predicado do índice parcial pagamentos_conciliacao_aviso_idx.
+ */
+const PROBLEMA_PAGAMENTO = sql`exists (select 1 from pagamentos g
+  where g.tenant_id = p.tenant_id and g.pedido_id = p.id
+    and (g.contestacao = 'aberta' or g.estornado_fora_em is not null))`;
+
 /** Colunas do pagamento que saem no painel: nada de pix_copia_cola ou chave de idempotência. */
 const COLUNAS_PAGAMENTO = {
   id: pagamentos.id,
@@ -89,6 +105,10 @@ export class PedidosPainelService {
     if (consulta.numero) filtros.push(sql`p.numero = ${consulta.numero}`);
     if (consulta.aDevolver === true) filtros.push(A_DEVOLVER);
     if (consulta.aDevolver === false) filtros.push(sql`not ${A_DEVOLVER}`);
+    if (consulta.problemaPagamento === true) filtros.push(PROBLEMA_PAGAMENTO);
+    if (consulta.problemaPagamento === false) filtros.push(sql`not ${PROBLEMA_PAGAMENTO}`);
+    if (consulta.contestacaoAberta === true) filtros.push(CONTESTACAO_ABERTA);
+    if (consulta.contestacaoAberta === false) filtros.push(sql`not ${CONTESTACAO_ABERTA}`);
     // Dias inteiros no fuso da plataforma: `de` 00:00 até o fim de `ate`.
     if (consulta.de) {
       filtros.push(
@@ -116,6 +136,8 @@ export class PedidosPainelService {
             created_at: Date | string;
             pago_em: Date | string | null;
             a_devolver: boolean;
+            contestacao_aberta: boolean;
+            estornado_fora: boolean;
             total: number;
           }>(sql`
           select p.id, p.numero, p.status, p.metodo_pagamento, p.total_centavos, p.cliente_nome,
@@ -123,6 +145,8 @@ export class PedidosPainelService {
                  (select coalesce(sum(i.quantidade), 0)::int from pedido_itens i
                    where i.tenant_id = p.tenant_id and i.pedido_id = p.id) as quantidade_itens,
                  ${A_DEVOLVER} as a_devolver,
+                 ${CONTESTACAO_ABERTA} as contestacao_aberta,
+                 ${ESTORNADO_FORA} as estornado_fora,
                  (count(*) over ())::int as total
           from pedidos p
           where ${sql.join(filtros, sql` and `)}
@@ -143,6 +167,8 @@ export class PedidosPainelService {
         criadoEm: instante(l.created_at),
         pagoEm: l.pago_em ? instante(l.pago_em) : null,
         aDevolver: l.a_devolver,
+        contestacaoAberta: l.contestacao_aberta,
+        estornadoFora: l.estornado_fora,
       })),
       total: linhas[0]?.total ?? 0,
       pagina: consulta.pagina,
@@ -220,6 +246,8 @@ export class PedidosPainelService {
       aDevolver: pagamentosPainel.some(
         (g) => g.divergencia !== null && g.estorno?.estado !== 'concluido',
       ),
+      contestacaoAberta: pagamentosPainel.some((g) => g.contestacao === 'aberta'),
+      estornadoFora: pagamentosPainel.some((g) => g.estornadoForaEm !== null),
       pagamentos: pagamentosPainel,
       cliente: {
         nome: pedido.clienteNome,

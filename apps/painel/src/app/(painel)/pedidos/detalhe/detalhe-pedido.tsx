@@ -12,6 +12,13 @@ import { Aviso, Carregando } from '../../../../componentes/aviso';
 import { Botao } from '../../../../componentes/botao';
 import { type ClienteApi, clienteDaLoja, ErroApi, mensagemDeErro } from '../../../../lib/api';
 import {
+  CLASSE_CONTESTACAO,
+  ORIENTACAO_CONTESTACAO,
+  ORIENTACAO_ESTORNADO_FORA,
+  ROTULO_CONTESTACAO,
+  SELO_ESTORNADO_FORA,
+} from '../../../../lib/conciliacao';
+import {
   estornarPagamento,
   estornoTerminou,
   mensagemConflitoEstorno,
@@ -155,12 +162,30 @@ function CartaoPagamento({
   const valor = formatarReais(valorADevolver(pagamento));
   const emConfirmacao = confirmando === pagamento.id;
   const idTitulo = `pagamento-${pagamento.id}`;
+  // Topo com selos: divergência (fatia 5b) e conciliação (contestação e estorno por fora; fatia 6b).
+  const comTopo = Boolean(situacao || pagamento.contestacao || pagamento.estornadoForaEm);
   return (
-    <li className="cartao" aria-labelledby={situacao ? idTitulo : undefined}>
-      {situacao && pagamento.divergencia ? (
+    <li className="cartao" aria-labelledby={comTopo ? idTitulo : undefined}>
+      {comTopo ? (
         <div className="integracao-topo">
-          <strong id={idTitulo}>{ROTULO_DIVERGENCIA[pagamento.divergencia]}</strong>
-          <span className={CLASSE_DEVOLUCAO[situacao]}>{ROTULO_DEVOLUCAO[situacao]}</span>
+          <strong id={idTitulo}>
+            {pagamento.divergencia
+              ? ROTULO_DIVERGENCIA[pagamento.divergencia]
+              : ROTULO_METODO_PAGAMENTO[pagamento.metodo]}
+          </strong>
+          <span className="linha" style={{ gap: 'var(--espaco-1)', flexWrap: 'wrap' }}>
+            {situacao ? (
+              <span className={CLASSE_DEVOLUCAO[situacao]}>{ROTULO_DEVOLUCAO[situacao]}</span>
+            ) : null}
+            {pagamento.contestacao ? (
+              <span className={CLASSE_CONTESTACAO[pagamento.contestacao]}>
+                {ROTULO_CONTESTACAO[pagamento.contestacao]}
+              </span>
+            ) : null}
+            {pagamento.estornadoForaEm ? (
+              <span className="etiqueta etiqueta-alerta">{SELO_ESTORNADO_FORA}</span>
+            ) : null}
+          </span>
         </div>
       ) : null}
       <dl>
@@ -189,6 +214,18 @@ function CartaoPagamento({
           <>
             <dt>Devolução pedida em</dt>
             <dd>{formatarDataHora(pagamento.estorno.solicitadoEm)}</dd>
+          </>
+        ) : null}
+        {pagamento.contestacaoEm ? (
+          <>
+            <dt>Contestado em</dt>
+            <dd>{formatarDataHora(pagamento.contestacaoEm)}</dd>
+          </>
+        ) : null}
+        {pagamento.estornadoForaEm ? (
+          <>
+            <dt>Estornado no provedor em</dt>
+            <dd>{formatarDataHora(pagamento.estornadoForaEm)}</dd>
           </>
         ) : null}
         <dt>Atualizado em</dt>
@@ -409,6 +446,16 @@ export function DetalhePedido() {
             O comprador pagou e o pedido não pôde ser pago. O dinheiro precisa voltar.
             {podeEstornar ? null : ' Só o dono da loja pode devolver.'}
           </p>
+        </Aviso>
+      ) : null}
+      {pedido.contestacaoAberta ? (
+        <Aviso tipo="alerta" titulo="Compra contestada pelo comprador.">
+          <p>{ORIENTACAO_CONTESTACAO}</p>
+        </Aviso>
+      ) : null}
+      {pedido.estornadoFora ? (
+        <Aviso tipo="alerta" titulo="Pagamento estornado no provedor.">
+          <p>{ORIENTACAO_ESTORNADO_FORA}</p>
         </Aviso>
       ) : null}
       <div aria-live="polite">

@@ -8,6 +8,8 @@ import { pagamentos } from '../../infra/banco/schema/index.js';
 export const EVENTO_ESTORNO_SOLICITADO = 'pagamento.estorno_solicitado';
 /** Evento do outbox do estorno confirmado pelo provedor. */
 export const EVENTO_PAGAMENTO_ESTORNADO = 'pagamento.estornado';
+/** Contestação encerrada: `desfecho` 'ganha' (o dinheiro ficou) ou 'perdida' (voltou; fatia 6a). */
+export const EVENTO_CONTESTACAO_ENCERRADA = 'pagamento.contestacao_encerrada';
 
 /**
  * Conclui o estorno confirmado pelo provedor, na transação de quem chama: o pagamento passa a
@@ -15,7 +17,8 @@ export const EVENTO_PAGAMENTO_ESTORNADO = 'pagamento.estornado';
  * auditoria. Guardado pelo estado: só um estorno `solicitado` ou `falhou` (a falha pode ter sido
  * uma resposta perdida de um estorno que o provedor fez) de um pagamento `aprovado`. false se nada
  * mudou (já concluído, ou sem estorno pedido aqui). Contestação aberta (chargeback depois do
- * pedido de estorno; etapa 5, fatia 6a) fica encerrada como `perdida` no mesmo UPDATE.
+ * pedido de estorno; etapa 5, fatia 6a) fica encerrada como `perdida` no mesmo UPDATE, com o
+ * evento `pagamento.contestacao_encerrada` e a auditoria da contestação (fatia 6b).
  */
 export async function concluirEstorno(
   tx: Transacao,
@@ -47,6 +50,10 @@ export async function concluirEstorno(
       provedor: pagamentos.provedor,
       // O que voltou ao comprador: o recebido (fatia 5b), que no motivo 'valor' difere do cobrado.
       valorCentavos: sql<number>`coalesce(${pagamentos.valorRecebidoCentavos}, ${pagamentos.valorCentavos})`,
+      // O RETURNING vê a linha nova. 'perdida' exige status 'estornado' (CHECK
+      // pagamentos_contestacao_coerente) e o WHERE exige 'aprovado' antes: se saiu 'perdida', foi
+      // este UPDATE que encerrou a contestação.
+      encerrouContestacao: sql<boolean>`${pagamentos.contestacao} = 'perdida'`,
     });
   if (!concluido) return false;
   await gravarEventoOutbox(tx, {
@@ -67,5 +74,19 @@ export async function concluirEstorno(
     alvo: `pagamento:${pagamentoId}`,
     dados: { provedor: concluido.provedor, status_novo: 'estornado' },
   });
+  if (concluido.encerrouContestacao) {
+    await gravarEventoOutbox(tx, {
+      tenantId,
+      tipo: EVENTO_CONTESTACAO_ENCERRADA,
+      agregadoId: pagamentoId,
+      dados: { pagamentoId, pedidoId: concluido.pedidoId, desfecho: 'perdida' },
+      chaveIdempotencia: `${EVENTO_CONTESTACAO_ENCERRADA}:${pagamentoId}`,
+    });
+    await registrarAuditoriaLoja(tx, autor, tenantId, {
+      acao: 'pagamento.contestacao_encerrada',
+      alvo: `pagamento:${pagamentoId}`,
+      dados: { provedor: concluido.provedor, motivo: 'perdida', status_novo: 'estornado' },
+    });
+  }
   return true;
 }

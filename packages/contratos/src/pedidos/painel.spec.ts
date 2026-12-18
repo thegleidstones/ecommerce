@@ -114,6 +114,25 @@ describe('estorno de divergentes', () => {
     expect(listarPedidosConsultaSchema.safeParse({ aDevolver: '1' }).success).toBe(false);
   });
 
+  it('os filtros de conciliação só aceitam true ou false', () => {
+    const c = listarPedidosConsultaSchema.parse({
+      problemaPagamento: 'true',
+      contestacaoAberta: 'false',
+    });
+    expect(c.problemaPagamento).toBe(true);
+    expect(c.contestacaoAberta).toBe(false);
+    expect(listarPedidosConsultaSchema.parse({}).problemaPagamento).toBeUndefined();
+    expect(listarPedidosConsultaSchema.safeParse({ problemaPagamento: 'sim' }).success).toBe(false);
+    expect(listarPedidosConsultaSchema.safeParse({ contestacaoAberta: '1' }).success).toBe(false);
+  });
+
+  it('o resumo exige as flags de conciliação', () => {
+    const chaves = Object.keys(pedidoDetalhePainelSchema.shape);
+    expect(chaves).toContain('contestacaoAberta');
+    expect(chaves).toContain('estornadoFora');
+    expect(pedidoDetalhePainelSchema.shape.contestacaoAberta.safeParse('true').success).toBe(false);
+  });
+
   it('pagamento divergente com e sem estorno', () => {
     expect(pagamentoPainelSchema.safeParse(pagamento).success).toBe(true);
     const falhou = {

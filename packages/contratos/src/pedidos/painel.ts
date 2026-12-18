@@ -23,9 +23,11 @@ import {
 export const FUSO_PEDIDOS_PAINEL = 'America/Sao_Paulo';
 
 /**
- * GET /painel/pedidos?status=&numero=&de=&ate=&aDevolver=&pagina=&porPagina=
+ * GET /painel/pedidos?status=&numero=&de=&ate=&aDevolver=&problemaPagamento=&contestacaoAberta=&pagina=&porPagina=
  * `de` e `ate` são dias (AAAA-MM-DD), ambos inclusivos, no fuso `FUSO_PEDIDOS_PAINEL`.
  * `aDevolver=true` (etapa 5, fatia 5a): só pedidos com pagamento divergente ainda não devolvido.
+ * `problemaPagamento=true` (fatia 6b): só pedidos com contestação aberta ou estornados por fora do
+ * painel. `contestacaoAberta=true`: só os com contestação aberta (a contagem da faixa do painel).
  */
 export const listarPedidosConsultaSchema = paginacaoConsultaSchema
   .extend({
@@ -34,6 +36,14 @@ export const listarPedidosConsultaSchema = paginacaoConsultaSchema
     de: z.iso.date().optional(),
     ate: z.iso.date().optional(),
     aDevolver: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
+    problemaPagamento: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
+    contestacaoAberta: z
       .enum(['true', 'false'])
       .transform((v) => v === 'true')
       .optional(),
@@ -60,6 +70,10 @@ export const pedidoResumoPainelSchema = z.object({
    * (divergente sem estorno concluído; etapa 5, fatia 5a).
    */
   aDevolver: z.boolean(),
+  /** Algum pagamento do pedido tem contestação (chargeback) aberta (etapa 5, fatia 6b). */
+  contestacaoAberta: z.boolean(),
+  /** Algum pagamento do pedido foi estornado por fora do painel, na conta do provedor (fatia 6b). */
+  estornadoFora: z.boolean(),
 });
 export type PedidoResumoPainel = z.infer<typeof pedidoResumoPainelSchema>;
 

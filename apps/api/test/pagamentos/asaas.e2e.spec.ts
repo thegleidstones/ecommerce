@@ -4,6 +4,7 @@ import {
   checkoutConflitoSchema,
   integracaoRespostaSchema,
   listaIntegracoesRespostaSchema,
+  listaPedidosPainelRespostaSchema,
   pedidoDetalhePainelSchema,
   pedidoRespostaSchema,
   produtoPainelRespostaSchema,
@@ -1329,6 +1330,83 @@ describe('Asaas: conciliação diária (fatia 6a)', () => {
     const depois = await pagamentoDe(loja, pedido.id);
     expect(depois).toMatchObject({ status: 'estornado', contestacao: 'perdida' });
     expect(depois.contestacao_encerrada_em).not.toBeNull();
+    // Fatia 6b: a conclusão do estorno também grava o encerramento da contestação e a auditoria.
+    const [encerrada, ...outras] = await eventos(
+      loja,
+      'pagamento.contestacao_encerrada',
+      pagamento.id,
+    );
+    expect(outras).toHaveLength(0);
+    expect(encerrada!.dados).toMatchObject({ desfecho: 'perdida', pedidoId: pedido.id });
+    const registros = await consultar<{ acao: string; dados: Record<string, unknown> }>(
+      loja.id,
+      'select acao, dados from auditoria_loja where alvo = $1 order by criado_em, id',
+      [`pagamento:${pagamento.id}`],
+    );
+    expect(
+      registros.find((r) => r.acao === 'pagamento.contestacao_encerrada')?.dados,
+    ).toMatchObject({ motivo: 'perdida', status_novo: 'estornado' });
+    // Uma nova rodada não grava outro encerramento.
+    await acoes();
+    expect(await eventos(loja, 'pagamento.contestacao_encerrada', pagamento.id)).toHaveLength(1);
+  });
+
+  it('painel: filtros e selos de conciliação na lista, com isolamento entre lojas (fatia 6b)', async () => {
+    const lojaC = await novaLoja();
+    await ligarAsaas(lojaC);
+    const aberta = await pago(lojaC);
+    asaas.contestar(lojaC.chave, aberta.idExterno);
+    const ganha = await pago(lojaC);
+    asaas.contestar(lojaC.chave, ganha.idExterno);
+    const fora = await pago(lojaC);
+    asaas.mudarStatus(lojaC.chave, fora.idExterno, 'REFUNDED');
+    const normal = await pago(lojaC);
+    expect(await acoes(lojaC)).toMatchObject({ contestado: 2, estornado_fora: 1 });
+    asaas.mudarStatus(lojaC.chave, ganha.idExterno, 'RECEIVED');
+    expect(await acoes(lojaC)).toMatchObject({ contestacao_ganha: 1 });
+
+    // Outra loja (outra conta) com o próprio estorno por fora.
+    const lojaD = await novaLoja();
+    await ligarAsaas(lojaD);
+    const daD = await pago(lojaD);
+    asaas.mudarStatus(lojaD.chave, daD.idExterno, 'REFUNDED');
+    expect(await acoes(lojaD)).toMatchObject({ estornado_fora: 1 });
+
+    const listar = async (alvo: LojaTeste, filtro: string) => {
+      const resposta = await pedir('GET', `/painel/pedidos?${filtro}`, alvo);
+      expect(resposta.statusCode).toBe(200);
+      return listaPedidosPainelRespostaSchema.parse(resposta.json());
+    };
+    const ids = (lista: { itens: { id: string }[] }) => lista.itens.map((i) => i.id).sort();
+
+    const problema = await listar(lojaC, 'problemaPagamento=true');
+    expect(ids(problema)).toEqual([aberta.pedido.id, fora.pedido.id].sort());
+    expect(problema.itens.find((i) => i.id === aberta.pedido.id)).toMatchObject({
+      contestacaoAberta: true,
+      estornadoFora: false,
+      status: 'pago',
+    });
+    expect(problema.itens.find((i) => i.id === fora.pedido.id)).toMatchObject({
+      contestacaoAberta: false,
+      estornadoFora: true,
+      status: 'pago',
+    });
+    const contestados = await listar(lojaC, 'contestacaoAberta=true&porPagina=1');
+    expect(contestados.total).toBe(1);
+    expect(contestados.itens[0]!.id).toBe(aberta.pedido.id);
+    const semProblema = await listar(lojaC, 'problemaPagamento=false');
+    expect(ids(semProblema)).toEqual([ganha.pedido.id, normal.pedido.id].sort());
+    expect(semProblema.itens.every((i) => !i.contestacaoAberta && !i.estornadoFora)).toBe(true);
+
+    // O detalhe traz as mesmas flags.
+    const detalhe = pedidoDetalhePainelSchema.parse(
+      (await pedir('GET', `/painel/pedidos/${aberta.pedido.id}`, lojaC)).json(),
+    );
+    expect(detalhe).toMatchObject({ contestacaoAberta: true, estornadoFora: false });
+
+    // Isolamento: o filtro de cada loja só traz os próprios pedidos.
+    expect(ids(await listar(lojaD, 'problemaPagamento=true'))).toEqual([daD.pedido.id]);
+    expect((await listar(lojaD, 'contestacaoAberta=true')).total).toBe(0);
   });
 
   it('erro de uma cobrança não para as outras; o erro repetível sobe no fim (revisão A1)', async () => {

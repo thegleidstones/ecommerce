@@ -15,6 +15,11 @@ import { Campo } from '../../../componentes/campo';
 import { ListaCartoes } from '../../../componentes/lista-cartoes';
 import { Paginacao } from '../../../componentes/paginacao';
 import { api, mensagemDeErro } from '../../../lib/api';
+import {
+  SELO_CONTESTADO,
+  SELO_ESTORNADO_FORA,
+  textoFaixaContestacoes,
+} from '../../../lib/conciliacao';
 import { formatarDataHora, formatarNumero, formatarReais } from '../../../lib/formatos';
 import { CLASSE_STATUS_PEDIDO, ROTULO_STATUS_PEDIDO } from '../../../lib/textos';
 
@@ -27,6 +32,7 @@ interface Filtros {
   de?: string;
   ate?: string;
   aDevolver?: string;
+  problemaPagamento?: string;
   pagina?: number;
 }
 
@@ -45,17 +51,31 @@ function lerConsulta(parametros: URLSearchParams) {
     de: dia('de'),
     ate: dia('ate'),
     aDevolver: parametros.get('aDevolver') === 'true' ? true : undefined,
+    problemaPagamento: parametros.get('problemaPagamento') === 'true' ? true : undefined,
     pagina: Number.isInteger(pagina) && pagina > 0 ? pagina : 1,
   };
 }
 
-function SeloStatus({ pedido }: { pedido: Pick<PedidoResumoPainel, 'status' | 'aDevolver'> }) {
+function SeloStatus({
+  pedido,
+}: {
+  pedido: Pick<PedidoResumoPainel, 'status' | 'aDevolver' | 'contestacaoAberta' | 'estornadoFora'>;
+}) {
   return (
-    <span className="linha" style={{ gap: 'var(--espaco-1)', alignItems: 'center' }}>
+    <span
+      className="linha"
+      style={{ gap: 'var(--espaco-1)', alignItems: 'center', flexWrap: 'wrap' }}
+    >
       <span className={CLASSE_STATUS_PEDIDO[pedido.status]}>
         {ROTULO_STATUS_PEDIDO[pedido.status]}
       </span>
       {pedido.aDevolver ? <span className="etiqueta etiqueta-alerta">A devolver</span> : null}
+      {pedido.contestacaoAberta ? (
+        <span className="etiqueta etiqueta-alerta">{SELO_CONTESTADO}</span>
+      ) : null}
+      {pedido.estornadoFora ? (
+        <span className="etiqueta etiqueta-alerta">{SELO_ESTORNADO_FORA}</span>
+      ) : null}
     </span>
   );
 }
@@ -75,6 +95,8 @@ export function ListaPedidos() {
   const [erro, setErro] = useState<string | null>(null);
   // Pedidos com dinheiro a devolver (etapa 5, fatia 5b): só para a faixa; falha não quebra a lista.
   const [totalADevolver, setTotalADevolver] = useState<number | null>(null);
+  // Contestações abertas (etapa 5, fatia 6b): só para a faixa; falha não quebra a lista.
+  const [totalContestados, setTotalContestados] = useState<number | null>(null);
 
   useEffect(() => {
     const controle = new AbortController();
@@ -85,10 +107,17 @@ export function ListaPedidos() {
       })
       .then((resposta) => setTotalADevolver(resposta.total))
       .catch(() => undefined);
+    api
+      .requisitar('/painel/pedidos', listaPedidosPainelRespostaSchema, {
+        consulta: { contestacaoAberta: true, porPagina: 1 },
+        sinal: controle.signal,
+      })
+      .then((resposta) => setTotalContestados(resposta.total))
+      .catch(() => undefined);
     return () => controle.abort();
   }, []);
 
-  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.aDevolver ?? ''}|${consulta.pagina}`;
+  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.aDevolver ?? ''}|${consulta.problemaPagamento ?? ''}|${consulta.pagina}`;
   useEffect(() => {
     const controle = new AbortController();
     setErro(null);
@@ -128,8 +157,14 @@ export function ListaPedidos() {
   }
 
   const filtrando = Boolean(
-    consulta.status || consulta.numero || consulta.de || consulta.ate || consulta.aDevolver,
+    consulta.status ||
+    consulta.numero ||
+    consulta.de ||
+    consulta.ate ||
+    consulta.aDevolver ||
+    consulta.problemaPagamento,
   );
+  const soFiltroBasico = !consulta.status && !consulta.numero && !consulta.de && !consulta.ate;
   const periodoInvertido = Boolean(de && ate && de > ate);
 
   return (
@@ -146,6 +181,15 @@ export function ListaPedidos() {
               : `${formatarNumero(totalADevolver)} pedidos com dinheiro a devolver ao comprador.`}
           </p>
           <Botao onClick={() => navegar({ aDevolver: 'true', pagina: 1 })}>Ver esses pedidos</Botao>
+        </Aviso>
+      ) : null}
+
+      {totalContestados && !consulta.problemaPagamento ? (
+        <Aviso tipo="alerta">
+          <p>{textoFaixaContestacoes(totalContestados, formatarNumero)}</p>
+          <Botao onClick={() => navegar({ problemaPagamento: 'true', pagina: 1 })}>
+            Ver pedidos com problema no pagamento
+          </Botao>
         </Aviso>
       ) : null}
 
@@ -216,6 +260,16 @@ export function ListaPedidos() {
           />
           Só com dinheiro a devolver
         </label>
+        <label className="caixa">
+          <input
+            type="checkbox"
+            checked={consulta.problemaPagamento === true}
+            onChange={(e) =>
+              navegar({ problemaPagamento: e.target.checked ? 'true' : undefined, pagina: 1 })
+            }
+          />
+          Só com problema no pagamento
+        </label>
         <Botao type="submit" disabled={periodoInvertido}>
           Filtrar
         </Botao>
@@ -235,15 +289,13 @@ export function ListaPedidos() {
             chave={(p) => p.id}
             legenda="Pedidos"
             vazio={
-              consulta.aDevolver &&
-              !consulta.status &&
-              !consulta.numero &&
-              !consulta.de &&
-              !consulta.ate
+              consulta.aDevolver && !consulta.problemaPagamento && soFiltroBasico
                 ? 'Nenhum pedido com dinheiro a devolver.'
-                : filtrando
-                  ? 'Nenhum pedido encontrado.'
-                  : 'Nenhum pedido ainda.'
+                : consulta.problemaPagamento && !consulta.aDevolver && soFiltroBasico
+                  ? 'Nenhum pedido com problema no pagamento.'
+                  : filtrando
+                    ? 'Nenhum pedido encontrado.'
+                    : 'Nenhum pedido ainda.'
             }
             cartao={(p) => (
               <div className="pilha" style={{ gap: 'var(--espaco-1)', minWidth: 0 }}>

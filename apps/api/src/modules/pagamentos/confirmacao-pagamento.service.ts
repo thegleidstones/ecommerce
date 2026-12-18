@@ -11,7 +11,11 @@ import {
   SemSaldoError,
   TransicaoInvalidaError,
 } from '../pedidos/pedidos.service.js';
-import { concluirEstorno, EVENTO_PAGAMENTO_ESTORNADO } from './estorno-pagamento.js';
+import {
+  concluirEstorno,
+  EVENTO_CONTESTACAO_ENCERRADA,
+  EVENTO_PAGAMENTO_ESTORNADO,
+} from './estorno-pagamento.js';
 import type { CobrancaConsultada } from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
@@ -23,8 +27,8 @@ export type { MotivoDivergencia };
 
 /** Contestação (chargeback) aberta no provedor (etapa 5, fatia 6a): só ids. */
 export const EVENTO_PAGAMENTO_CONTESTADO = 'pagamento.contestado';
-/** Contestação encerrada: `desfecho` 'ganha' (o dinheiro ficou) ou 'perdida' (voltou). */
-export const EVENTO_CONTESTACAO_ENCERRADA = 'pagamento.contestacao_encerrada';
+/** Definido junto do estorno, que também encerra contestação (fatia 6b). */
+export { EVENTO_CONTESTACAO_ENCERRADA };
 
 export type DesfechoConfirmacao =
   | 'ignorado'
