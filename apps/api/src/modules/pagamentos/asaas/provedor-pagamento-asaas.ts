@@ -6,14 +6,16 @@ import {
   type CobrancaConsultada,
   type CobrancaCriada,
   type DesfechoCancelamento,
+  type DesfechoEstorno,
   ErroProvedorPagamento,
+  type EstornoPagamento,
   type MetodoCobranca,
   type EventoWebhookPagamento,
   type NovaCobranca,
   type ProvedorPagamento,
 } from '../provedor-pagamento.js';
 import type { ClienteAsaas, LogAsaas } from './cliente-asaas.js';
-import { statusDoAsaas } from './status-asaas.js';
+import { estornoEmAndamentoAsaas, statusDoAsaas } from './status-asaas.js';
 import { centavosParaReais, dataVencimento, reaisParaCentavos } from './valores.js';
 
 /** Ids do Asaas (`pay_…`, `cus_…`): só o que pode entrar num caminho sem escapar. */
@@ -30,6 +32,11 @@ const cobrancaSchema = z.object({
   billingType: z.string().max(32).nullish(),
   /** Fatura hospedada (página de pagamento); conferida em urlFatura antes de usar. */
   invoiceUrl: z.string().max(2048).nullish(),
+  /** Estornos pedidos (etapa 5, fatia 5a): só o status de cada um. */
+  refunds: z
+    .array(z.object({ status: z.string().max(64) }))
+    .max(100)
+    .nullish(),
 });
 type CobrancaAsaas = z.infer<typeof cobrancaSchema>;
 
@@ -89,6 +96,9 @@ const DESCRICAO: Record<MetodoCobranca, string> = {
   pix: 'Pedido da loja virtual (Pix)',
   cartao: 'Pedido da loja virtual (cartão)',
 };
+
+/** Motivo do estorno no Asaas: fixo, sem dado pessoal (aparece no extrato do lojista). */
+const DESCRICAO_ESTORNO = 'Devolução de pagamento sem pedido (loja virtual)';
 
 /**
  * Página de pagamento do Asaas, ou null: https, sem usuário nem porta, host na lista
@@ -240,6 +250,7 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
       valorCentavos: reaisParaCentavos(cobranca.value),
       tenantId: this.tenantId,
       chaveIdempotencia: cobranca.externalReference,
+      estornoEmAndamento: estornoEmAndamentoAsaas(cobranca.status, cobranca.refunds),
     };
   }
 
@@ -310,10 +321,68 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
     );
   }
 
-  estornar(): Promise<void> {
-    return Promise.reject(
-      new ErroProvedorPagamento('nao_suportado', 'Estorno ainda não suportado.', false),
-    );
+  /**
+   * Estorno total (`POST /payments/{id}/refund` sem `value`; etapa 5, fatia 5a). O Asaas não tem
+   * chave de idempotência no estorno, então antes consulta a cobrança: já estornada devolve
+   * `ja_estornado`; com estorno em andamento, `solicitado` sem pedir outro. Só estorna cobrança
+   * paga e da chave do pagamento. 400 (saldo insuficiente no Pix, prazo vencido, cobrança que não
+   * aceita estorno): consulta de novo e, sem estorno nenhum, falha com `estorno_recusado` (não
+   * repetível: o dono decide tentar de novo). Timeout ou 5xx sobem como repetíveis, e a próxima
+   * tentativa consulta antes de pedir de novo.
+   */
+  async estornar(dados: EstornoPagamento): Promise<DesfechoEstorno> {
+    const antes = await this.situacaoDoEstorno(dados);
+    if (antes) return antes;
+    try {
+      await this.cliente.post(
+        `/payments/${dados.idExterno}/refund`,
+        { description: DESCRICAO_ESTORNO },
+        cobrancaSchema,
+      );
+    } catch (erro) {
+      if (!(erro instanceof ErroProvedorPagamento) || erro.codigo !== 'requisicao_recusada') {
+        throw erro;
+      }
+      const depois = await this.situacaoDoEstorno(dados);
+      if (depois) return depois;
+      throw new ErroProvedorPagamento(
+        'estorno_recusado',
+        'O Asaas recusou o estorno (saldo insuficiente ou prazo vencido).',
+        false,
+      );
+    }
+    return 'solicitado';
+  }
+
+  /**
+   * Estado do estorno no Asaas antes de pedir um: `ja_estornado`, `solicitado` (em andamento) ou
+   * null (paga, sem estorno: pode pedir). Desconhecida, de outra chave ou não paga: erro não
+   * repetível.
+   */
+  private async situacaoDoEstorno(dados: EstornoPagamento): Promise<DesfechoEstorno | null> {
+    const consultada = await this.consultarCobranca(dados.idExterno);
+    if (!consultada || consultada.chaveIdempotencia !== dados.chaveCobranca) {
+      throw new ErroProvedorPagamento(
+        'cobranca_inexistente',
+        'Cobrança não encontrada no Asaas.',
+        false,
+      );
+    }
+    if (consultada.status === 'estornado') return 'ja_estornado';
+    if (consultada.estornoEmAndamento) return 'solicitado';
+    if (consultada.estornoEmAndamento === null) {
+      // Resposta sem a lista de estornos: segue (a cobrança paga sem REFUND_* no status), mas fica
+      // no log para conferir o formato do Asaas (docs/integracoes/asaas.md).
+      this.log?.warn({ motivo: 'refunds_ausente' }, 'cobrança do Asaas sem a lista de estornos');
+    }
+    if (consultada.status !== 'pago') {
+      throw new ErroProvedorPagamento(
+        'nao_estornavel',
+        'A cobrança não está paga no Asaas.',
+        false,
+      );
+    }
+    return null;
   }
 
   /** A cobrança viva com a chave, se uma tentativa anterior já a criou. */

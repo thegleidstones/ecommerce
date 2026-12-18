@@ -58,3 +58,12 @@ describe('integrações', () => {
     expect(comPermissao).toEqual(['dono']);
   });
 });
+
+describe('estorno', () => {
+  it('só o dono devolve o dinheiro de um pagamento divergente', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'pagamentos.estornar'),
+    );
+    expect(comPermissao).toEqual(['dono']);
+  });
+});

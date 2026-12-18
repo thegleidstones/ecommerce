@@ -10,7 +10,9 @@ import { crc16Ccitt } from '../../src/modules/pagamentos/br-code.js';
  * clientes, cobranças Pix e cartão (com a fatura `invoiceUrl`), remoção de cobrança e QR Pix. Cada
  * chave de API é uma conta separada (o estado de uma loja não aparece na outra), e chave
  * desconhecida dá 401. Alavancas: falhar com um status, atrasar além do timeout, devolver QR
- * inválido, trocar o host da fatura e recusar a remoção. `eventoWebhook` monta o corpo de um evento como o Asaas envia.
+ * inválido, trocar o host da fatura, recusar a remoção e recusar o estorno (fatia 5a: o estorno
+ * total por `POST /payments/{id}/refund`, que deixa a cobrança em REFUND_REQUESTED com um estorno
+ * PENDING em `refunds`; `concluirEstorno` faz o Asaas terminá-lo). `eventoWebhook` monta o corpo de um evento como o Asaas envia.
  */
 
 export interface ClienteFalso {
@@ -34,7 +36,12 @@ export interface CobrancaFalsa {
   deleted: boolean;
   /** Fatura hospedada (página de pagamento), como o Asaas devolve em toda cobrança. */
   invoiceUrl: string;
+  /** Estornos pedidos (fatia 5a), como na resposta do Asaas. */
+  refunds: { status: string; value: number; description: string | null }[] | null;
 }
+
+/** Status em que o Asaas aceita estornar (dinheiro dentro). */
+const ESTORNAVEL = new Set(['RECEIVED', 'CONFIRMED']);
 
 /** Status em que o Asaas recusa apagar a cobrança (dinheiro entrou ou em análise). */
 const SEM_REMOCAO = new Set([
@@ -122,6 +129,10 @@ export class AsaasFalso {
   recusarRemocao = false;
   /** O comprador paga entre a consulta e o próximo DELETE (corrida da expiração). */
   pagarNaRemocao = false;
+  /** O próximo estorno responde 400 (saldo insuficiente na conta, como no Pix). */
+  recusarEstorno = false;
+  /** O próximo estorno é feito, mas a resposta não chega (timeout depois de aceito). */
+  perderRespostaDoEstorno = false;
 
   private constructor(
     private readonly servidor: Server,
@@ -177,6 +188,20 @@ export class AsaasFalso {
     this.hostFatura = 'sandbox.asaas.com';
     this.recusarRemocao = false;
     this.pagarNaRemocao = false;
+    this.recusarEstorno = false;
+    this.perderRespostaDoEstorno = false;
+  }
+
+  /** O Asaas conclui o estorno pedido (status REFUNDED, estorno DONE). */
+  concluirEstorno(chave: string, id: string): void {
+    const cobranca = this.conta(chave).cobrancas.get(id)!;
+    cobranca.status = 'REFUNDED';
+    for (const estorno of cobranca.refunds ?? []) estorno.status = 'DONE';
+  }
+
+  /** Quantos estornos a cobrança recebeu. */
+  estornos(chave: string, id: string): number {
+    return this.conta(chave).cobrancas.get(id)?.refunds?.length ?? 0;
   }
 
   /** O comprador pagou (ou outro status do Asaas). */
@@ -227,6 +252,7 @@ export class AsaasFalso {
     const corpo = (texto ? JSON.parse(texto) : {}) as Record<string, unknown>;
     const rota = `${req.method} ${url.pathname}`;
     const id = /^\/v3\/payments\/([^/]+)(\/pixQrCode)?$/.exec(url.pathname);
+    const estorno = /^\/v3\/payments\/([^/]+)\/refund$/.exec(url.pathname);
 
     const webhookId = /^\/v3\/webhooks\/([^/]+)$/.exec(url.pathname);
     if (rota === 'GET /v3/webhooks') {
@@ -337,8 +363,32 @@ export class AsaasFalso {
         status: 'PENDING',
         deleted: false,
         invoiceUrl: `https://${this.hostFatura}/i/${randomBytes(6).toString('hex')}`,
+        refunds: null,
       };
       conta.cobrancas.set(cobranca.id, cobranca);
+      return responder(res, 200, { object: 'payment', ...cobranca });
+    }
+    if (req.method === 'POST' && estorno) {
+      const cobranca = conta.cobrancas.get(estorno[1]!);
+      if (!cobranca || cobranca.deleted) return responder(res, 404, {});
+      if (this.recusarEstorno || !ESTORNAVEL.has(cobranca.status)) {
+        this.recusarEstorno = false;
+        return recusar(res, 'invalid_action', 'Saldo insuficiente para estornar a cobrança.');
+      }
+      cobranca.status = 'REFUND_REQUESTED';
+      cobranca.refunds = [
+        ...(cobranca.refunds ?? []),
+        {
+          status: 'PENDING',
+          value: typeof corpo.value === 'number' ? corpo.value : cobranca.value,
+          description: typeof corpo.description === 'string' ? corpo.description : null,
+        },
+      ];
+      if (this.perderRespostaDoEstorno) {
+        this.perderRespostaDoEstorno = false;
+        res.destroy();
+        return;
+      }
       return responder(res, 200, { object: 'payment', ...cobranca });
     }
     if (req.method === 'DELETE' && id && !id[2]) {

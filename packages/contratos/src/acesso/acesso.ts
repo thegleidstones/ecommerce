@@ -36,6 +36,8 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * mascarado). Todos os papéis: o operador precisa do endereço para enviar (decisão 0007).
  * `integracoes.gerir`: conectar, testar, ativar e desativar integrações (gateway de pagamento) e
  * ver o estado delas. Só o dono: define para onde vai o dinheiro da loja (decisão 0008).
+ * `pagamentos.estornar`: devolver ao comprador o dinheiro de um pagamento divergente (etapa 5,
+ * fatia 5a). Só o dono, pelo mesmo motivo: mexe no dinheiro da loja.
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -46,6 +48,7 @@ export const permissoesLojista = [
   'aparencia.editar',
   'pedidos.ler',
   'integracoes.gerir',
+  'pagamentos.estornar',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -77,6 +80,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'aparencia.editar',
     'pedidos.ler',
     'integracoes.gerir',
+    'pagamentos.estornar',
   ],
   gerente: [
     'loja.ler',

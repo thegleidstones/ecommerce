@@ -37,4 +37,13 @@ export class VarredorPedidos {
     );
     return rows.map((r) => ({ tenantId: r.tenant_id, pagamentoId: r.pagamento_id }));
   }
+
+  /** Estornos solicitados sem confirmação há mais de 15 min (etapa 5, fatia 5a). */
+  async estornosAReconsultar(limite: number): Promise<CobrancaAReconsultar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; pagamento_id: string }>(
+      'select tenant_id, pagamento_id from estornos_a_reconsultar($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, pagamentoId: r.pagamento_id }));
+  }
 }

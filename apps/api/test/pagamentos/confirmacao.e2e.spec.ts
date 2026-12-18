@@ -306,7 +306,7 @@ beforeAll(async () => {
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(provedor));
   confirmacao = new ConfirmacaoPagamentoConsumidor(
     contexto,
-    new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor)),
+    new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor), contexto),
   );
 });
 
@@ -489,18 +489,20 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
       },
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
-      estornar: () => Promise.resolve(),
+      estornar: () => Promise.resolve('solicitado' as const),
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const consumidor = new ConfirmacaoPagamentoConsumidor(
       contexto,
-      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(divergente)),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(divergente), contexto),
     );
     expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
-    expect(await confirmar(loja.id, idExterno, consumidor)).toBe('divergente_valor');
+    // O dinheiro entrou: o pagamento fica aprovado com a divergência (etapa 5, fatia 5a), e a
+    // confirmação repetida não refaz nada.
+    expect(await confirmar(loja.id, idExterno, consumidor)).toBe('ja_aprovado');
 
     expect((await lerPedido(loja, pedido.id, token)).status).toBe('aguardando_pagamento');
-    expect((await pagamentoDo(loja.id, pedido.id))!.status).toBe('pendente');
+    expect((await pagamentoDo(loja.id, pedido.id))!.status).toBe('aprovado');
     const registros = await eventos(loja.id, 'pagamento.divergente', 'pagamentoId', pagamentoId);
     expect(registros).toHaveLength(1);
     expect(registros[0]!.dados).toMatchObject({

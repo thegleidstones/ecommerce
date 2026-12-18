@@ -15,6 +15,7 @@ import { IntegracoesModule } from './modules/integracoes/integracoes.module.js';
 import { TesteConexaoConsumidor } from './modules/integracoes/teste-conexao.consumidor.js';
 import { CobrancaPedidoConsumidor } from './modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoConsumidor } from './modules/pagamentos/confirmacao-pagamento.consumidor.js';
+import { EstornoPagamentoConsumidor } from './modules/pagamentos/estorno-pagamento.consumidor.js';
 import { PagamentosModule } from './modules/pagamentos/pagamentos.module.js';
 import { PagamentosWorkerModule } from './modules/pagamentos/pagamentos-worker.module.js';
 import { WebhookFalsoConsumidor } from './modules/pagamentos/webhook-falso.consumidor.js';
@@ -50,6 +51,7 @@ export class WorkerModule {
             CobrancaPedidoConsumidor,
             WebhookFalsoConsumidor,
             ConfirmacaoPagamentoConsumidor,
+            EstornoPagamentoConsumidor,
             TesteConexaoConsumidor,
           ],
           [PagamentosModule, PagamentosWorkerModule, IntegracoesModule],

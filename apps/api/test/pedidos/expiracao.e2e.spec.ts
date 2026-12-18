@@ -34,6 +34,7 @@ import {
   ErroProvedorPagamento,
   type ProvedorPagamento,
 } from '../../src/modules/pagamentos/provedor-pagamento.js';
+import { EstornoPagamentoService } from '../../src/modules/pagamentos/estorno-pagamento.service.js';
 import { idJobExpirar, TarefasExpiracao } from '../../src/modules/pagamentos/tarefas-expiracao.js';
 import { type NovoPedido, PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { WorkerModule } from '../../src/worker.module.js';
@@ -61,7 +62,12 @@ beforeAll(() => {
   banco = new BancoLoja(poolApp, contexto);
   pedidosService = new PedidosService(new EstoqueService(banco, contexto));
   provedor = new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC });
-  confirmacao = new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor));
+  confirmacao = new ConfirmacaoPagamentoService(
+    banco,
+    pedidosService,
+    resolvedorCom(provedor),
+    contexto,
+  );
   expiracao = new ExpiracaoPedidosService(
     banco,
     contexto,
@@ -335,13 +341,13 @@ describe('expiração de pedidos', () => {
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
-      estornar: () => Promise.resolve(),
+      estornar: () => Promise.resolve('solicitado' as const),
     };
     const servico = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
-      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(semFatura)),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(semFatura), contexto),
       resolvedorCom(semFatura),
     );
     expect(await expirar(A, pedido.id, servico)).toBe('expirado');
@@ -358,14 +364,14 @@ describe('expiração de pedidos', () => {
         Promise.reject(new ErroProvedorPagamento('indisponivel', 'Fora do ar.', true)),
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
-      estornar: () => Promise.resolve(),
+      estornar: () => Promise.resolve('solicitado' as const),
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
-      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr), contexto),
       resolvedorCom(foraDoAr),
     );
 
@@ -385,14 +391,14 @@ describe('expiração de pedidos', () => {
         Promise.reject(new ErroProvedorPagamento('indisponivel', 'Fora do ar.', true)),
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
-      estornar: () => Promise.resolve(),
+      estornar: () => Promise.resolve('solicitado' as const),
       cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
-      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr), contexto),
       resolvedorCom(foraDoAr),
     );
 
@@ -552,7 +558,20 @@ describe('tarefas: varredura e jobs na fila', () => {
       connection: new Redis(configuracao.REDIS_URL, { maxRetriesPerRequest: null }),
       prefix: configuracao.FILAS_PREFIXO,
     });
-    tarefas = new TarefasExpiracao(configuracao, fila, contexto, varredor, expiracao);
+    tarefas = new TarefasExpiracao(
+      configuracao,
+      fila,
+      contexto,
+      varredor,
+      expiracao,
+      // A conexão ioredis da fila serve para a trava do estorno.
+      new EstornoPagamentoService(
+        banco,
+        contexto,
+        resolvedorCom(provedor),
+        fila.opts.connection as unknown as Redis,
+      ),
+    );
   });
   afterAll(async () => {
     await fila.obliterate({ force: true });

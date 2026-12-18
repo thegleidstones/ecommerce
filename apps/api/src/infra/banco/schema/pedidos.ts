@@ -211,6 +211,17 @@ export const pagamentos = pgTable(
      * nula até o provedor responder e no provedor falso.
      */
     urlPagamento: text('url_pagamento'),
+    /**
+     * O dinheiro entrou e o pedido não pôde ser pago (etapa 5, fatia 5a): 'valor',
+     * 'pedido_encerrado' ou 'sem_saldo'. Gravada com o evento pagamento.divergente.
+     */
+    divergencia: text('divergencia'),
+    divergenteEm: instante('divergente_em'),
+    /** Estorno do divergente: 'solicitado', 'concluido' ou 'falhou' (o dono tenta de novo). */
+    estornoEstado: text('estorno_estado'),
+    estornoSolicitadoEm: instante('estorno_solicitado_em'),
+    /** Código normalizado da falha (nunca texto do provedor). Só em 'falhou'. */
+    estornoErroCodigo: text('estorno_erro_codigo'),
     ...marcasDeTempo,
   },
   (t) => [
@@ -222,6 +233,15 @@ export const pagamentos = pgTable(
     uniqueIndex('pagamentos_pedido_vivo_key')
       .on(t.tenantId, t.pedidoId)
       .where(sql`${t.status} in ('pendente', 'aprovado')`),
+    // Filtro "a devolver" do painel (fatia 5a): divergentes sem estorno concluído.
+    index('pagamentos_a_devolver_idx')
+      .on(t.tenantId, t.pedidoId)
+      .where(sql`${t.divergencia} is not null and ${t.estornoEstado} is distinct from 'concluido'`),
+    // Reconsulta dos estornos sem confirmação (fatia 5a), entre lojas: só pela função
+    // estornos_a_reconsultar.
+    index('pagamentos_estorno_solicitado_idx')
+      .on(t.estornoSolicitadoEm)
+      .where(sql`${t.estornoEstado} = 'solicitado'`),
     foreignKey({
       name: 'pagamentos_pedido_fk',
       columns: [t.tenantId, t.pedidoId],
@@ -237,6 +257,32 @@ export const pagamentos = pgTable(
     check(
       'pagamentos_status_valido',
       sql`${t.status} in ('pendente', 'aprovado', 'recusado', 'cancelado', 'estornado')`,
+    ),
+    check(
+      'pagamentos_divergencia_valida',
+      sql`${t.divergencia} is null or ${t.divergencia} in ('valor', 'pedido_encerrado', 'sem_saldo')`,
+    ),
+    check(
+      'pagamentos_estorno_estado_valido',
+      sql`${t.estornoEstado} is null or ${t.estornoEstado} in ('solicitado', 'concluido', 'falhou')`,
+    ),
+    check(
+      'pagamentos_estorno_erro_codigo',
+      sql`${t.estornoErroCodigo} is null or ${t.estornoErroCodigo} ~ '^[a-z0-9_]{1,64}$'`,
+    ),
+    // Coerência: divergente tem o dinheiro dentro (aprovado, ou estornado depois); estorno só de
+    // divergente; estornado só com estorno concluído; datas e erro junto com os estados.
+    check(
+      'pagamentos_divergencia_coerente',
+      sql`(${t.divergencia} is null) = (${t.divergenteEm} is null)
+        and (${t.divergencia} is null or ${t.status} in ('aprovado', 'estornado'))`,
+    ),
+    check(
+      'pagamentos_estorno_coerente',
+      sql`(${t.estornoEstado} is null or ${t.divergencia} is not null)
+        and (${t.estornoEstado} is null) = (${t.estornoSolicitadoEm} is null)
+        and (${t.estornoEstado} is not distinct from 'falhou') = (${t.estornoErroCodigo} is not null)
+        and (${t.status} <> 'estornado' or ${t.estornoEstado} = 'concluido')`,
     ),
   ],
 );

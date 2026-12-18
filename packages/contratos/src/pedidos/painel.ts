@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { listaPaginadaSchema, paginacaoConsultaSchema } from '../catalogo/comum.js';
 import { enderecoEntregaSchema } from './checkout.js';
 import {
+  estadoEstornoSchema,
   itemPedidoSchema,
+  motivoDivergenciaSchema,
   metodoPagamentoSchema,
   statusPagamentoSchema,
   statusPedidoSchema,
@@ -20,8 +22,9 @@ import {
 export const FUSO_PEDIDOS_PAINEL = 'America/Sao_Paulo';
 
 /**
- * GET /painel/pedidos?status=&numero=&de=&ate=&pagina=&porPagina=
+ * GET /painel/pedidos?status=&numero=&de=&ate=&aDevolver=&pagina=&porPagina=
  * `de` e `ate` são dias (AAAA-MM-DD), ambos inclusivos, no fuso `FUSO_PEDIDOS_PAINEL`.
+ * `aDevolver=true` (etapa 5, fatia 5a): só pedidos com pagamento divergente ainda não devolvido.
  */
 export const listarPedidosConsultaSchema = paginacaoConsultaSchema
   .extend({
@@ -29,6 +32,10 @@ export const listarPedidosConsultaSchema = paginacaoConsultaSchema
     numero: z.coerce.number().int().min(1).max(2_147_483_647).optional(),
     de: z.iso.date().optional(),
     ate: z.iso.date().optional(),
+    aDevolver: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
   })
   .refine((c) => !c.de || !c.ate || c.de <= c.ate, {
     message: 'A data inicial deve ser anterior ou igual à final.',
@@ -47,19 +54,46 @@ export const pedidoResumoPainelSchema = z.object({
   clienteNome: z.string(),
   criadoEm: z.iso.datetime(),
   pagoEm: z.iso.datetime().nullable(),
+  /**
+   * Algum pagamento do pedido recebeu dinheiro que precisa voltar ao comprador e ainda não voltou
+   * (divergente sem estorno concluído; etapa 5, fatia 5a).
+   */
+  aDevolver: z.boolean(),
 });
 export type PedidoResumoPainel = z.infer<typeof pedidoResumoPainelSchema>;
 
 export const listaPedidosPainelRespostaSchema = listaPaginadaSchema(pedidoResumoPainelSchema);
 export type ListaPedidosPainelResposta = z.infer<typeof listaPedidosPainelRespostaSchema>;
 
+/** Código normalizado da falha do estorno (nunca texto do provedor). */
+export const erroCodigoEstornoSchema = z.string().regex(/^[a-z0-9_]{1,64}$/);
+
+/** Estorno de um pagamento divergente (etapa 5, fatia 5a). */
+export const estornoPainelSchema = z.object({
+  estado: estadoEstornoSchema,
+  solicitadoEm: z.iso.datetime(),
+  /** Só em `falhou`. */
+  erroCodigo: erroCodigoEstornoSchema.nullable(),
+});
+export type EstornoPainel = z.infer<typeof estornoPainelSchema>;
+
 /** Tentativa de cobrança vista pelo lojista: sem código Pix nem id no provedor. */
 export const pagamentoPainelSchema = z.object({
+  /** Para a rota de estorno (etapa 5, fatia 5a). */
+  id: z.uuid(),
   status: statusPagamentoSchema,
   metodo: metodoPagamentoSchema,
   valorCentavos: z.int().min(0),
   expiraEm: z.iso.datetime().nullable(),
   atualizadoEm: z.iso.datetime(),
+  /** O dinheiro entrou e o pedido não pôde ser pago: precisa voltar ao comprador (fatia 5a). */
+  divergencia: motivoDivergenciaSchema.nullable(),
+  estorno: estornoPainelSchema.nullable(),
+  /**
+   * Calculado pela API: divergente, sem estorno em andamento ou concluído, e com o provedor do
+   * pagamento ainda disponível na loja. Quem pode estornar é outra pergunta (`pagamentos.estornar`).
+   */
+  estornavel: z.boolean(),
 });
 export type PagamentoPainel = z.infer<typeof pagamentoPainelSchema>;
 
@@ -95,3 +129,18 @@ export type PedidoDetalhePainel = z.infer<typeof pedidoDetalhePainelSchema>;
 export function mascararCpf(cpf: string): string {
   return /^\d{11}$/.test(cpf) ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : '***';
 }
+
+/**
+ * POST /painel/pedidos/:id/pagamentos/:pagamentoId/estornar (etapa 5, fatia 5a), corpo vazio. Só o
+ * dono (`pagamentos.estornar`). 202 com o pagamento atualizado (`pagamentoPainelSchema`, estorno
+ * `solicitado`); o desfecho aparece no detalhe do pedido. 404 se o pagamento não é do pedido da loja.
+ */
+export const estornoConflitoSchema = z.object({
+  mensagem: z.string(),
+  /**
+   * `nao_estornavel`: o pagamento não é divergente, já foi devolvido ou o provedor não está mais
+   * disponível. `estorno_em_andamento`: já há um estorno solicitado.
+   */
+  motivo: z.enum(['nao_estornavel', 'estorno_em_andamento']),
+});
+export type EstornoConflito = z.infer<typeof estornoConflitoSchema>;

@@ -18,9 +18,11 @@ import {
   NOME_FILA_TAREFAS,
   TAREFA_EXPIRAR_PEDIDO,
   TAREFA_RECONSULTAR_COBRANCA,
+  TAREFA_RECONSULTAR_ESTORNO,
   TAREFA_VARRER_EXPIRADOS,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
+import { EstornoPagamentoService } from './estorno-pagamento.service.js';
 import { ExpiracaoPedidosService } from './expiracao-pedidos.service.js';
 
 /**
@@ -37,13 +39,17 @@ export const PAUSA_FALHA_S = 5 * 60;
 export const idJobExpirar = (pedidoId: string) => `expirar_${pedidoId}`;
 export const idJobReconsultar = (pagamentoId: string, agora = Date.now()) =>
   `reconsultar_${pagamentoId}_${Math.floor(agora / JANELA_RECONSULTA_MS)}`;
+/** Estorno sem confirmação (etapa 5, fatia 5a): uma reconsulta por janela, como a da cobrança. */
+export const idJobReconsultarEstorno = (pagamentoId: string, agora = Date.now()) =>
+  `reconsultar_estorno_${pagamentoId}_${Math.floor(agora / JANELA_RECONSULTA_MS)}`;
 
 /**
  * Tarefa agendada da expiração (etapa 4b, fatia 5), só no worker:
  *   - um job scheduler do BullMQ dispara `varrer-expirados` a cada EXPIRACAO_INTERVALO_MS. Com N
  *     workers, o scheduler gera uma ocorrência por intervalo (é o lock).
  *   - a varredura lista (loja, id) pelas funções do VarredorPedidos e enfileira um job por pedido
- *     (`expirar-pedido`) e por cobrança (`reconsultar-cobranca`), com a loja nos dados.
+ *     (`expirar-pedido`), por cobrança (`reconsultar-cobranca`) e por estorno sem confirmação
+ *     (`reconsultar-estorno`, etapa 5, fatia 5a), com a loja nos dados.
  *   - cada job roda no contexto da loja dele (executarJobDaLoja) e relê tudo sob RLS.
  * EXPIRACAO_LIGADA=nao não registra o scheduler nem consome a fila (os e2e chamam direto).
  */
@@ -58,6 +64,7 @@ export class TarefasExpiracao implements OnApplicationBootstrap, BeforeApplicati
     private readonly contexto: ContextoRequisicao,
     private readonly varredor: VarredorPedidos,
     private readonly expiracao: ExpiracaoPedidosService,
+    private readonly estornos: EstornoPagamentoService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -107,6 +114,13 @@ export class TarefasExpiracao implements OnApplicationBootstrap, BeforeApplicati
             this.expiracao.reconsultarCobranca(dados.data.pagamentoId),
           );
         }
+        case TAREFA_RECONSULTAR_ESTORNO: {
+          const dados = dadosJobReconsultarCobrancaSchema.safeParse(job.data);
+          if (!dados.success) throw new UnrecoverableError('tarefa inválida');
+          return await executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
+            this.estornos.reconsultar(dados.data.pagamentoId),
+          );
+        }
         default:
           throw new UnrecoverableError('tarefa desconhecida');
       }
@@ -120,11 +134,12 @@ export class TarefasExpiracao implements OnApplicationBootstrap, BeforeApplicati
    * Enfileira os pedidos vencidos e as cobranças a reconsultar. O BullMQ não duplica um job cujo id
    * ainda existe: um pedido já na fila (ou em nova tentativa) não entra de novo.
    */
-  async varrer(): Promise<{ pedidos: number; cobrancas: number }> {
+  async varrer(): Promise<{ pedidos: number; cobrancas: number; estornos: number }> {
     const lote = this.config.EXPIRACAO_LOTE;
-    const [vencidos, aReconsultar] = await Promise.all([
+    const [vencidos, aReconsultar, estornos] = await Promise.all([
       this.varredor.pedidosAExpirar(lote),
       this.varredor.cobrancasAReconsultar(lote),
+      this.varredor.estornosAReconsultar(lote),
     ]);
     // Concluído, o job do pedido sai da fila. Esgotado, fica guardado por PAUSA_FALHA_S: o id
     // segura a varredura por esse tempo (no máximo 3 chamadas ao provedor a cada 5 min por pedido);
@@ -154,8 +169,13 @@ export class TarefasExpiracao implements OnApplicationBootstrap, BeforeApplicati
         data: { tenantId: c.tenantId, pagamentoId: c.pagamentoId },
         opts: { ...opcoesCobranca, jobId: idJobReconsultar(c.pagamentoId, agora) },
       })),
+      ...estornos.map((e) => ({
+        name: TAREFA_RECONSULTAR_ESTORNO,
+        data: { tenantId: e.tenantId, pagamentoId: e.pagamentoId },
+        opts: { ...opcoesCobranca, jobId: idJobReconsultarEstorno(e.pagamentoId, agora) },
+      })),
     ]);
-    return { pedidos: vencidos.length, cobrancas: aReconsultar.length };
+    return { pedidos: vencidos.length, cobrancas: aReconsultar.length, estornos: estornos.length };
   }
 
   /** Antes de fechar os pools: espera as tarefas em andamento terminarem. */

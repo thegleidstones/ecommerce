@@ -1,31 +1,76 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   enderecoEntregaSchema,
+  estadoEstornoSchema,
   FUSO_PEDIDOS_PAINEL,
   mascararCpf,
   metodoPagamentoSchema,
+  motivoDivergenciaSchema,
   statusPagamentoSchema,
   statusPedidoSchema,
   type ListaPedidosPainelResposta,
   type ListarPedidosConsulta,
+  type PagamentoPainel,
   type PedidoDetalhePainel,
 } from '@ecommerce/contratos';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { pagamentos, pedidoItens, pedidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { EstornoPagamentoService } from '../pagamentos/estorno-pagamento.service.js';
 
 const instante = (valor: Date | string) => new Date(valor).toISOString();
 
 /**
- * Pedidos no painel do lojista (etapa 4c, fatia 1; decisão 0007). Só leitura. Toda consulta leva
- * o `tenant_id` explícito além da RLS. O CPF sai mascarado; código Pix e id externo não saem.
+ * Pagamentos com dinheiro a devolver (etapa 5, fatia 5a): divergente sem estorno concluído. O mesmo
+ * predicado do índice parcial pagamentos_a_devolver_idx.
+ */
+const A_DEVOLVER = sql`exists (select 1 from pagamentos g
+  where g.tenant_id = p.tenant_id and g.pedido_id = p.id
+    and g.divergencia is not null and g.estorno_estado is distinct from 'concluido')`;
+
+/** Colunas do pagamento que saem no painel: nada de pix_copia_cola ou chave de idempotência. */
+const COLUNAS_PAGAMENTO = {
+  id: pagamentos.id,
+  status: pagamentos.status,
+  provedor: pagamentos.provedor,
+  idExterno: pagamentos.idExterno,
+  metodo: pagamentos.metodo,
+  valorCentavos: pagamentos.valorCentavos,
+  expiraEm: pagamentos.expiraEm,
+  atualizadoEm: pagamentos.updatedAt,
+  divergencia: pagamentos.divergencia,
+  estornoEstado: pagamentos.estornoEstado,
+  estornoSolicitadoEm: pagamentos.estornoSolicitadoEm,
+  estornoErroCodigo: pagamentos.estornoErroCodigo,
+};
+
+interface LinhaPagamento {
+  id: string;
+  status: string;
+  provedor: string;
+  idExterno: string | null;
+  metodo: string;
+  valorCentavos: number;
+  expiraEm: Date | null;
+  atualizadoEm: Date;
+  divergencia: string | null;
+  estornoEstado: string | null;
+  estornoSolicitadoEm: Date | null;
+  estornoErroCodigo: string | null;
+}
+
+/**
+ * Pedidos no painel do lojista (etapa 4c, fatia 1; decisão 0007). Leitura e o estorno de
+ * divergentes (etapa 5, fatia 5a). Toda consulta leva o `tenant_id` explícito além da RLS. O CPF
+ * sai mascarado; código Pix e id externo não saem.
  */
 @Injectable()
 export class PedidosPainelService {
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
+    private readonly estornos: EstornoPagamentoService,
   ) {}
 
   async listar(consulta: ListarPedidosConsulta): Promise<ListaPedidosPainelResposta> {
@@ -33,6 +78,8 @@ export class PedidosPainelService {
     const filtros = [sql`p.tenant_id = ${tenantId}`];
     if (consulta.status) filtros.push(sql`p.status = ${consulta.status}`);
     if (consulta.numero) filtros.push(sql`p.numero = ${consulta.numero}`);
+    if (consulta.aDevolver === true) filtros.push(A_DEVOLVER);
+    if (consulta.aDevolver === false) filtros.push(sql`not ${A_DEVOLVER}`);
     // Dias inteiros no fuso da plataforma: `de` 00:00 até o fim de `ate`.
     if (consulta.de) {
       filtros.push(
@@ -59,12 +106,14 @@ export class PedidosPainelService {
             cliente_nome: string;
             created_at: Date | string;
             pago_em: Date | string | null;
+            a_devolver: boolean;
             total: number;
           }>(sql`
           select p.id, p.numero, p.status, p.metodo_pagamento, p.total_centavos, p.cliente_nome,
                  p.created_at, p.pago_em,
                  (select coalesce(sum(i.quantidade), 0)::int from pedido_itens i
                    where i.tenant_id = p.tenant_id and i.pedido_id = p.id) as quantidade_itens,
+                 ${A_DEVOLVER} as a_devolver,
                  (count(*) over ())::int as total
           from pedidos p
           where ${sql.join(filtros, sql` and `)}
@@ -84,6 +133,7 @@ export class PedidosPainelService {
         clienteNome: l.cliente_nome,
         criadoEm: instante(l.created_at),
         pagoEm: l.pago_em ? instante(l.pago_em) : null,
+        aDevolver: l.a_devolver,
       })),
       total: linhas[0]?.total ?? 0,
       pagina: consulta.pagina,
@@ -124,15 +174,10 @@ export class PedidosPainelService {
         .from(pedidoItens)
         .where(and(eq(pedidoItens.tenantId, tenantId), eq(pedidoItens.pedidoId, id)))
         .orderBy(asc(pedidoItens.produtoNome), asc(pedidoItens.variacaoDescricao));
-      // Só as colunas que saem: nada de pix_copia_cola, id_externo ou chave de idempotência.
+      // Só as colunas usadas: nada de pix_copia_cola ou chave de idempotência (o id externo e o
+      // provedor só decidem se é estornável; não saem).
       const cobrancas = await tx
-        .select({
-          status: pagamentos.status,
-          metodo: pagamentos.metodo,
-          valorCentavos: pagamentos.valorCentavos,
-          expiraEm: pagamentos.expiraEm,
-          atualizadoEm: pagamentos.updatedAt,
-        })
+        .select(COLUNAS_PAGAMENTO)
         .from(pagamentos)
         .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.pedidoId, id)))
         .orderBy(desc(pagamentos.createdAt));
@@ -140,6 +185,7 @@ export class PedidosPainelService {
     });
     if (!detalhe) throw new NotFoundException();
     const { pedido, itens, cobrancas } = detalhe;
+    const pagamentosPainel = await this.paraPagamentosPainel(tenantId, cobrancas);
 
     return {
       id: pedido.id,
@@ -162,13 +208,10 @@ export class PedidosPainelService {
         quantidade: i.quantidade,
         totalCentavos: i.totalCentavos,
       })),
-      pagamentos: cobrancas.map((c) => ({
-        status: statusPagamentoSchema.parse(c.status),
-        metodo: metodoPagamentoSchema.parse(c.metodo),
-        valorCentavos: c.valorCentavos,
-        expiraEm: c.expiraEm?.toISOString() ?? null,
-        atualizadoEm: c.atualizadoEm.toISOString(),
-      })),
+      aDevolver: pagamentosPainel.some(
+        (g) => g.divergencia !== null && g.estorno?.estado !== 'concluido',
+      ),
+      pagamentos: pagamentosPainel,
       cliente: {
         nome: pedido.clienteNome,
         email: pedido.clienteEmail,
@@ -179,5 +222,68 @@ export class PedidosPainelService {
       expiraEm: pedido.expiraEm.toISOString(),
       encerradoEm: pedido.encerradoEm?.toISOString() ?? null,
     };
+  }
+
+  /**
+   * Pede o estorno de um pagamento divergente do pedido (etapa 5, fatia 5a) e devolve o pagamento
+   * atualizado (estorno `solicitado`). 404 se o pagamento não é do pedido na loja; 409 com o motivo.
+   */
+  async estornar(pedidoId: string, pagamentoId: string): Promise<PagamentoPainel> {
+    await this.estornos.solicitar(pedidoId, pagamentoId);
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const linhas = await this.banco.transacao((tx) =>
+      tx
+        .select(COLUNAS_PAGAMENTO)
+        .from(pagamentos)
+        .where(
+          and(
+            eq(pagamentos.tenantId, tenantId),
+            eq(pagamentos.pedidoId, pedidoId),
+            eq(pagamentos.id, pagamentoId),
+          ),
+        ),
+    );
+    const [pagamento] = await this.paraPagamentosPainel(tenantId, linhas);
+    if (!pagamento) throw new NotFoundException();
+    return pagamento;
+  }
+
+  /**
+   * Pagamentos como o painel os vê. `estornavel` confere o estado e, só para os divergentes, se o
+   * provedor do pagamento ainda pode ser montado na loja (uma leitura por provedor).
+   */
+  private async paraPagamentosPainel(
+    tenantId: string,
+    linhas: LinhaPagamento[],
+  ): Promise<PagamentoPainel[]> {
+    const disponivel = new Map<string, boolean>();
+    for (const linha of linhas) {
+      if (!EstornoPagamentoService.estadoEstornavel(linha) || disponivel.has(linha.provedor)) {
+        continue;
+      }
+      disponivel.set(
+        linha.provedor,
+        await this.estornos.provedorDisponivel(tenantId, linha.provedor),
+      );
+    }
+    return linhas.map((c) => ({
+      id: c.id,
+      status: statusPagamentoSchema.parse(c.status),
+      metodo: metodoPagamentoSchema.parse(c.metodo),
+      valorCentavos: c.valorCentavos,
+      expiraEm: c.expiraEm?.toISOString() ?? null,
+      atualizadoEm: c.atualizadoEm.toISOString(),
+      divergencia: c.divergencia ? motivoDivergenciaSchema.parse(c.divergencia) : null,
+      estorno:
+        c.estornoEstado && c.estornoSolicitadoEm
+          ? {
+              estado: estadoEstornoSchema.parse(c.estornoEstado),
+              solicitadoEm: c.estornoSolicitadoEm.toISOString(),
+              erroCodigo: c.estornoErroCodigo,
+            }
+          : null,
+      estornavel:
+        EstornoPagamentoService.estadoEstornavel(c) && disponivel.get(c.provedor) === true,
+    }));
   }
 }

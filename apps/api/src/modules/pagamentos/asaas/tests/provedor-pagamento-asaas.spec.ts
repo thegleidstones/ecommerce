@@ -389,6 +389,7 @@ describe('ProvedorPagamentoAsaas: consulta e o resto da interface', () => {
       valorCentavos: 12990,
       tenantId: LOJA,
       chaveIdempotencia: dados.chaveIdempotencia,
+      estornoEmAndamento: false,
     });
     asaas.mudarStatus(chave, idExterno, 'RECEIVED');
     expect((await p.consultarCobranca(idExterno))?.status).toBe('pago');
@@ -415,10 +416,160 @@ describe('ProvedorPagamentoAsaas: consulta e o resto da interface', () => {
     expect(await provedor(chaveB).consultarCobranca(idExterno)).toBeNull();
     expect(asaas.conta(chaveB).cobrancas.size).toBe(0);
   });
+});
 
-  it('estorno não suportado', async () => {
-    const p = provedor(asaas.novaConta());
-    expect(await erroDe(p.estornar())).toMatchObject({ codigo: 'nao_suportado', repetivel: false });
+describe('ProvedorPagamentoAsaas: estorno total (fatia 5a)', () => {
+  /** Cobrança Pix paga na conta, e os dados do estorno dela. */
+  async function cobrancaPaga(chave: string, status = 'RECEIVED') {
+    const dados = novaCobranca();
+    const { idExterno } = await provedor(chave).criarCobranca(dados);
+    asaas.mudarStatus(chave, idExterno, status);
+    return {
+      idExterno,
+      estorno: {
+        idExterno,
+        chaveCobranca: dados.chaveIdempotencia,
+        valorCentavos: dados.valorCentavos,
+        chaveIdempotencia: `estorno:${randomUUID()}`,
+      },
+    };
+  }
+
+  const pedidosDeEstorno = (chave: string, idExterno: string) =>
+    asaas.requisicoes.filter(
+      (r) =>
+        r.chave === chave &&
+        r.metodo === 'POST' &&
+        r.caminho === `/v3/payments/${idExterno}/refund`,
+    );
+
+  it('estorna o total (sem value) com descrição fixa e fica em andamento até o Asaas concluir', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave);
+    const p = provedor(chave);
+    expect(await p.estornar(estorno)).toBe('solicitado');
+    const [pedido] = pedidosDeEstorno(chave, idExterno);
+    // Estorno total: sem `value`, só a descrição.
+    expect(Object.keys(pedido!.corpo as object)).toEqual(['description']);
+    expect(JSON.stringify(pedido!.corpo)).not.toMatch(/Ana|5299|ana\.souza/);
+    expect(await p.consultarCobranca(idExterno)).toMatchObject({
+      status: 'pendente',
+      estornoEmAndamento: true,
+    });
+    asaas.concluirEstorno(chave, idExterno);
+    expect(await p.consultarCobranca(idExterno)).toMatchObject({
+      status: 'estornado',
+      estornoEmAndamento: false,
+    });
+  });
+
+  it('idempotente: em andamento devolve solicitado e já estornado devolve ja_estornado, sem pedir outro', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave, 'CONFIRMED');
+    const p = provedor(chave);
+    expect(await p.estornar(estorno)).toBe('solicitado');
+    expect(await p.estornar(estorno)).toBe('solicitado');
+    asaas.concluirEstorno(chave, idExterno);
+    expect(await p.estornar(estorno)).toBe('ja_estornado');
+    expect(pedidosDeEstorno(chave, idExterno)).toHaveLength(1);
+    expect(asaas.estornos(chave, idExterno)).toBe(1);
+  });
+
+  it('chargeback não conta como estornado: nao_estornavel, sem pedir estorno', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave, 'CHARGEBACK_REQUESTED');
+    expect((await provedor(chave).consultarCobranca(idExterno))?.status).toBe('contestado');
+    expect(await erroDe(provedor(chave).estornar(estorno))).toMatchObject({
+      codigo: 'nao_estornavel',
+    });
+    expect(pedidosDeEstorno(chave, idExterno)).toHaveLength(0);
+  });
+
+  it('estorno vivo na lista refunds com a cobrança ainda RECEIVED: em andamento, sem pedir outro', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave);
+    asaas.conta(chave).cobrancas.get(idExterno)!.refunds = [
+      { status: 'AWAITING_CRITICAL_ACTION_AUTHORIZATION', value: 129.9, description: null },
+    ];
+    expect(await provedor(chave).estornar(estorno)).toBe('solicitado');
+    expect(pedidosDeEstorno(chave, idExterno)).toHaveLength(0);
+  });
+
+  it('resposta perdida depois de aceito (timeout): repetível, e a nova tentativa não pede outro', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave);
+    asaas.perderRespostaDoEstorno = true;
+    expect(await erroDe(provedor(chave).estornar(estorno))).toMatchObject({
+      codigo: 'provedor_indisponivel',
+      repetivel: true,
+    });
+    expect(await provedor(chave).estornar(estorno)).toBe('solicitado');
+    expect(asaas.estornos(chave, idExterno)).toBe(1);
+  });
+
+  it('400 do Asaas (saldo insuficiente): estorno_recusado, não repetível, sem a descrição do Asaas', async () => {
+    const chave = asaas.novaConta();
+    const { estorno } = await cobrancaPaga(chave);
+    asaas.recusarEstorno = true;
+    const erro = await erroDe(provedor(chave).estornar(estorno));
+    expect(erro).toMatchObject({ codigo: 'estorno_recusado', repetivel: false });
+    expect(JSON.stringify({ m: erro.message, logs })).not.toContain('Saldo insuficiente para');
+  });
+
+  it('cobrança não paga: nao_estornavel; desconhecida (404): cobranca_inexistente', async () => {
+    const chave = asaas.novaConta();
+    const dados = novaCobranca();
+    const { idExterno } = await provedor(chave).criarCobranca(dados);
+    const estorno = {
+      idExterno,
+      chaveCobranca: dados.chaveIdempotencia,
+      valorCentavos: dados.valorCentavos,
+      chaveIdempotencia: 'estorno:x',
+    };
+    expect(await erroDe(provedor(chave).estornar(estorno))).toMatchObject({
+      codigo: 'nao_estornavel',
+      repetivel: false,
+    });
+    expect(
+      await erroDe(provedor(chave).estornar({ ...estorno, idExterno: 'pay_naoexiste' })),
+    ).toMatchObject({ codigo: 'cobranca_inexistente', repetivel: false });
+    expect(
+      await erroDe(provedor(chave).estornar({ ...estorno, idExterno: '../webhooks' })),
+    ).toMatchObject({ codigo: 'cobranca_inexistente' });
+    expect(pedidosDeEstorno(chave, idExterno)).toHaveLength(0);
+  });
+
+  it('cobrança de outra chave (outra loja na mesma conta): cobranca_inexistente, nada estornado', async () => {
+    const chave = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chave);
+    expect(
+      await erroDe(provedor(chave).estornar({ ...estorno, chaveCobranca: randomUUID() })),
+    ).toMatchObject({ codigo: 'cobranca_inexistente', repetivel: false });
+    expect(asaas.estornos(chave, idExterno)).toBe(0);
+  });
+
+  it('isolamento: a conta B não estorna a cobrança da conta A', async () => {
+    const chaveA = asaas.novaConta();
+    const chaveB = asaas.novaConta();
+    const { idExterno, estorno } = await cobrancaPaga(chaveA);
+    expect(await erroDe(provedor(chaveB).estornar(estorno))).toMatchObject({
+      codigo: 'cobranca_inexistente',
+    });
+    expect(asaas.estornos(chaveA, idExterno)).toBe(0);
+  });
+
+  it('chave recusada (401) e Asaas fora do ar: erros normalizados', async () => {
+    const chave = asaas.novaConta();
+    const { estorno } = await cobrancaPaga(chave);
+    expect(await erroDe(provedor('$aact_hmlg_desconhecida').estornar(estorno))).toMatchObject({
+      codigo: 'credenciais_invalidas',
+      repetivel: false,
+    });
+    asaas.falhar(503);
+    expect(await erroDe(provedor(chave).estornar(estorno))).toMatchObject({
+      codigo: 'provedor_indisponivel',
+      repetivel: true,
+    });
   });
 });
 

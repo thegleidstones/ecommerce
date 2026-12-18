@@ -293,7 +293,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     consultarCobranca: () => Promise.resolve(null),
     validarWebhook: () => null,
     testarConexao: () => Promise.resolve(),
-    estornar: () => Promise.resolve(),
+    estornar: () => Promise.resolve('solicitado' as const),
     cancelarCobranca: () => Promise.resolve('inexistente' as const),
   });
 
@@ -495,7 +495,7 @@ describe('cartão: fatura que chega depois de o pedido expirar (M1 da revisão d
       cancelarCobranca: (id) => provedor.cancelarCobranca(id),
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
-      estornar: () => Promise.resolve(),
+      estornar: () => Promise.resolve('solicitado' as const),
     };
     await entregar(
       eventoCriado(loja.id, pedido.id),

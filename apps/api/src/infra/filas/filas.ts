@@ -65,6 +65,8 @@ export const NOME_FILA_TAREFAS = 'tarefas';
 export const TAREFA_VARRER_EXPIRADOS = 'varrer-expirados';
 export const TAREFA_EXPIRAR_PEDIDO = 'expirar-pedido';
 export const TAREFA_RECONSULTAR_COBRANCA = 'reconsultar-cobranca';
+/** Estorno solicitado sem confirmação do provedor (etapa 5, fatia 5a): mesmos dados da cobrança. */
+export const TAREFA_RECONSULTAR_ESTORNO = 'reconsultar-estorno';
 
 export const dadosJobExpirarPedidoSchema = z.object({ tenantId: z.uuid(), pedidoId: z.uuid() });
 export type DadosJobExpirarPedido = z.infer<typeof dadosJobExpirarPedidoSchema>;

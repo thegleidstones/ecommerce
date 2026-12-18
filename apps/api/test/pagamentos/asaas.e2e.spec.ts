@@ -11,6 +11,7 @@ import { UnrecoverableError } from 'bullmq';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { BancoLoja } from '../../src/infra/banco/banco-loja.service.js';
+import { executarTransacao } from '../../src/infra/banco/transacao.js';
 import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
 import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
@@ -21,6 +22,8 @@ import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-cone
 import { validarBrCode } from '../../src/modules/pagamentos/br-code.js';
 import { CobrancaPedidoConsumidor } from '../../src/modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confirmacao-pagamento.service.js';
+import { EVENTO_ESTORNO_SOLICITADO } from '../../src/modules/pagamentos/estorno-pagamento.js';
+import { EstornoPagamentoService } from '../../src/modules/pagamentos/estorno-pagamento.service.js';
 import { ExpiracaoPedidosService } from '../../src/modules/pagamentos/expiracao-pedidos.service.js';
 import { FabricasPagamento } from '../../src/modules/pagamentos/fabricas-pagamento.js';
 import { ErroProvedorPagamento } from '../../src/modules/pagamentos/provedor-pagamento.js';
@@ -320,7 +323,7 @@ beforeAll(async () => {
   );
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedor);
   const pedidos = app.get(PedidosService, { strict: false });
-  confirmacao = new ConfirmacaoPagamentoService(banco, pedidos, resolvedor);
+  confirmacao = new ConfirmacaoPagamentoService(banco, pedidos, resolvedor, contexto);
   expiracao = new ExpiracaoPedidosService(banco, contexto, pedidos, confirmacao, resolvedor);
 });
 
@@ -975,5 +978,121 @@ describe('Asaas: cartão pela fatura hospedada (fatia 4a)', () => {
       ]),
     ).toHaveLength(0);
     expect(asaas.conta(b.chave).cobrancas.size).toBe(0);
+  });
+});
+
+describe('Asaas: estorno de pagamento divergente (fatia 5a)', () => {
+  /** Pix pago no Asaas depois de o pedido ser cancelado, confirmado pelo webhook: divergente. */
+  async function divergenteNoAsaas(loja: LojaTeste) {
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await consultar<{ id: string; id_externo: string }>(
+      loja.id,
+      'select id, id_externo from pagamentos where pedido_id = $1',
+      [pedido.id],
+    );
+    const pedidos = app.get(PedidosService, { strict: false });
+    await executarTransacao(poolApp, loja.id, (tx) =>
+      pedidos.transicionar(tx, loja.id, pedido.id, 'cancelado'),
+    );
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo, 'RECEIVED');
+    const token = webhookDaConta(loja).authToken!;
+    expect((await webhook(loja.id, eventoWebhook(pagamento!.id_externo), token)).statusCode).toBe(
+      200,
+    );
+    await confirmarNotificados(loja);
+    return { pedido, pagamentoId: pagamento!.id, idExterno: pagamento!.id_externo, token };
+  }
+
+  const estado = async (loja: LojaTeste, pagamentoId: string) =>
+    (
+      await consultar<{
+        status: string;
+        estorno_estado: string | null;
+        estorno_erro_codigo: string | null;
+      }>(
+        loja.id,
+        'select status, estorno_estado, estorno_erro_codigo from pagamentos where id = $1',
+        [pagamentoId],
+      )
+    )[0]!;
+
+  const pedidosDeEstorno = (loja: LojaTeste, idExterno: string) =>
+    asaas.requisicoes.filter(
+      (r) => r.chave === loja.chave && r.caminho === `/v3/payments/${idExterno}/refund`,
+    );
+
+  const processar = (loja: LojaTeste, pagamentoId: string) =>
+    comoJob(loja.id, () =>
+      app.get(EstornoPagamentoService, { strict: false }).processar(pagamentoId),
+    );
+
+  it('dono estorna → REFUND_REQUESTED no Asaas → webhook PAYMENT_REFUNDED conclui', async () => {
+    const loja = await novaLoja();
+    const { pedido, pagamentoId, idExterno, token } = await divergenteNoAsaas(loja);
+    expect(await estado(loja, pagamentoId)).toMatchObject({
+      status: 'aprovado',
+      estorno_estado: null,
+    });
+
+    const resposta = await pedir(
+      'POST',
+      `/painel/pedidos/${pedido.id}/pagamentos/${pagamentoId}/estornar`,
+      loja,
+    );
+    expect(resposta.statusCode, resposta.body).toBe(202);
+    expect(
+      await consultar(loja.id, 'select 1 from outbox_eventos where tipo = $1', [
+        EVENTO_ESTORNO_SOLICITADO,
+      ]),
+    ).toHaveLength(1);
+
+    expect(await processar(loja, pagamentoId)).toBe('solicitado');
+    // Repetido (evento entregue de novo): consulta, vê o estorno em andamento e não pede outro.
+    expect(await processar(loja, pagamentoId)).toBe('solicitado');
+    expect(pedidosDeEstorno(loja, idExterno)).toHaveLength(1);
+    expect(asaas.estornos(loja.chave, idExterno)).toBe(1);
+    expect(await estado(loja, pagamentoId)).toMatchObject({ estorno_estado: 'solicitado' });
+
+    asaas.concluirEstorno(loja.chave, idExterno);
+    const evento = eventoWebhook(idExterno, 'PAYMENT_REFUNDED');
+    expect((await webhook(loja.id, evento, token)).statusCode).toBe(200);
+    await confirmarNotificados(loja);
+    expect(await estado(loja, pagamentoId)).toMatchObject({
+      status: 'estornado',
+      estorno_estado: 'concluido',
+    });
+    // Nada do comprador vai ao Asaas no estorno.
+    expect(JSON.stringify(pedidosDeEstorno(loja, idExterno))).not.toMatch(/Ana|ana@|11987654321/);
+  });
+
+  it('400 do Asaas (saldo insuficiente): falhou com estorno_recusado; tentar de novo pede o estorno', async () => {
+    const loja = await novaLoja();
+    const { pedido, pagamentoId, idExterno } = await divergenteNoAsaas(loja);
+    const rota = `/painel/pedidos/${pedido.id}/pagamentos/${pagamentoId}/estornar`;
+    expect((await pedir('POST', rota, loja)).statusCode).toBe(202);
+    asaas.recusarEstorno = true;
+    expect(await processar(loja, pagamentoId)).toBe('falhou');
+    expect(await estado(loja, pagamentoId)).toMatchObject({
+      status: 'aprovado',
+      estorno_estado: 'falhou',
+      estorno_erro_codigo: 'estorno_recusado',
+    });
+    expect((await pedir('POST', rota, loja)).statusCode).toBe(202);
+    expect(await processar(loja, pagamentoId)).toBe('solicitado');
+    expect(asaas.estornos(loja.chave, idExterno)).toBe(1);
+  });
+
+  it('Asaas fora do ar: erro repetível (a fila repete), o estorno continua solicitado', async () => {
+    const loja = await novaLoja();
+    const { pedido, pagamentoId } = await divergenteNoAsaas(loja);
+    expect(
+      (await pedir('POST', `/painel/pedidos/${pedido.id}/pagamentos/${pagamentoId}/estornar`, loja))
+        .statusCode,
+    ).toBe(202);
+    asaas.falhar(503, 3);
+    await expect(processar(loja, pagamentoId)).rejects.toBeInstanceOf(ErroProvedorPagamento);
+    expect(await estado(loja, pagamentoId)).toMatchObject({ estorno_estado: 'solicitado' });
   });
 });

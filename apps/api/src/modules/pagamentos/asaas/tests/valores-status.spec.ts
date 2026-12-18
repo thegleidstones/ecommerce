@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { statusDoAsaas } from '../status-asaas.js';
+import { estornoEmAndamentoAsaas, statusDoAsaas } from '../status-asaas.js';
 import { centavosParaReais, dataVencimento, reaisParaCentavos } from '../valores.js';
 
 describe('valores do Asaas', () => {
@@ -38,9 +38,10 @@ describe('status do Asaas', () => {
     ['CONFIRMED', 'pago'],
     ['RECEIVED_IN_CASH', 'pago'],
     ['REFUNDED', 'estornado'],
-    ['CHARGEBACK_REQUESTED', 'estornado'],
-    ['CHARGEBACK_DISPUTE', 'estornado'],
-    ['AWAITING_CHARGEBACK_REVERSAL', 'pendente'],
+    // Chargeback não é estorno (revisão da 5a, I1).
+    ['CHARGEBACK_REQUESTED', 'contestado'],
+    ['CHARGEBACK_DISPUTE', 'contestado'],
+    ['AWAITING_CHARGEBACK_REVERSAL', 'contestado'],
     ['PENDING', 'pendente'],
     ['OVERDUE', 'pendente'],
     ['AWAITING_RISK_ANALYSIS', 'pendente'],
@@ -54,5 +55,43 @@ describe('status do Asaas', () => {
   it('apagada é cancelada, mesmo paga', () => {
     expect(statusDoAsaas('RECEIVED', true)).toBe('cancelado');
     expect(statusDoAsaas('PENDING', true)).toBe('cancelado');
+  });
+});
+
+describe('estorno em andamento no Asaas (fatia 5a)', () => {
+  it('pelo status, ou por estorno vivo na lista refunds', () => {
+    expect(estornoEmAndamentoAsaas('REFUND_REQUESTED', null)).toBe(true);
+    expect(estornoEmAndamentoAsaas('REFUND_IN_PROGRESS', undefined)).toBe(true);
+    expect(estornoEmAndamentoAsaas('RECEIVED', [{ status: 'PENDING' }])).toBe(true);
+    expect(estornoEmAndamentoAsaas('RECEIVED', [{ status: 'STATUS_NOVO' }])).toBe(true);
+    expect(estornoEmAndamentoAsaas('RECEIVED', [{ status: 'CANCELLED' }])).toBe(false);
+    expect(estornoEmAndamentoAsaas('RECEIVED', [])).toBe(false);
+    expect(estornoEmAndamentoAsaas('CONFIRMED', null)).toBe(false);
+  });
+
+  it('já estornado não está em andamento, e REFUND_* não conta como pago', () => {
+    expect(estornoEmAndamentoAsaas('REFUNDED', [{ status: 'DONE' }])).toBe(false);
+    expect(statusDoAsaas('REFUND_REQUESTED')).toBe('pendente');
+    expect(statusDoAsaas('REFUND_IN_PROGRESS')).toBe('pendente');
+    expect(statusDoAsaas('REFUNDED')).toBe('estornado');
+  });
+});
+
+describe('chargeback e lista de estornos ausente (revisão da 5a)', () => {
+  it('chargeback é contestado, nunca estornado', () => {
+    for (const status of [
+      'CHARGEBACK_REQUESTED',
+      'CHARGEBACK_DISPUTE',
+      'AWAITING_CHARGEBACK_REVERSAL',
+    ]) {
+      expect(statusDoAsaas(status), status).toBe('contestado');
+    }
+  });
+
+  it('sem o campo refunds: desconhecido (null); null ou lista vazia: nenhum estorno', () => {
+    expect(estornoEmAndamentoAsaas('RECEIVED', undefined)).toBeNull();
+    expect(estornoEmAndamentoAsaas('RECEIVED', null)).toBe(false);
+    expect(estornoEmAndamentoAsaas('REFUND_REQUESTED', undefined)).toBe(true);
+    expect(estornoEmAndamentoAsaas('REFUNDED', undefined)).toBe(false);
   });
 });

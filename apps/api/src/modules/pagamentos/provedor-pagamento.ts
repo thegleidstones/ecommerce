@@ -15,8 +15,12 @@ export type MetodoCobranca = MetodoPagamento;
 /** Desfecho do cancelamento: idempotente (cancelar de novo, ou o que não existe, não é erro). */
 export type DesfechoCancelamento = 'cancelada' | 'ja_paga' | 'inexistente';
 
-/** Status normalizado de uma cobrança no provedor. */
-export type StatusCobranca = 'pendente' | 'pago' | 'cancelado' | 'estornado';
+/**
+ * Status normalizado de uma cobrança no provedor. `estornado`: o dinheiro voltou ao comprador por
+ * estorno. `contestado` (etapa 5, fatia 5a): chargeback em qualquer fase; não é estorno, porque a
+ * contestação pode ser revertida a favor da loja (fica para a conciliação).
+ */
+export type StatusCobranca = 'pendente' | 'pago' | 'cancelado' | 'estornado' | 'contestado';
 
 /**
  * Comprador da cobrança (etapa 5, fatia 3a): o Asaas exige cliente com nome e CPF. Só o mínimo
@@ -59,6 +63,12 @@ export interface CobrancaConsultada {
    * confirmação exige que seja a do pagamento: duas lojas do mesmo lojista podem usar a mesma conta.
    */
   chaveIdempotencia: string;
+  /**
+   * Há um estorno pedido e ainda não concluído no provedor (etapa 5, fatia 5a). Não muda o status:
+   * a cobrança continua contando como paga até o provedor confirmar o estorno. `null`: o provedor
+   * não disse (resposta sem a lista de estornos); quem decide algo pela ausência de estorno não age.
+   */
+  estornoEmAndamento: boolean | null;
 }
 
 /** Evento de webhook já validado (assinatura) e normalizado. Nada nele é confiado sem consulta. */
@@ -67,11 +77,25 @@ export interface EventoWebhookPagamento {
   idExterno: string;
 }
 
+/** Estorno total de uma cobrança paga (etapa 5, fatia 5a). */
 export interface EstornoPagamento {
   idExterno: string;
+  /**
+   * Chave com que a cobrança foi criada: o adaptador confere que a cobrança é a do pagamento (duas
+   * lojas do mesmo lojista podem usar a mesma conta) antes de estornar.
+   */
+  chaveCobranca: string;
+  /** Valor do pagamento, só para conferência e log: o estorno é sempre do total recebido. */
   valorCentavos: number;
+  /** `estorno:<pagamentoId>`, para provedores com chave de idempotência no estorno. */
   chaveIdempotencia: string;
 }
+
+/**
+ * Desfecho do pedido de estorno. `solicitado`: o provedor aceitou (ou já havia um em andamento) e
+ * a confirmação vem pela consulta ou pelo webhook. `ja_estornado`: o dinheiro já voltou.
+ */
+export type DesfechoEstorno = 'solicitado' | 'ja_estornado';
 
 export interface ProvedorPagamento {
   /** Nome gravado em pagamentos.provedor e em integracoes_loja.provedor. */
@@ -99,8 +123,12 @@ export interface ProvedorPagamento {
     corpoBruto: Buffer,
     tenantId: string,
   ): EventoWebhookPagamento | null;
-  /** Declarado para a interface; sem uso até a conciliação e o pagamento tardio. */
-  estornar(dados: EstornoPagamento): Promise<void>;
+  /**
+   * Estorna o total de uma cobrança paga (etapa 5, fatia 5a). Idempotente: consulta antes e não pede
+   * um segundo estorno se já houver um em andamento ou concluído. Não estornável (não paga, de outra
+   * loja, recusada pelo provedor): ErroProvedorPagamento não repetível com o código normalizado.
+   */
+  estornar(dados: EstornoPagamento): Promise<DesfechoEstorno>;
 }
 
 /**

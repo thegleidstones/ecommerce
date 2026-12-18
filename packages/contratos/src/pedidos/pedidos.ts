@@ -44,6 +44,24 @@ export const STATUS_PAGAMENTO = [
 export const statusPagamentoSchema = z.enum(STATUS_PAGAMENTO);
 export type StatusPagamento = z.infer<typeof statusPagamentoSchema>;
 
+/**
+ * Por que um pagamento com o dinheiro dentro não pagou o pedido (etapa 5, fatia 5a): valor
+ * diferente do pedido, pedido já encerrado (cancelado), ou pago depois de expirar sem estoque para
+ * reservar de novo. O dinheiro precisa voltar ao comprador.
+ */
+export const MOTIVOS_DIVERGENCIA = ['valor', 'pedido_encerrado', 'sem_saldo'] as const;
+export const motivoDivergenciaSchema = z.enum(MOTIVOS_DIVERGENCIA);
+export type MotivoDivergencia = z.infer<typeof motivoDivergenciaSchema>;
+
+/**
+ * Estorno de um pagamento divergente (fatia 5a): pedido ao provedor (`solicitado`), confirmado por
+ * ele (`concluido`, o pagamento fica `estornado`) ou recusado (`falhou`, o dono pode tentar de
+ * novo). Sempre o valor total recebido.
+ */
+export const ESTADOS_ESTORNO = ['solicitado', 'concluido', 'falhou'] as const;
+export const estadoEstornoSchema = z.enum(ESTADOS_ESTORNO);
+export type EstadoEstorno = z.infer<typeof estadoEstornoSchema>;
+
 /** Item do pedido: foto do produto no momento da compra (não muda se o catálogo mudar). */
 export const itemPedidoSchema = z.object({
   variacaoId: z.uuid(),

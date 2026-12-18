@@ -29,7 +29,14 @@ export const cobrancasFalsas = pgTable(
     unique('cobrancas_falsas_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     unique('cobrancas_falsas_tenant_externo_key').on(t.tenantId, t.idExterno),
     check('cobrancas_falsas_valor', sql`${t.valorCentavos} > 0`),
-    check('cobrancas_falsas_status_valido', sql`${t.status} in ('pendente', 'pago', 'cancelado')`),
-    check('cobrancas_falsas_pago', sql`(${t.status} = 'pago') = (${t.pagoEm} is not null)`),
+    check(
+      'cobrancas_falsas_status_valido',
+      sql`${t.status} in ('pendente', 'pago', 'cancelado', 'estornado')`,
+    ),
+    // Estornada (fatia 5a) foi paga antes: guarda a data do pagamento.
+    check(
+      'cobrancas_falsas_pago',
+      sql`(${t.status} in ('pago', 'estornado')) = (${t.pagoEm} is not null)`,
+    ),
   ],
 );

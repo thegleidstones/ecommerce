@@ -1,21 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { MotivoDivergencia } from '@ecommerce/contratos';
 import { and, eq, sql } from 'drizzle-orm';
+import { autorDoContexto } from '../../infra/auditoria/auditoria.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { pagamentos, pedidos } from '../../infra/banco/schema/index.js';
+import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import {
   PedidosService,
   SemSaldoError,
   TransicaoInvalidaError,
 } from '../pedidos/pedidos.service.js';
+import { concluirEstorno } from './estorno-pagamento.js';
 import type { CobrancaConsultada } from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /**
- * Motivos de `pagamento.divergente`: valor diferente, pago depois de o pedido ser cancelado, ou
- * pago depois de expirar sem saldo para reservar de novo (fatia 5).
+ * Motivos de `pagamento.divergente` (contrato, etapa 5, fatia 5a): valor diferente, pago depois de
+ * o pedido ser cancelado, ou pago depois de expirar sem saldo para reservar de novo.
  */
-export type MotivoDivergencia = 'valor' | 'pedido_encerrado' | 'sem_saldo';
+export type { MotivoDivergencia };
 
 export type DesfechoConfirmacao =
   | 'ignorado'
@@ -25,7 +29,9 @@ export type DesfechoConfirmacao =
   | 'aprovado'
   | 'divergente_valor'
   | 'divergente_pedido_encerrado'
-  | 'divergente_sem_saldo';
+  | 'divergente_sem_saldo'
+  /** O provedor confirmou o estorno pedido pelo dono (etapa 5, fatia 5a). */
+  | 'estornado';
 
 /**
  * Núcleo da confirmação de pagamento (fatias 4b e 5; decisão 0006), usado pelo consumidor de
@@ -34,7 +40,9 @@ export type DesfechoConfirmacao =
  *      ele, ativa ou não: decisão 0008), na loja do contexto.
  *   2. Numa transação, trava o pagamento, confere o valor contra o pagamento e o pedido e, se tudo
  *      bate, aprova o pagamento, passa o pedido a `pago` e grava `pagamento.aprovado`. Divergência
- *      grava `pagamento.divergente` (só ids e motivo).
+ *      grava `pagamento.divergente` (só ids e motivo) e marca a divergência no pagamento, que fica
+ *      `aprovado` (o dinheiro entrou) para o dono estornar (etapa 5, fatia 5a).
+ *   3. Cobrança estornada no provedor com estorno pedido aqui: conclui o estorno.
  * Erro do provedor sobe (a fila repete). Idempotente: pagamento já aprovado não muda; chaves de
  * evento determinísticas.
  */
@@ -46,6 +54,7 @@ export class ConfirmacaoPagamentoService {
     private readonly banco: BancoLoja,
     private readonly pedidos: PedidosService,
     private readonly provedores: ResolvedorProvedorPagamento,
+    private readonly contexto: ContextoRequisicao,
   ) {}
 
   /**
@@ -67,12 +76,69 @@ export class ConfirmacaoPagamentoService {
       this.logger.warn({ idExterno }, 'cobrança desconhecida na loja');
       return 'ignorado';
     }
-    if (consultada.status !== 'pago') return 'ignorado';
+    if (consultada.status === 'contestado') {
+      // Chargeback (revisão da 5a, I1): não conclui estorno nem muda o pagamento; conciliação.
+      this.logger.warn({ idExterno }, 'cobrança contestada (chargeback): fica para a conciliação');
+      return 'ignorado';
+    }
+    if (consultada.status !== 'pago' && consultada.status !== 'estornado') return 'ignorado';
     if (consultada.tenantId !== tenantId) {
       this.logger.warn({ idExterno }, 'cobrança consultada é de outra loja');
       return 'ignorado';
     }
+    if (consultada.status === 'estornado') {
+      return this.banco.transacao((tx) =>
+        this.aplicarEstorno(tx, tenantId, provedor.nome, consultada),
+      );
+    }
     return this.banco.transacao((tx) => this.aplicar(tx, tenantId, provedor.nome, consultada));
+  }
+
+  /**
+   * Cobrança estornada no provedor (webhook `PAYMENT_REFUNDED`, ou reconsulta). Com o estorno pedido
+   * pelo dono, conclui (`pagamento.estornado`). Sem estorno pedido aqui (chargeback, estorno feito
+   * à mão na conta do provedor): só log, por enquanto; a conciliação (fatia 6) cuida disso.
+   */
+  private async aplicarEstorno(
+    tx: Transacao,
+    tenantId: string,
+    nomeProvedor: string,
+    consultada: CobrancaConsultada,
+  ): Promise<DesfechoConfirmacao> {
+    const [pagamento] = await tx
+      .select({
+        id: pagamentos.id,
+        chaveIdempotencia: pagamentos.chaveIdempotencia,
+        estornoEstado: pagamentos.estornoEstado,
+      })
+      .from(pagamentos)
+      .where(
+        and(
+          eq(pagamentos.tenantId, tenantId),
+          eq(pagamentos.provedor, nomeProvedor),
+          eq(pagamentos.idExterno, consultada.idExterno),
+        ),
+      )
+      .for('update');
+    if (!pagamento || pagamento.chaveIdempotencia !== consultada.chaveIdempotencia) {
+      return 'ignorado';
+    }
+    if (pagamento.estornoEstado !== 'solicitado' && pagamento.estornoEstado !== 'falhou') {
+      if (pagamento.estornoEstado !== 'concluido') {
+        this.logger.warn(
+          { pagamentoId: pagamento.id },
+          'cobrança estornada sem estorno pedido aqui',
+        );
+      }
+      return 'ignorado';
+    }
+    const concluido = await concluirEstorno(
+      tx,
+      autorDoContexto(this.contexto.atual()),
+      tenantId,
+      pagamento.id,
+    );
+    return concluido ? 'estornado' : 'ignorado';
   }
 
   private async aplicar(
@@ -143,7 +209,7 @@ export class ConfirmacaoPagamentoService {
       await this.divergente(tx, tenantId, pagamento, consultada.valorCentavos, motivo);
       this.logger.warn(
         { pagamentoId: pagamento.id, pedidoId: pagamento.pedidoId, motivo },
-        'pagamento sem pedido a pagar: estorno manual',
+        'pagamento sem pedido a pagar: aguarda o estorno pelo dono',
       );
       return motivo === 'sem_saldo' ? 'divergente_sem_saldo' : 'divergente_pedido_encerrado';
     }
@@ -187,14 +253,28 @@ export class ConfirmacaoPagamentoService {
     return null;
   }
 
-  private divergente(
+  /**
+   * Marca a divergência no pagamento (etapa 5, fatia 5a) e grava o evento, na mesma transação. O
+   * pagamento fica `aprovado`: o dinheiro entrou (no caso `valor` ele ainda estava `pendente`).
+   * `aprovado` ocupa o lugar da cobrança viva como `pendente`, e a expiração e a reconsulta só
+   * olham pendentes, então nada mais o trata como cobrança aberta. A primeira divergência fica.
+   */
+  private async divergente(
     tx: Transacao,
     tenantId: string,
     pagamento: { id: string; pedidoId: string; valorCentavos: number },
     valorPagoCentavos: number,
     motivo: MotivoDivergencia,
   ) {
-    return gravarEventoOutbox(tx, {
+    await tx
+      .update(pagamentos)
+      .set({
+        status: 'aprovado',
+        divergencia: sql`coalesce(${pagamentos.divergencia}, ${motivo})`,
+        divergenteEm: sql`coalesce(${pagamentos.divergenteEm}, now())`,
+      })
+      .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.id, pagamento.id)));
+    await gravarEventoOutbox(tx, {
       tenantId,
       tipo: 'pagamento.divergente',
       agregadoId: pagamento.id,

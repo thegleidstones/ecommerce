@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { IntegracoesModule } from '../integracoes/integracoes.module.js';
 import { FabricaPagamentoAsaas } from './asaas/fabrica-pagamento-asaas.js';
+import { EstornoPagamentoService } from './estorno-pagamento.service.js';
 import { FabricaPagamentoFalso } from './fabrica-pagamento-falso.js';
 import {
   FABRICAS_PAGAMENTO,
@@ -28,11 +29,14 @@ import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js'
     },
     FabricasPagamento,
     ResolvedorProvedorPagamento,
+    // Estorno de divergentes (etapa 5, fatia 5a): a rota do dono (API) e o consumidor (worker).
+    EstornoPagamentoService,
   ],
   // O falso também é exportado para a simulação (vitrine) e o envio do webhook (worker). O núcleo
   // das integrações vai junto (webhook e rotas do painel usam o cache negativo).
   exports: [
     ResolvedorProvedorPagamento,
+    EstornoPagamentoService,
     FabricasPagamento,
     ProvedorPagamentoFalso,
     IntegracoesModule,

@@ -224,7 +224,15 @@ describe('isolamento: estrutura do banco', () => {
   it('privilégios de coluna: o varredor só lê ids, status e prazos de pedidos e pagamentos', async () => {
     const esperado: Record<string, string[]> = {
       pedidos: ['encerrado_em', 'expira_em', 'id', 'status', 'tenant_id'],
-      pagamentos: ['id', 'id_externo', 'pedido_id', 'status', 'tenant_id'],
+      pagamentos: [
+        'estorno_estado',
+        'estorno_solicitado_em',
+        'id',
+        'id_externo',
+        'pedido_id',
+        'status',
+        'tenant_id',
+      ],
     };
     const { rows } = await poolApp.query<{ tabela: string; coluna: string; privilegio: string }>(`
       select c.relname as tabela, a.attname as coluna, p.privilegio
@@ -246,7 +254,18 @@ describe('isolamento: estrutura do banco', () => {
       pedidos_numeracao: ['ultimo_numero'],
       pedidos: ['encerrado_em', 'pago_em', 'status'],
       reservas_estoque: ['encerrada_em', 'status'],
-      pagamentos: ['expira_em', 'id_externo', 'pix_copia_cola', 'status', 'url_pagamento'],
+      pagamentos: [
+        'divergencia',
+        'divergente_em',
+        'estorno_erro_codigo',
+        'estorno_estado',
+        'estorno_solicitado_em',
+        'expira_em',
+        'id_externo',
+        'pix_copia_cola',
+        'status',
+        'url_pagamento',
+      ],
       pedido_itens: [],
       webhooks_recebidos: [],
       cobrancas_falsas: ['pago_em', 'status'],
@@ -342,6 +361,7 @@ describe('isolamento: estrutura do banco', () => {
       'cobrancas_a_reconsultar:app',
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
+      'estornos_a_reconsultar:app',
       'f_unaccent:app',
       'loja_por_subdominio:app',
       'lojas_do_usuario:app',

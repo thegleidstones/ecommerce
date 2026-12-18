@@ -13,7 +13,9 @@ import {
   type CobrancaConsultada,
   type CobrancaCriada,
   type DesfechoCancelamento,
+  type DesfechoEstorno,
   ErroProvedorPagamento,
+  type EstornoPagamento,
   type EventoWebhookPagamento,
   type NovaCobranca,
   type ProvedorPagamento,
@@ -198,6 +200,8 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
       valorCentavos: linha.valorCentavos,
       tenantId: linha.tenantId,
       chaveIdempotencia: linha.chaveIdempotencia,
+      // O estorno do falso é imediato: nunca fica em andamento.
+      estornoEmAndamento: false,
     };
   }
 
@@ -276,14 +280,44 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     });
   }
 
-  estornar(): Promise<void> {
-    return Promise.reject(
-      new ErroProvedorPagamento('nao_suportado', 'Estorno ainda não suportado.', false),
-    );
+  /**
+   * Estorno imediato (etapa 5, fatia 5a): a cobrança paga passa a `estornado` e devolve
+   * `solicitado` (quem chama confirma pela consulta, como nos provedores reais). Já estornada:
+   * `ja_estornado`. De outra loja, de outra chave ou não paga: erro não repetível.
+   */
+  async estornar(dados: EstornoPagamento): Promise<DesfechoEstorno> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    return this.banco.transacao(async (tx) => {
+      const daCobranca = and(
+        eq(cobrancasFalsas.tenantId, tenantId),
+        eq(cobrancasFalsas.idExterno, dados.idExterno),
+        eq(cobrancasFalsas.chaveIdempotencia, dados.chaveCobranca),
+      );
+      const [estornada] = await tx
+        .update(cobrancasFalsas)
+        .set({ status: 'estornado' })
+        .where(and(daCobranca, eq(cobrancasFalsas.status, 'pago')))
+        .returning({ id: cobrancasFalsas.id });
+      if (estornada) return 'solicitado';
+      const [linha] = await tx
+        .select({ status: cobrancasFalsas.status })
+        .from(cobrancasFalsas)
+        .where(daCobranca);
+      if (!linha) {
+        throw new ErroProvedorPagamento(
+          'cobranca_inexistente',
+          'Cobrança não encontrada no provedor falso.',
+          false,
+        );
+      }
+      if (linha.status === 'estornado') return 'ja_estornado';
+      throw new ErroProvedorPagamento('nao_estornavel', 'A cobrança não está paga.', false);
+    });
   }
 }
 
 function statusDaLinha(status: string): StatusCobranca {
   if (status === 'pendente' || status === 'pago' || status === 'cancelado') return status;
+  if (status === 'estornado') return status;
   throw new ErroProvedorPagamento('status_desconhecido', 'Status de cobrança desconhecido.', false);
 }

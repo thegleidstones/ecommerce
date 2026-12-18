@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { listarPedidosConsultaSchema, mascararCpf, pedidoDetalhePainelSchema } from './painel.js';
+import {
+  estornoConflitoSchema,
+  listarPedidosConsultaSchema,
+  mascararCpf,
+  pagamentoPainelSchema,
+  pedidoDetalhePainelSchema,
+} from './painel.js';
 
 describe('mascararCpf', () => {
   it('mostra só o meio do CPF', () => {
@@ -63,5 +69,63 @@ describe('clientePedidoPainelSchema', () => {
     expect(schema.safeParse({ ...cliente, cpfMascarado: '***' }).success).toBe(true);
     expect(schema.safeParse({ ...cliente, cpfMascarado: '12345678909' }).success).toBe(false);
     expect(schema.safeParse({ ...cliente, cpfMascarado: '123.456.789-09' }).success).toBe(false);
+  });
+});
+
+describe('estorno de divergentes', () => {
+  const pagamento = {
+    id: '00000000-0000-4000-8000-000000000001',
+    status: 'aprovado',
+    metodo: 'pix',
+    valorCentavos: 7000,
+    expiraEm: null,
+    atualizadoEm: '2026-12-18T12:00:00.000Z',
+    divergencia: 'sem_saldo',
+    estorno: null,
+    estornavel: true,
+  };
+
+  it('o filtro aDevolver só aceita true ou false', () => {
+    expect(listarPedidosConsultaSchema.parse({ aDevolver: 'true' }).aDevolver).toBe(true);
+    expect(listarPedidosConsultaSchema.parse({ aDevolver: 'false' }).aDevolver).toBe(false);
+    expect(listarPedidosConsultaSchema.parse({}).aDevolver).toBeUndefined();
+    expect(listarPedidosConsultaSchema.safeParse({ aDevolver: '1' }).success).toBe(false);
+  });
+
+  it('pagamento divergente com e sem estorno', () => {
+    expect(pagamentoPainelSchema.safeParse(pagamento).success).toBe(true);
+    const falhou = {
+      ...pagamento,
+      estorno: {
+        estado: 'falhou',
+        solicitadoEm: pagamento.atualizadoEm,
+        erroCodigo: 'estorno_recusado',
+      },
+    };
+    expect(pagamentoPainelSchema.safeParse(falhou).success).toBe(true);
+    expect(pagamentoPainelSchema.safeParse({ ...pagamento, divergencia: 'outro' }).success).toBe(
+      false,
+    );
+  });
+
+  it('o código do erro é normalizado, nunca texto do provedor', () => {
+    const comErro = (erroCodigo: string) =>
+      pagamentoPainelSchema.safeParse({
+        ...pagamento,
+        estorno: { estado: 'falhou', solicitadoEm: pagamento.atualizadoEm, erroCodigo },
+      }).success;
+    expect(comErro('saldo_insuficiente')).toBe(true);
+    expect(comErro('Saldo insuficiente na conta')).toBe(false);
+    expect(comErro('a'.repeat(65))).toBe(false);
+  });
+
+  it('conflito do estorno: só os dois motivos', () => {
+    expect(
+      estornoConflitoSchema.safeParse({ mensagem: 'x', motivo: 'nao_estornavel' }).success,
+    ).toBe(true);
+    expect(
+      estornoConflitoSchema.safeParse({ mensagem: 'x', motivo: 'estorno_em_andamento' }).success,
+    ).toBe(true);
+    expect(estornoConflitoSchema.safeParse({ mensagem: 'x', motivo: 'outro' }).success).toBe(false);
   });
 });
