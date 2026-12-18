@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import {
   conectarIntegracaoSchema,
+  METODOS_PAGAMENTO,
+  type AlterarMetodosIntegracao,
   type CategoriaIntegracao,
+  type MetodoPagamento,
   type ConectarIntegracaoCorpo,
   type IntegracaoConflito,
   type IntegracaoResposta,
@@ -240,6 +243,42 @@ export class IntegracoesService {
     }
   }
 
+  /**
+   * Formas de pagamento aceitas (etapa 5, fatia 4a). Cada uma precisa ser suportada pelo provedor
+   * (senão, 400). Não exige novo teste de conexão nem muda o estado da integração. Gravadas na ordem
+   * de METODOS_PAGAMENTO (o CHECK do banco exige). Sem mudança: devolve o estado, sem escrever.
+   */
+  async alterarMetodos(
+    provedor: string,
+    { metodos }: AlterarMetodosIntegracao,
+  ): Promise<IntegracaoResposta> {
+    // Provedor que não vale neste ambiente (o falso em produção): como se não existisse.
+    if (!this.fabricas.fabrica(provedor)) throw naoEncontrada();
+    const suportados = this.fabricas.metodosSuportados(provedor);
+    if (metodos.some((metodo) => !suportados.includes(metodo))) {
+      throw new BadRequestException({
+        mensagem: 'Este provedor não aceita uma das formas de pagamento escolhidas.',
+        motivo: 'metodo_nao_suportado',
+      });
+    }
+    const ordenados: MetodoPagamento[] = METODOS_PAGAMENTO.filter((m) => metodos.includes(m));
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    return this.banco.transacao(async (tx) => {
+      const atual = await this.travar(tx, tenantId, provedor);
+      if (!atual) throw naoEncontrada();
+      if (atual.metodos.join(',') === ordenados.join(',')) return this.paraResposta(atual);
+      const [linha] = await tx
+        .update(integracoesLoja)
+        .set({ metodos: ordenados })
+        .where(and(eq(integracoesLoja.tenantId, tenantId), eq(integracoesLoja.id, atual.id)))
+        .returning();
+      await this.auditar(tx, tenantId, 'integracao.metodos_alterados', linha!, {
+        metodos: ordenados,
+      });
+      return this.paraResposta(linha!);
+    });
+  }
+
   /** Desativa: o checkout passa a responder 409 pagamento_indisponivel. Idempotente. */
   async desativar(provedor: string): Promise<IntegracaoResposta> {
     const tenantId = this.contexto.tenantIdObrigatorio();
@@ -282,7 +321,7 @@ export class IntegracoesService {
     tenantId: string,
     acao: string,
     linha: Pick<LinhaIntegracao, 'id' | 'categoria' | 'provedor'>,
-    extras: Record<string, string> = {},
+    extras: Record<string, string | string[]> = {},
   ): Promise<void> {
     return registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
       acao,
@@ -300,6 +339,8 @@ export class IntegracoesService {
         linha.credenciaisCifradas !== null || this.fabricas.semCredenciais(linha.provedor),
       credencialDica: linha.credencialDica,
       ativa: linha.ativa,
+      metodos: linha.metodos as MetodoPagamento[],
+      metodosSuportados: [...this.fabricas.metodosSuportados(linha.provedor)],
       statusConexao: linha.statusConexao as IntegracaoResposta['statusConexao'],
       erroCodigo: linha.erroCodigo,
       testadaEm: linha.testadaEm?.toISOString() ?? null,

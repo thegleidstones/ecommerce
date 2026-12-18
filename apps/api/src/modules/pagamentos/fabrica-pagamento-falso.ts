@@ -16,6 +16,7 @@ import type { ProvedorPagamento } from './provedor-pagamento.js';
 export class FabricaPagamentoFalso implements FabricaProvedorPagamento {
   readonly nome = 'falso' as const;
   readonly semCredenciais = true;
+  readonly metodosSuportados = ['pix', 'cartao'] as const;
   readonly disponivel: boolean;
 
   constructor(

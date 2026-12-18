@@ -5,11 +5,12 @@ import { setTimeout as esperar } from 'node:timers/promises';
 import { crc16Ccitt } from '../../src/modules/pagamentos/br-code.js';
 
 /*
- * Servidor falso do Asaas para os testes (etapas 5, fatias 3b e 3c). Só o que o adaptador usa, no
- * formato da documentação oficial: webhooks (listar, criar e atualizar; até 10 por conta), clientes,
- * cobranças e QR Pix. Cada chave de API é uma conta separada (o estado de uma loja não aparece na
- * outra), e chave desconhecida dá 401. Alavancas: falhar com um status, atrasar além do timeout e
- * devolver QR inválido. `eventoWebhook` monta o corpo de um evento como o Asaas envia.
+ * Servidor falso do Asaas para os testes (etapas 5, fatias 3b, 3c e 4a). Só o que o adaptador usa,
+ * no formato da documentação oficial: webhooks (listar, criar e atualizar; até 10 por conta),
+ * clientes, cobranças Pix e cartão (com a fatura `invoiceUrl`), remoção de cobrança e QR Pix. Cada
+ * chave de API é uma conta separada (o estado de uma loja não aparece na outra), e chave
+ * desconhecida dá 401. Alavancas: falhar com um status, atrasar além do timeout, devolver QR
+ * inválido, trocar o host da fatura e recusar a remoção. `eventoWebhook` monta o corpo de um evento como o Asaas envia.
  */
 
 export interface ClienteFalso {
@@ -31,7 +32,17 @@ export interface CobrancaFalsa {
   description: string | null;
   status: string;
   deleted: boolean;
+  /** Fatura hospedada (página de pagamento), como o Asaas devolve em toda cobrança. */
+  invoiceUrl: string;
 }
+
+/** Status em que o Asaas recusa apagar a cobrança (dinheiro entrou ou em análise). */
+const SEM_REMOCAO = new Set([
+  'RECEIVED',
+  'CONFIRMED',
+  'RECEIVED_IN_CASH',
+  'AWAITING_RISK_ANALYSIS',
+]);
 
 /** Webhook cadastrado na conta; guarda o `authToken` (o Asaas nunca o devolve). */
 export interface WebhookFalso {
@@ -105,6 +116,12 @@ export class AsaasFalso {
   private falhas: { status: number; vezes: number } | null = null;
   private atraso: { ms: number; vezes: number } | null = null;
   qrInvalido = false;
+  /** Host da `invoiceUrl` das próximas cobranças (o do sandbox, por padrão). */
+  hostFatura = 'sandbox.asaas.com';
+  /** O próximo DELETE responde 400 mesmo com a cobrança pendente. */
+  recusarRemocao = false;
+  /** O comprador paga entre a consulta e o próximo DELETE (corrida da expiração). */
+  pagarNaRemocao = false;
 
   private constructor(
     private readonly servidor: Server,
@@ -157,6 +174,9 @@ export class AsaasFalso {
     this.falhas = null;
     this.atraso = null;
     this.qrInvalido = false;
+    this.hostFatura = 'sandbox.asaas.com';
+    this.recusarRemocao = false;
+    this.pagarNaRemocao = false;
   }
 
   /** O comprador pagou (ou outro status do Asaas). */
@@ -296,7 +316,7 @@ export class AsaasFalso {
       const cliente = conta.clientes.get(String(corpo.customer));
       if (
         !cliente ||
-        corpo.billingType !== 'PIX' ||
+        (corpo.billingType !== 'PIX' && corpo.billingType !== 'CREDIT_CARD') ||
         typeof corpo.value !== 'number' ||
         corpo.value <= 0
       ) {
@@ -308,7 +328,7 @@ export class AsaasFalso {
       const cobranca: CobrancaFalsa = {
         id: novoId('pay'),
         customer: cliente.id,
-        billingType: 'PIX',
+        billingType: corpo.billingType,
         value: corpo.value,
         dueDate: corpo.dueDate,
         externalReference:
@@ -316,9 +336,24 @@ export class AsaasFalso {
         description: typeof corpo.description === 'string' ? corpo.description : null,
         status: 'PENDING',
         deleted: false,
+        invoiceUrl: `https://${this.hostFatura}/i/${randomBytes(6).toString('hex')}`,
       };
       conta.cobrancas.set(cobranca.id, cobranca);
       return responder(res, 200, { object: 'payment', ...cobranca });
+    }
+    if (req.method === 'DELETE' && id && !id[2]) {
+      const cobranca = conta.cobrancas.get(id[1]!);
+      if (!cobranca || cobranca.deleted) return responder(res, 404, {});
+      if (this.pagarNaRemocao) {
+        this.pagarNaRemocao = false;
+        cobranca.status = 'CONFIRMED';
+      }
+      if (this.recusarRemocao || SEM_REMOCAO.has(cobranca.status)) {
+        this.recusarRemocao = false;
+        return recusar(res, 'invalid_action', 'Não é possível remover esta cobrança.');
+      }
+      cobranca.deleted = true;
+      return responder(res, 200, { deleted: true, id: cobranca.id });
     }
     if (req.method === 'GET' && id) {
       const cobranca = conta.cobrancas.get(id[1]!);

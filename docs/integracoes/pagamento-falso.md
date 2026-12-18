@@ -16,6 +16,8 @@ Adaptador de teste de `ProvedorPagamento` (`apps/api/src/modules/pagamentos/prov
 - `consultarCobranca`: status (`pendente` ou `pago`), valor e loja, lidos sob o RLS da loja do contexto (cobrança de outra loja é `null`).
 - `validarWebhook` (fatia 4b): cabeçalho `x-pagamento-falso-assinatura: t=<unix>,v1=<hex>`, com o HMAC-SHA256 de `"<t>.<loja do caminho>.<corpo bruto>"` e chave = subchave HKDF `pagamento-falso-webhook` da `CHAVE_HMAC`. Janela de 5 min nos dois sentidos e comparação em tempo constante. Corpo estrito `{ "eventoId": "<uuid>", "idExterno": "falso_<uuid>" }`. Qualquer falha devolve `null` (a rota responde 401).
 - `simularPagamento` (só no falso, fora da interface): marca a cobrança como paga e grava `pagamento_falso.webhook_pendente` no outbox na mesma transação. Já paga: nada muda.
+- Cartão (etapa 5, fatia 4a): `criarCobranca` com `metodo: cartao` devolve a cobrança sem código Pix nem página de pagamento (o código fictício fica só na tabela); a loja paga pelo botão de teste, como no Pix. A mesma chave com outra forma de pagamento não é conferida (o falso não guarda o método).
+- `cancelarCobranca` (4a): marca a cobrança pendente como `cancelado` (depois disso a simulação não a paga); já paga, `ja_paga`; de outra loja, `inexistente`.
 - `estornar`: não suportado (erro não repetível).
 
 ## Fluxo da cobrança (fatia 4a)
@@ -32,5 +34,5 @@ Adaptador de teste de `ProvedorPagamento` (`apps/api/src/modules/pagamentos/prov
 Para testar à mão sem o botão: o corpo exato e o cabeçalho podem ser gerados com `assinarWebhookFalso(chaveWebhookFalso(CHAVE_HMAC), lojaId, corpo)`.
 
 ## Limites e pendências
-- Só Pix. O cartão espera o gateway real (tokenização pelo script do provedor).
+- Aceita Pix e cartão (a Aurora da semente aceita os dois; a Brisa, só Pix). O cartão do falso não tem página de pagamento: só o botão de teste.
 - Conciliação: não há divergência possível com o falso além das provocadas em teste; a rotina de conciliação entra com o gateway real.

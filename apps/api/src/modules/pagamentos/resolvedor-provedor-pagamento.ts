@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { MetodoPagamento } from '@ecommerce/contratos';
 import { CredenciaisIlegiveisError } from '../integracoes/credenciais.js';
 import {
   type IntegracaoParaAdaptador,
@@ -36,10 +37,16 @@ export class ResolvedorProvedorPagamento {
     private readonly fabricas: FabricasPagamento,
   ) {}
 
-  /** A loja tem integração de pagamento ativa e utilizável aqui. Não decifra credencial. */
-  async temAtivo(tenantId: string): Promise<boolean> {
-    const provedor = await this.leitura.provedorAtivo(tenantId, 'pagamento');
-    return provedor !== null && this.fabricas.fabrica(provedor) !== null;
+  /**
+   * Formas de pagamento que a loja aceita agora (checkout; etapa 5, fatia 4a): as marcadas na
+   * integração ativa que o provedor sabe cobrar. null sem integração ativa utilizável aqui. Não
+   * decifra credencial.
+   */
+  async metodosAtivos(tenantId: string): Promise<MetodoPagamento[] | null> {
+    const ativo = await this.leitura.provedorAtivo(tenantId, 'pagamento');
+    if (!ativo || !this.fabricas.fabrica(ativo.provedor)) return null;
+    const suportados = this.fabricas.metodosSuportados(ativo.provedor);
+    return suportados.filter((metodo) => ativo.metodos.includes(metodo));
   }
 
   async daLoja(tenantId: string, provedor?: string): Promise<ProvedorPagamento | null> {

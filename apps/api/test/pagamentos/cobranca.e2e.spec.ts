@@ -142,10 +142,10 @@ async function carrinhoComProduto(loja: Loja): Promise<string> {
   return token;
 }
 
-/** Pedido Pix criado pelo checkout da vitrine. */
-async function pedidoPix(loja: Loja = LOJAS.aurora) {
+/** Pedido Pix (ou com cartão) criado pelo checkout da vitrine. */
+async function pedidoPix(loja: Loja = LOJAS.aurora, metodo: 'pix' | 'cartao' = 'pix') {
   const token = await carrinhoComProduto(loja);
-  const resposta = await chamar('POST', '/vitrine/checkout', corpoCheckout(PRECO + FRETE), {
+  const resposta = await chamar('POST', '/vitrine/checkout', corpoCheckout(PRECO + FRETE, metodo), {
     host: loja.host,
     token,
     chave: randomUUID(),
@@ -174,12 +174,14 @@ const pagamentosDo = (loja: string, pedidoId: string) =>
     status: string;
     id_externo: string | null;
     pix_copia_cola: string | null;
+    url_pagamento: string | null;
+    metodo: string;
     expira_em: Date | null;
     valor_centavos: number;
     provedor: string;
   }>(
     loja,
-    `select status, id_externo, pix_copia_cola, expira_em, valor_centavos, provedor
+    `select status, id_externo, pix_copia_cola, url_pagamento, metodo, expira_em, valor_centavos, provedor
      from pagamentos where pedido_id = $1`,
     [pedidoId],
   );
@@ -292,6 +294,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     validarWebhook: () => null,
     testarConexao: () => Promise.resolve(),
     estornar: () => Promise.resolve(),
+    cancelarCobranca: () => Promise.resolve('inexistente' as const),
   });
 
   it('a cobrança leva ao provedor o cliente do pedido (nome, CPF e e-mail), sem levá-lo ao evento', async () => {
@@ -347,6 +350,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
       status: 'cancelado',
       pixCopiaCola: null,
       expiraEm: null,
+      urlPagamento: null,
       simulavel: false,
     });
   });
@@ -375,7 +379,12 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
   it('código Pix fora do formato não é gravado: o pagamento é cancelado', async () => {
     const { pedido } = await pedidoPix();
     const invalido = provedorQue(() =>
-      Promise.resolve({ idExterno: 'falso_x', status: 'pendente', pixCopiaCola: '<b>\nx</b>' }),
+      Promise.resolve({
+        idExterno: 'falso_x',
+        status: 'pendente',
+        pixCopiaCola: '<b>\nx</b>',
+        urlPagamento: null,
+      }),
     );
     await expect(
       entregar(
@@ -397,6 +406,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
           idExterno: `real_${randomUUID()}`,
           status: 'pendente',
           pixCopiaCola: `${PREFIXO_PIX_FALSO}.codigo.7000`,
+          urlPagamento: null,
         }),
       ),
       nome: 'real',
@@ -434,21 +444,99 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
   });
 });
 
-describe('checkout: só Pix', () => {
-  it('cartão responde 409 metodo_indisponivel e não cria pedido', async () => {
-    const token = await carrinhoComProduto(LOJAS.aurora);
+describe('cartão com o provedor falso (etapa 5, fatia 4a)', () => {
+  it('cobrança sem código nem página; simulável pela loja; o evento leva o método', async () => {
+    const { pedido, token, loja } = await pedidoPix(LOJAS.aurora, 'cartao');
+    await entregar(eventoCriado(loja.id, pedido.id));
+    const [pagamento] = await pagamentosDo(loja.id, pedido.id);
+    expect(pagamento).toMatchObject({
+      status: 'pendente',
+      metodo: 'cartao',
+      pix_copia_cola: null,
+      url_pagamento: null,
+      provedor: 'falso',
+    });
+    // Sem folga no cartão: a cobrança vale até o fim da reserva.
+    expect(pagamento!.expira_em!.toISOString()).toBe(pedido.expiraEm);
+    expect(pagamento!.id_externo).toMatch(/^falso_/);
+    expect(await cobrancasFalsasCom(loja.id, pagamento!.id_externo!)).toHaveLength(1);
+
+    const resposta = await chamar('GET', `/vitrine/pedidos/${pedido.id}`, undefined, {
+      host: loja.host,
+      token,
+    });
+    expect(pedidoRespostaSchema.parse(resposta.json()).pagamento).toMatchObject({
+      status: 'pendente',
+      pixCopiaCola: null,
+      urlPagamento: null,
+      simulavel: true,
+    });
+    expect((await eventosPagamentoDo(loja.id, pedido.id))[0]!.dados).toMatchObject({
+      metodo: 'cartao',
+    });
+  });
+});
+
+describe('cartão: fatura que chega depois de o pedido expirar (M1 da revisão da 4a)', () => {
+  it('grava o id sem a página, cancela a fatura no provedor e o pagamento fica cancelado', async () => {
+    const { pedido, token, loja } = await pedidoPix(LOJAS.aurora, 'cartao');
+    const pedidos = app.get(PedidosService, { strict: false });
+    // O pedido expira enquanto o provedor responde.
+    const lento: ProvedorPagamento = {
+      nome: 'falso',
+      criarCobranca: async (dados) => {
+        const criada = await provedor.criarCobranca(dados);
+        await executarTransacao(pool, loja.id, (tx) =>
+          pedidos.transicionar(tx, loja.id, pedido.id, 'expirado'),
+        );
+        return criada;
+      },
+      consultarCobranca: (id) => provedor.consultarCobranca(id),
+      cancelarCobranca: (id) => provedor.cancelarCobranca(id),
+      validarWebhook: () => null,
+      testarConexao: () => Promise.resolve(),
+      estornar: () => Promise.resolve(),
+    };
+    await entregar(
+      eventoCriado(loja.id, pedido.id),
+      new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(lento)),
+    );
+    const [pagamento] = await pagamentosDo(loja.id, pedido.id);
+    expect(pagamento).toMatchObject({ status: 'cancelado', url_pagamento: null });
+    expect(pagamento!.id_externo).toMatch(/^falso_/);
+    const [falsa] = await consultar<{ status: string }>(
+      loja.id,
+      'select status from cobrancas_falsas where id_externo = $1',
+      [pagamento!.id_externo],
+    );
+    expect(falsa!.status).toBe('cancelado');
+    const resposta = await chamar('GET', `/vitrine/pedidos/${pedido.id}`, undefined, {
+      host: loja.host,
+      token,
+    });
+    expect(pedidoRespostaSchema.parse(resposta.json()).pagamento).toMatchObject({
+      status: 'cancelado',
+      urlPagamento: null,
+      simulavel: false,
+    });
+  });
+});
+
+describe('checkout: forma de pagamento aceita pela integração', () => {
+  it('cartão na loja que só aceita Pix responde 409 metodo_indisponivel e não cria pedido', async () => {
+    const token = await carrinhoComProduto(LOJAS.brisa);
     const resposta = await chamar(
       'POST',
       '/vitrine/checkout',
       corpoCheckout(PRECO + FRETE, 'cartao'),
-      { host: LOJAS.aurora.host, token, chave: randomUUID() },
+      { host: LOJAS.brisa.host, token, chave: randomUUID() },
     );
     expect(resposta.statusCode, resposta.body).toBe(409);
     expect(checkoutConflitoSchema.parse(resposta.json())).toEqual({
       motivo: 'metodo_indisponivel',
     });
     const carrinho = await chamar('GET', '/vitrine/carrinho', undefined, {
-      host: LOJAS.aurora.host,
+      host: LOJAS.brisa.host,
       token,
     });
     expect(carrinho.json<{ itens: unknown[] }>().itens).toHaveLength(1);

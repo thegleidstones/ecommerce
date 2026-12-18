@@ -206,6 +206,11 @@ export const pagamentos = pgTable(
     pixCopiaCola: text('pix_copia_cola'),
     /** Prazo da cobrança (o mesmo da reserva do pedido). */
     expiraEm: instante('expira_em'),
+    /**
+     * Página do provedor para pagar com cartão (fatura hospedada; etapa 5, fatia 4a). Só no cartão;
+     * nula até o provedor responder e no provedor falso.
+     */
+    urlPagamento: text('url_pagamento'),
     ...marcasDeTempo,
   },
   (t) => [
@@ -223,6 +228,11 @@ export const pagamentos = pgTable(
       foreignColumns: [pedidos.tenantId, pedidos.id],
     }),
     check('pagamentos_metodo_valido', sql`${t.metodo} in ('pix', 'cartao')`),
+    check('pagamentos_url_so_cartao', sql`${t.metodo} = 'cartao' or ${t.urlPagamento} is null`),
+    check(
+      'pagamentos_url_https',
+      sql`${t.urlPagamento} is null or (${t.urlPagamento} like 'https://%' and length(${t.urlPagamento}) <= 500)`,
+    ),
     check('pagamentos_valor', sql`${t.valorCentavos} > 0`),
     check(
       'pagamentos_status_valido',

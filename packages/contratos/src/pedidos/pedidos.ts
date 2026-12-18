@@ -13,8 +13,22 @@ export const METODOS_PAGAMENTO = ['pix', 'cartao'] as const;
 export const metodoPagamentoSchema = z.enum(METODOS_PAGAMENTO);
 export type MetodoPagamento = z.infer<typeof metodoPagamentoSchema>;
 
-/** Validade da reserva de estoque por método (fixa na plataforma, decidido em 16/12/2026). */
-export const VALIDADE_RESERVA_MIN: Record<MetodoPagamento, number> = { pix: 30, cartao: 15 };
+/**
+ * Validade da reserva de estoque por método (fixa na plataforma, decidido em 16/12/2026). Cartão com
+ * 30 min desde a etapa 5, fatia 4a: o comprador paga numa página externa (a fatura do provedor).
+ */
+export const VALIDADE_RESERVA_MIN: Record<MetodoPagamento, number> = { pix: 30, cartao: 30 };
+
+/**
+ * Formas de pagamento que a loja aceita numa integração (etapa 5, fatia 4a): pelo menos uma, sem
+ * repetição. O provedor precisa suportar cada uma (a API confere).
+ */
+export const metodosPagamentoIntegracaoSchema = z
+  .array(metodoPagamentoSchema)
+  .min(1)
+  .max(METODOS_PAGAMENTO.length)
+  .refine((metodos) => new Set(metodos).size === metodos.length, { message: 'método repetido' });
+export type MetodosPagamentoIntegracao = z.infer<typeof metodosPagamentoIntegracaoSchema>;
 
 export const STATUS_RESERVA = ['ativa', 'baixada', 'liberada'] as const;
 export const statusReservaSchema = z.enum(STATUS_RESERVA);
@@ -54,6 +68,12 @@ export const pixCopiaColaSchema = z
   .regex(/^[\x20-\x7E]+$/);
 
 /**
+ * Página de pagamento do provedor (etapa 5, fatia 4a: a fatura hospedada do cartão). Só https, até
+ * 500 caracteres. A API confere também o host (só os do provedor).
+ */
+export const urlPagamentoSchema = z.url({ protocol: /^https$/ }).max(500);
+
+/**
  * Cobrança mais recente do pedido (fatia 4a): a viva, se houver. Sem id externo nem dado pessoal:
  * o código Pix não é dado do comprador. `pixCopiaCola` e `expiraEm` ficam nulos até o provedor
  * responder. `cancelado` = não foi possível gerar a cobrança.
@@ -63,8 +83,14 @@ export const pagamentoPedidoSchema = z.object({
   pixCopiaCola: pixCopiaColaSchema.nullable(),
   expiraEm: z.iso.datetime().nullable(),
   /**
+   * Página do provedor onde o comprador paga com cartão (etapa 5, fatia 4a: fatura hospedada; nenhum
+   * dado de cartão passa pela plataforma). Null no Pix, no cartão do provedor falso e até o provedor
+   * responder.
+   */
+  urlPagamento: urlPagamentoSchema.nullable(),
+  /**
    * A cobrança pode ser paga pelo botão de teste da loja (fatia 4b): só com o provedor falso,
-   * status `pendente`, código presente e dentro do prazo.
+   * status `pendente`, cobrança criada no provedor e dentro do prazo.
    */
   simulavel: z.boolean(),
 });

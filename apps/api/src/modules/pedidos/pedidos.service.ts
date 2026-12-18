@@ -248,7 +248,6 @@ export class PedidosService {
         status: pagamentos.status,
         provedor: pagamentos.provedor,
         idExterno: pagamentos.idExterno,
-        pixCopiaCola: pagamentos.pixCopiaCola,
         expiraEm: pagamentos.expiraEm,
       })
       .from(pagamentos)
@@ -278,7 +277,9 @@ export class PedidosService {
       .select({
         status: pagamentos.status,
         provedor: pagamentos.provedor,
+        idExterno: pagamentos.idExterno,
         pixCopiaCola: pagamentos.pixCopiaCola,
+        urlPagamento: pagamentos.urlPagamento,
         expiraEm: pagamentos.expiraEm,
       })
       .from(pagamentos)
@@ -296,6 +297,12 @@ export class PedidosService {
             status: statusPagamentoSchema.parse(pagamento.status),
             pixCopiaCola: pagamento.pixCopiaCola,
             expiraEm: pagamento.expiraEm?.toISOString() ?? null,
+            // A fatura só aparece enquanto ainda pode ser paga (M2 da revisão da 4a): nunca a de
+            // pedido encerrado ou de cobrança cancelada.
+            urlPagamento:
+              pedido.status === 'aguardando_pagamento' && pagamento.status === 'pendente'
+                ? pagamento.urlPagamento
+                : null,
             simulavel: pagamentoSimulavel(pedido.status, pagamento),
           }
         : null,
@@ -425,7 +432,7 @@ export class PedidosService {
 
 /**
  * O botão de teste da loja (fatia 4b) só aparece para a cobrança do provedor falso que ainda pode
- * ser paga: pedido aguardando, cobrança pendente, com código e no prazo. A rota de simulação confere
+ * ser paga: pedido aguardando, cobrança pendente, já criada no provedor (Pix ou cartão) e no prazo. A rota de simulação confere
  * as mesmas condições de novo.
  */
 export function pagamentoSimulavel(
@@ -433,7 +440,7 @@ export function pagamentoSimulavel(
   pagamento: {
     status: string;
     provedor: string;
-    pixCopiaCola: string | null;
+    idExterno: string | null;
     expiraEm: Date | null;
   },
   agora = Date.now(),
@@ -442,7 +449,7 @@ export function pagamentoSimulavel(
     statusPedido === 'aguardando_pagamento' &&
     pagamento.provedor === 'falso' &&
     pagamento.status === 'pendente' &&
-    pagamento.pixCopiaCola !== null &&
+    pagamento.idExterno !== null &&
     pagamento.expiraEm !== null &&
     pagamento.expiraEm.getTime() > agora
   );

@@ -1,11 +1,19 @@
+import type { MetodoPagamento } from '@ecommerce/contratos';
+
 /*
  * Interface comum dos provedores de pagamento (fatia 4a; skill novo-adaptador-integracao). Toda
  * chamada é a terceiro: quem usa chama fora de transação do banco, numa fila (timeout e repetições
  * ficam com ela), e confirma o estado real com consultarCobranca antes de mudar o pedido.
  */
 
-/** Só Pix nesta fatia; o cartão espera o gateway real (tokenização no script do provedor). */
-export type MetodoCobranca = 'pix';
+/**
+ * Pix, ou cartão pela fatura hospedada do provedor (etapa 5, fatia 4a): o comprador paga na página
+ * do provedor e nenhum dado de cartão passa pela plataforma.
+ */
+export type MetodoCobranca = MetodoPagamento;
+
+/** Desfecho do cancelamento: idempotente (cancelar de novo, ou o que não existe, não é erro). */
+export type DesfechoCancelamento = 'cancelada' | 'ja_paga' | 'inexistente';
 
 /** Status normalizado de uma cobrança no provedor. */
 export type StatusCobranca = 'pendente' | 'pago' | 'cancelado' | 'estornado';
@@ -35,6 +43,8 @@ export interface CobrancaCriada {
   status: StatusCobranca;
   /** Código Pix copia e cola (null para métodos sem código). */
   pixCopiaCola: string | null;
+  /** Página do provedor para pagar com cartão (null no Pix e no falso). Https, host do provedor. */
+  urlPagamento: string | null;
 }
 
 /** Estado real da cobrança no provedor, para conferir antes de confirmar um pedido. */
@@ -74,6 +84,12 @@ export interface ProvedorPagamento {
   criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada>;
   /** null se o provedor não conhece a cobrança (na loja do contexto). */
   consultarCobranca(idExterno: string): Promise<CobrancaConsultada | null>;
+  /**
+   * Cancela a cobrança pendente (expiração do cartão: a fatura não pode ser paga depois que a
+   * reserva vence). `ja_paga`: o dinheiro entrou e quem chama segue a confirmação. Erro sobe e a
+   * fila repete.
+   */
+  cancelarCobranca(idExterno: string): Promise<DesfechoCancelamento>;
   /**
    * Evento normalizado, ou null se a assinatura não confere (fatia 4b). `tenantId` é a loja do
    * caminho: o adaptador confere que o evento é dela (assinatura ou conta do provedor).

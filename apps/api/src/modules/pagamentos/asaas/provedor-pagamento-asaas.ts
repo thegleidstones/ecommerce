@@ -1,10 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { urlPagamentoSchema } from '@ecommerce/contratos';
 import { z } from 'zod';
 import { validarBrCode } from '../br-code.js';
 import {
   type CobrancaConsultada,
   type CobrancaCriada,
+  type DesfechoCancelamento,
   ErroProvedorPagamento,
+  type MetodoCobranca,
   type EventoWebhookPagamento,
   type NovaCobranca,
   type ProvedorPagamento,
@@ -23,6 +26,10 @@ const cobrancaSchema = z.object({
   value: z.number().nonnegative(),
   externalReference: z.string().max(200).nullish(),
   deleted: z.boolean().optional().default(false),
+  /** PIX ou CREDIT_CARD (etapa 5, fatia 4a): a mesma chave com outra forma é recusada. */
+  billingType: z.string().max(32).nullish(),
+  /** Fatura hospedada (página de pagamento); conferida em urlFatura antes de usar. */
+  invoiceUrl: z.string().max(2048).nullish(),
 });
 type CobrancaAsaas = z.infer<typeof cobrancaSchema>;
 
@@ -33,6 +40,10 @@ const clienteSchema = z.object({
 });
 const lista = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item) });
 const qrPixSchema = z.object({ payload: z.string().min(1).max(512) });
+const remocaoSchema = z.object({ deleted: z.boolean().optional() });
+
+/** Forma de cobrança no Asaas (`billingType`) de cada método da plataforma. */
+const BILLING_TYPE: Record<MetodoCobranca, string> = { pix: 'PIX', cartao: 'CREDIT_CARD' };
 const webhookSchema = z.object({ id: idAsaas, url: z.string().max(2048).nullish() });
 
 /**
@@ -74,7 +85,31 @@ export interface WebhookAsaas {
 const resumo = (valor: string) => createHash('sha256').update(valor, 'utf8').digest();
 
 /** Descrição da cobrança no Asaas: nada de dado pessoal (o extrato do lojista e do comprador a mostra). */
-const DESCRICAO = 'Pedido da loja virtual (Pix)';
+const DESCRICAO: Record<MetodoCobranca, string> = {
+  pix: 'Pedido da loja virtual (Pix)',
+  cartao: 'Pedido da loja virtual (cartão)',
+};
+
+/**
+ * Página de pagamento do Asaas, ou null: https, sem usuário nem porta, host na lista
+ * (ASAAS_HOSTS_FATURA) e no formato do contrato. A loja manda o comprador para lá: nunca para um
+ * endereço que não seja do Asaas, mesmo que a resposta venha adulterada.
+ */
+export function urlFatura(
+  valor: string | null | undefined,
+  hosts: ReadonlySet<string>,
+): string | null {
+  if (!valor || !urlPagamentoSchema.safeParse(valor).success) return null;
+  let url: URL;
+  try {
+    url = new URL(valor);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  // A forma canônica (B2 da revisão da 4a): o texto guardado é o mesmo que foi validado.
+  return hosts.has(url.hostname) && url.href.length <= 500 ? url.href : null;
+}
 
 /**
  * Adaptador do Asaas (etapa 5, fatia 3b; docs/integracoes/asaas.md). Uma instância por integração:
@@ -91,6 +126,8 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
     private readonly tenantId: string,
     private readonly cliente: ClienteAsaas,
     private readonly webhook: WebhookAsaas,
+    /** Hosts aceitos na `invoiceUrl` (ASAAS_HOSTS_FATURA). */
+    private readonly hostsFatura: ReadonlySet<string>,
     /** Motivo de webhook recusado (`token` ou `corpo`, e os nomes dos campos); nunca valores. */
     private readonly log?: LogAsaas,
   ) {}
@@ -136,7 +173,9 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
 
   /**
    * Idempotente pela chave (`externalReference`): o Asaas não tem cabeçalho de idempotência, então
-   * antes de criar procura a cobrança da mesma chave. Cliente reaproveitado pelo CPF.
+   * antes de criar procura a cobrança da mesma chave. Cliente reaproveitado pelo CPF. Pix: o código
+   * copia e cola (BR Code). Cartão (etapa 5, fatia 4a): a fatura hospedada (`invoiceUrl`), onde o
+   * comprador digita o cartão no Asaas; à vista, sem parcelamento.
    */
   async criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada> {
     if (!Number.isSafeInteger(dados.valorCentavos) || dados.valorCentavos <= 0) {
@@ -147,13 +186,29 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
     }
     const cobranca =
       (await this.cobrancaDaChave(dados.chaveIdempotencia)) ?? (await this.novaCobranca(dados));
-    // Como o falso: a mesma chave com outro valor é recusada, nunca reaproveitada.
-    if (reaisParaCentavos(cobranca.value) !== dados.valorCentavos) {
+    // Como o falso: a mesma chave com outro valor (ou outra forma) é recusada, nunca reaproveitada.
+    if (
+      reaisParaCentavos(cobranca.value) !== dados.valorCentavos ||
+      (cobranca.billingType && cobranca.billingType !== BILLING_TYPE[dados.metodo])
+    ) {
       throw new ErroProvedorPagamento(
         'chave_reutilizada',
         'Chave de idempotência já usada com outro valor.',
         false,
       );
+    }
+    if (dados.metodo === 'cartao') {
+      const urlPagamento = urlFatura(cobranca.invoiceUrl, this.hostsFatura);
+      if (!urlPagamento) {
+        this.log?.warn({ motivo: 'fatura' }, 'página de pagamento do Asaas fora do esperado');
+        throw new ErroProvedorPagamento('resposta_invalida', 'Fatura inválida do Asaas.', true);
+      }
+      return {
+        idExterno: cobranca.id,
+        status: statusDoAsaas(cobranca.status, cobranca.deleted),
+        pixCopiaCola: null,
+        urlPagamento,
+      };
     }
     const qr = await this.cliente.get(`/payments/${cobranca.id}/pixQrCode`, qrPixSchema);
     if (!validarBrCode(qr.payload)) {
@@ -163,6 +218,7 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
       idExterno: cobranca.id,
       status: statusDoAsaas(cobranca.status, cobranca.deleted),
       pixCopiaCola: qr.payload,
+      urlPagamento: null,
     };
   }
 
@@ -225,6 +281,35 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
     return { eventoExternoId: evento.data.id, idExterno: evento.data.payment.id };
   }
 
+  /**
+   * Apaga a cobrança no Asaas (`DELETE /payments/{id}`; etapa 5, fatia 4a): a fatura deixa de
+   * aceitar pagamento. 404 ou recusado (400: paga, em análise de risco): consulta de novo e decide
+   * pelo estado real (desconhecida ou que não é nossa: `inexistente`; já apagada: `cancelada`);
+   * ainda pendente, o erro sobe e a fila repete.
+   */
+  async cancelarCobranca(idExterno: string): Promise<DesfechoCancelamento> {
+    if (!idAsaas.safeParse(idExterno).success) return 'inexistente';
+    try {
+      const removida = await this.cliente.delete(`/payments/${idExterno}`, remocaoSchema);
+      // Só conta como cancelada com a confirmação do Asaas; 404 ou outra resposta: a consulta
+      // decide (B1; já apagada é `cancelada`, desconhecida é `inexistente`).
+      if (removida?.deleted === true) return 'cancelada';
+    } catch (erro) {
+      if (!(erro instanceof ErroProvedorPagamento) || erro.codigo !== 'requisicao_recusada') {
+        throw erro;
+      }
+    }
+    const consultada = await this.consultarCobranca(idExterno);
+    if (!consultada) return 'inexistente';
+    if (consultada.status === 'pago') return 'ja_paga';
+    if (consultada.status === 'cancelado' || consultada.status === 'estornado') return 'cancelada';
+    throw new ErroProvedorPagamento(
+      'cancelamento_recusado',
+      'O Asaas recusou cancelar a cobrança pendente.',
+      true,
+    );
+  }
+
   estornar(): Promise<void> {
     return Promise.reject(
       new ErroProvedorPagamento('nao_suportado', 'Estorno ainda não suportado.', false),
@@ -245,11 +330,11 @@ export class ProvedorPagamentoAsaas implements ProvedorPagamento {
       '/payments',
       {
         customer: cliente,
-        billingType: 'PIX',
+        billingType: BILLING_TYPE[dados.metodo],
         value: centavosParaReais(dados.valorCentavos),
         dueDate: dataVencimento(dados.expiraEm),
         externalReference: dados.chaveIdempotencia,
-        description: DESCRICAO,
+        description: DESCRICAO[dados.metodo],
       },
       cobrancaSchema,
     );

@@ -21,6 +21,8 @@ const INTEGRACAO: IntegracaoResposta = {
   configurada: true,
   credencialDica: null,
   ativa: false,
+  metodos: ['pix'],
+  metodosSuportados: ['pix', 'cartao'],
   statusConexao: 'nao_testada',
   erroCodigo: null,
   testadaEm: null,

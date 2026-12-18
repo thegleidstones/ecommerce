@@ -490,6 +490,7 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
+      cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const consumidor = new ConfirmacaoPagamentoConsumidor(
       contexto,

@@ -12,6 +12,7 @@ import { uuidV5 } from './chave-cobranca.js';
 import {
   type CobrancaConsultada,
   type CobrancaCriada,
+  type DesfechoCancelamento,
   ErroProvedorPagamento,
   type EventoWebhookPagamento,
   type NovaCobranca,
@@ -128,7 +129,11 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     return Promise.resolve();
   }
 
-  /** O cliente da cobrança é ignorado: o falso não guarda dado pessoal. */
+  /**
+   * O cliente da cobrança é ignorado: o falso não guarda dado pessoal. Cartão (etapa 5, fatia 4a):
+   * sem página de pagamento nem código; a loja paga pelo botão de teste (simularPagamento). O
+   * código fictício fica só na tabela.
+   */
   async criarCobranca(dados: NovaCobranca): Promise<CobrancaCriada> {
     if (!Number.isInteger(dados.valorCentavos) || dados.valorCentavos <= 0) {
       throw new ErroProvedorPagamento('valor_invalido', 'Valor da cobrança inválido.', false);
@@ -171,7 +176,8 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
     return {
       idExterno: linha.idExterno,
       status: statusDaLinha(linha.status),
-      pixCopiaCola: linha.pixCopiaCola,
+      pixCopiaCola: dados.metodo === 'pix' ? linha.pixCopiaCola : null,
+      urlPagamento: null,
     };
   }
 
@@ -193,6 +199,32 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
       tenantId: linha.tenantId,
       chaveIdempotencia: linha.chaveIdempotencia,
     };
+  }
+
+  /**
+   * Cancela a cobrança pendente (etapa 5, fatia 4a). Já cancelada: `cancelada` de novo
+   * (idempotente); paga: `ja_paga`; fora da loja do contexto: `inexistente`.
+   */
+  async cancelarCobranca(idExterno: string): Promise<DesfechoCancelamento> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    return this.banco.transacao(async (tx) => {
+      const daCobranca = and(
+        eq(cobrancasFalsas.tenantId, tenantId),
+        eq(cobrancasFalsas.idExterno, idExterno),
+      );
+      const [cancelada] = await tx
+        .update(cobrancasFalsas)
+        .set({ status: 'cancelado' })
+        .where(and(daCobranca, eq(cobrancasFalsas.status, 'pendente')))
+        .returning({ id: cobrancasFalsas.id });
+      if (cancelada) return 'cancelada';
+      const [linha] = await tx
+        .select({ status: cobrancasFalsas.status })
+        .from(cobrancasFalsas)
+        .where(daCobranca);
+      if (!linha) return 'inexistente';
+      return linha.status === 'pago' ? 'ja_paga' : 'cancelada';
+    });
   }
 
   /** Webhook assinado com a subchave da CHAVE_HMAC; sem a chave, nada é aceito. */
@@ -252,6 +284,6 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
 }
 
 function statusDaLinha(status: string): StatusCobranca {
-  if (status === 'pendente' || status === 'pago') return status;
+  if (status === 'pendente' || status === 'pago' || status === 'cancelado') return status;
   throw new ErroProvedorPagamento('status_desconhecido', 'Status de cobrança desconhecido.', false);
 }

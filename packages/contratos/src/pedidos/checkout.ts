@@ -97,7 +97,10 @@ export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
    * depois do pedido falhou): a página leva ao pedido em vez de criar outro.
    */
   z.object({ motivo: z.literal('ja_finalizado'), pedidoId: z.uuid() }),
-  /** Forma de pagamento que a plataforma ainda não oferece (cartão, até o gateway real). */
+  /**
+   * A integração de pagamento ativa da loja não aceita a forma escolhida (etapa 5, fatia 4a: o dono
+   * escolhe as formas aceitas em Integrações).
+   */
   z.object({ motivo: z.literal('metodo_indisponivel') }),
   /** A loja não tem integração de pagamento ativa (etapa 5; decisão 0008). */
   z.object({ motivo: z.literal('pagamento_indisponivel') }),

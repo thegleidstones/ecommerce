@@ -5,6 +5,7 @@ import {
   integracaoConflitoSchema,
   integracaoRespostaSchema,
   listaIntegracoesRespostaSchema,
+  pedidoRespostaSchema,
   produtoPainelRespostaSchema,
   type IntegracaoResposta,
 } from '@ecommerce/contratos';
@@ -323,18 +324,72 @@ describe('integrações: rotas do painel', () => {
     }
   });
 
+  it('formas de pagamento: Pix por padrão; o dono altera, com auditoria, sem novo teste', async () => {
+    const loja = await novaLoja();
+    // Sem a integração: 404.
+    expect(
+      (await pedir('PUT', `${FALSO}/metodos`, loja, { payload: { metodos: ['pix'] } })).statusCode,
+    ).toBe(404);
+    const ativada = await ligarFalso(loja);
+    expect(ativada).toMatchObject({ metodos: ['pix'], metodosSuportados: ['pix', 'cartao'] });
+
+    // Fora da ordem: grava na ordem do contrato. A integração continua ativa e testada.
+    const alterada = await pedir('PUT', `${FALSO}/metodos`, loja, {
+      payload: { metodos: ['cartao', 'pix'] },
+    });
+    expect(alterada.statusCode, alterada.body).toBe(200);
+    expect(alterada.headers['cache-control']).toBe('no-store');
+    expect(integracaoDe(alterada)).toMatchObject({
+      metodos: ['pix', 'cartao'],
+      ativa: true,
+      statusConexao: 'ok',
+    });
+    // Repetir não grava de novo; só cartão vale.
+    await pedir('PUT', `${FALSO}/metodos`, loja, { payload: { metodos: ['pix', 'cartao'] } });
+    const soCartao = await pedir('PUT', `${FALSO}/metodos`, loja, {
+      payload: { metodos: ['cartao'] },
+    });
+    expect(integracaoDe(soCartao).metodos).toEqual(['cartao']);
+
+    // Vazio, repetido, desconhecido ou com campo a mais: 400, nada muda.
+    for (const payload of [
+      { metodos: [] },
+      { metodos: ['pix', 'pix'] },
+      { metodos: ['boleto'] },
+      { metodos: ['pix'], ativa: false },
+      {},
+    ]) {
+      const resposta = await pedir('PUT', `${FALSO}/metodos`, loja, { payload });
+      expect(resposta.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    const lista = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, loja)).json());
+    expect(lista.integracoes[0]!.metodos).toEqual(['cartao']);
+
+    const auditoria = await consultar<{ dados: Record<string, unknown> }>(
+      loja.id,
+      "select dados from auditoria_loja where acao = 'integracao.metodos_alterados' order by criado_em, id",
+    );
+    expect(auditoria.map((a) => a.dados)).toEqual([
+      { categoria: 'pagamento', provedor: 'falso', metodos: ['pix', 'cartao'] },
+      { categoria: 'pagamento', provedor: 'falso', metodos: ['cartao'] },
+    ]);
+  });
+
   it('só o dono: gerente e operador recebem 403 em todas as rotas', async () => {
     for (const como of [A.gerente, A.operador])
       for (const [metodo, url] of [
         ['GET', BASE],
         ['PUT', FALSO],
+        ['PUT', `${FALSO}/metodos`],
         ['POST', `${FALSO}/testar`],
         ['POST', `${FALSO}/ativar`],
         ['POST', `${FALSO}/desativar`],
       ] as const) {
         const resposta = await pedir(metodo, url, A, {
           como,
-          ...(metodo === 'PUT' && { payload: {} }),
+          ...(metodo === 'PUT' && {
+            payload: url.endsWith('/metodos') ? { metodos: ['pix', 'cartao'] } : {},
+          }),
         });
         expect(resposta.statusCode, `${metodo} ${url}`).toBe(403);
       }
@@ -349,17 +404,33 @@ describe('integrações: isolamento entre lojas', () => {
       ['GET', BASE],
       ['POST', `${FALSO}/testar`],
       ['POST', `${FALSO}/ativar`],
+      ['PUT', `${FALSO}/metodos`],
     ] as const) {
       const resposta = await app.inject({
         method: metodo,
         url,
         headers: comoLojista(B.dono, A.id),
+        ...(metodo === 'PUT' && { payload: { metodos: ['cartao'] } }),
       });
       expect(resposta.statusCode, `${metodo} ${url}`).toBe(403);
     }
     // Na própria loja, a B não vê a integração da A.
     const lista = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, B)).json());
     expect(lista.integracoes).toEqual([]);
+  });
+
+  it('as formas de pagamento da A não mudam as da B', async () => {
+    const a = await novaLoja();
+    const b = await novaLoja();
+    await ligarFalso(a);
+    await ligarFalso(b);
+    await pedir('PUT', `${FALSO}/metodos`, a, { payload: { metodos: ['cartao'] } });
+    const daB = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, b)).json());
+    expect(daB.integracoes[0]!.metodos).toEqual(['pix']);
+    // Direto no banco, com a loja B na transação, a linha da A não é alterada.
+    await consultar(b.id, "update integracoes_loja set metodos = '{pix}'");
+    const daA = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, a)).json());
+    expect(daA.integracoes[0]!.metodos).toEqual(['cartao']);
   });
 
   it('a credencial cifrada da A não decifra na linha da B', async () => {
@@ -430,7 +501,7 @@ describe('integrações: efeito no checkout e no webhook', () => {
     });
   }
 
-  async function finalizar(loja: LojaTeste) {
+  async function finalizar(loja: LojaTeste, metodoPagamento: 'pix' | 'cartao' = 'pix') {
     const produto = await pedir('POST', '/painel/produtos', loja, {
       payload: {
         nome: `Integração ${randomUUID().slice(0, 8)}`,
@@ -469,7 +540,7 @@ describe('integrações: efeito no checkout e no webhook', () => {
           cidade: 'São Paulo',
           uf: 'SP',
         },
-        metodoPagamento: 'pix',
+        metodoPagamento,
         totalEsperadoCentavos: 7000,
       },
       { token, chave },
@@ -489,6 +560,28 @@ describe('integrações: efeito no checkout e no webhook', () => {
     // Desativada: volta a recusar.
     await pedir('POST', `${FALSO}/desativar`, loja);
     expect((await finalizar(loja)).statusCode).toBe(409);
+  });
+
+  it('cartão só quando a integração ativa o aceita (409 metodo_indisponivel); Pix pode ser desligado', async () => {
+    const loja = await novaLoja();
+    // Sem integração, o motivo continua pagamento_indisponivel.
+    const sem = await finalizar(loja, 'cartao');
+    expect(checkoutConflitoSchema.parse(sem.json()).motivo).toBe('pagamento_indisponivel');
+
+    await ligarFalso(loja);
+    const recusado = await finalizar(loja, 'cartao');
+    expect(recusado.statusCode, recusado.body).toBe(409);
+    expect(checkoutConflitoSchema.parse(recusado.json()).motivo).toBe('metodo_indisponivel');
+
+    await pedir('PUT', `${FALSO}/metodos`, loja, { payload: { metodos: ['cartao'] } });
+    const cartao = await finalizar(loja, 'cartao');
+    expect(cartao.statusCode, cartao.body).toBe(201);
+    const pedido = pedidoRespostaSchema.parse(cartao.json());
+    expect(pedido.metodoPagamento).toBe('cartao');
+    // Reserva de 30 min no cartão (página externa do provedor).
+    expect(Date.parse(pedido.expiraEm) - Date.parse(pedido.criadoEm)).toBeGreaterThan(29 * 60_000);
+    const pix = await finalizar(loja, 'pix');
+    expect(checkoutConflitoSchema.parse(pix.json()).motivo).toBe('metodo_indisponivel');
   });
 
   it('webhook do falso: 404 para loja sem a integração; aceito com ela, mesmo desativada', async () => {
@@ -528,7 +621,7 @@ describe('integrações: efeito no checkout e no webhook', () => {
       ).json(),
     );
     expect(lista.integracoes).toMatchObject([
-      { provedor: 'falso', ativa: true, statusConexao: 'ok' },
+      { provedor: 'falso', ativa: true, statusConexao: 'ok', metodos: ['pix', 'cartao'] },
     ]);
   });
 });

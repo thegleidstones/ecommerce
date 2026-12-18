@@ -148,6 +148,13 @@
       "when": 1797558806996,
       "tag": "0020_integracoes_asaas",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797565695795,
+      "tag": "0021_cartao_fatura",
+      "breakpoints": true
     }
   ]
 }

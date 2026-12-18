@@ -29,7 +29,7 @@ export const cobrancasFalsas = pgTable(
     unique('cobrancas_falsas_tenant_chave_key').on(t.tenantId, t.chaveIdempotencia),
     unique('cobrancas_falsas_tenant_externo_key').on(t.tenantId, t.idExterno),
     check('cobrancas_falsas_valor', sql`${t.valorCentavos} > 0`),
-    check('cobrancas_falsas_status_valido', sql`${t.status} in ('pendente', 'pago')`),
+    check('cobrancas_falsas_status_valido', sql`${t.status} in ('pendente', 'pago', 'cancelado')`),
     check('cobrancas_falsas_pago', sql`(${t.status} = 'pago') = (${t.pagoEm} is not null)`),
   ],
 );

@@ -70,7 +70,7 @@ const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
   carrinho_vazio: 'O carrinho está vazio.',
   em_andamento: 'Este pedido ainda está sendo processado. Aguarde um instante.',
   ja_finalizado: 'Este carrinho já virou um pedido que aguarda pagamento.',
-  metodo_indisponivel: 'Esta forma de pagamento ainda não está disponível.',
+  metodo_indisponivel: 'Esta loja não aceita esta forma de pagamento no momento.',
   pagamento_indisponivel: 'Esta loja não está recebendo pagamentos no momento.',
 };
 
@@ -130,10 +130,6 @@ export class CheckoutService {
     const valido = this.exigirToken(token);
     const tetos = this.tetos();
     await this.limitarPorIp('vitrine-checkout', MAX_POR_IP);
-    // Só Pix por enquanto (fatia 4a): o cartão espera o gateway real. Recusa antes dos outros
-    // tetos, da trava e de qualquer transação.
-    if (entrada.metodoPagamento !== 'pix') throw conflito({ motivo: 'metodo_indisponivel' });
-
     const carrinhoResumo = this.resumos.carrinho(valido);
     // O token anti-robô muda a cada tentativa: fora do resumo, a repetição com a mesma chave
     // devolve o mesmo pedido em vez de 422.
@@ -146,9 +142,12 @@ export class CheckoutService {
     const anterior = await repetir();
     if (anterior) return anterior;
     // Sem integração de pagamento ativa não há como cobrar: recusa antes de gastar os tetos e da
-    // trava (decisão 0008). A repetição de um pedido já criado passou acima.
-    if (!(await this.provedores.temAtivo(this.contexto.tenantIdObrigatorio()))) {
-      throw conflito({ motivo: 'pagamento_indisponivel' });
+    // trava (decisão 0008). A forma escolhida precisa estar entre as que a integração ativa aceita
+    // (etapa 5, fatia 4a). A repetição de um pedido já criado passou acima.
+    const metodos = await this.provedores.metodosAtivos(this.contexto.tenantIdObrigatorio());
+    if (!metodos) throw conflito({ motivo: 'pagamento_indisponivel' });
+    if (!metodos.includes(entrada.metodoPagamento)) {
+      throw conflito({ motivo: 'metodo_indisponivel' });
     }
     await tetos.porValor('vitrine-checkout-carrinho', valido, MAX_POR_CARRINHO);
     // O teto do CPF só conta pedidos criados: tentativas com o CPF de outra pessoa não a

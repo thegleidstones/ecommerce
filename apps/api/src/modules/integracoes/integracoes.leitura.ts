@@ -33,12 +33,18 @@ export class IntegracoesLeitura {
     @Inject(COFRE_SEGREDOS) private readonly cofre: CofreSegredos,
   ) {}
 
-  /** Provedor da integração ativa da categoria, sem decifrar nada (checkout), ou null. */
-  async provedorAtivo(tenantId: string, categoria: CategoriaIntegracao): Promise<string | null> {
+  /**
+   * Provedor e formas de pagamento aceitas da integração ativa da categoria, sem decifrar nada
+   * (checkout), ou null.
+   */
+  async provedorAtivo(
+    tenantId: string,
+    categoria: CategoriaIntegracao,
+  ): Promise<{ provedor: string; metodos: string[] } | null> {
     this.conferirLoja(tenantId);
     const [linha] = await this.banco.transacao((tx) =>
       tx
-        .select({ provedor: integracoesLoja.provedor })
+        .select({ provedor: integracoesLoja.provedor, metodos: integracoesLoja.metodos })
         .from(integracoesLoja)
         .where(
           and(
@@ -48,7 +54,7 @@ export class IntegracoesLeitura {
           ),
         ),
     );
-    return linha?.provedor ?? null;
+    return linha ?? null;
   }
 
   /** A integração ativa da categoria, ou null. */

@@ -34,6 +34,11 @@ export const integracoesLoja = pgTable(
     /** Só o fim da chave (reconhecer qual está guardada). Nunca o segredo. */
     credencialDica: text('credencial_dica'),
     ativa: boolean('ativa').notNull().default(false),
+    /** Formas de pagamento aceitas por esta integração (etapa 5, fatia 4a). */
+    metodos: text('metodos')
+      .array()
+      .notNull()
+      .default(sql`'{pix}'::text[]`),
     statusConexao: text('status_conexao').notNull().default('nao_testada'),
     /** Código normalizado da última falha do teste (ErroProvedorPagamento.codigo). */
     erroCodigo: text('erro_codigo'),
@@ -55,6 +60,11 @@ export const integracoesLoja = pgTable(
     check(
       'integracoes_loja_erro_coerente',
       sql`(${t.statusConexao} = 'falhou') = (${t.erroCodigo} is not null)`,
+    ),
+    check(
+      'integracoes_loja_metodos_validos',
+      // Na ordem de METODOS_PAGAMENTO, sem repetição nem nulo (a API grava sempre nessa ordem).
+      sql`${t.metodos}::text in ('{pix}', '{cartao}', '{pix,cartao}')`,
     ),
     check(
       'integracoes_loja_dica_curta',

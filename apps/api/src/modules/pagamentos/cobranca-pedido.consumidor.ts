@@ -1,5 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { pixCopiaColaSchema } from '@ecommerce/contratos';
+import {
+  type MetodoPagamento,
+  metodoPagamentoSchema,
+  pixCopiaColaSchema,
+  urlPagamentoSchema,
+} from '@ecommerce/contratos';
 import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
@@ -14,6 +19,7 @@ import {
   type ClienteCobranca,
   type CobrancaCriada,
   ErroProvedorPagamento,
+  type ProvedorPagamento,
 } from './provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
@@ -26,12 +32,29 @@ export const STATUS_PAGAMENTO_VIVO = ['pendente', 'aprovado'] as const;
  */
 export const FOLGA_PIX_MS = 3 * 60_000;
 
+/**
+ * Folga por método (etapa 5, fatia 4a). Cartão: nenhuma, porque o prazo no Asaas é só a data
+ * (`dueDate`); quem fecha a fatura no fim da reserva é a expiração, que cancela a cobrança.
+ */
+export const FOLGA_COBRANCA_MS: Record<MetodoPagamento, number> = {
+  pix: FOLGA_PIX_MS,
+  cartao: 0,
+};
+
+/**
+ * Margem mínima entre o pedido do consumidor e o fim da reserva, para qualquer método: cobre o
+ * tempo da chamada ao provedor e das repetições da fila. Com menos que isso, não cobra (revisão de
+ * segurança da 4a, M1: no cartão, sem folga, a fatura nasceria depois de o pedido expirar).
+ */
+export const MARGEM_MINIMA_COBRANCA_MS = 3 * 60_000;
+
 /** Cobrança a pedir ao provedor: a linha `pendente` já gravada, ainda sem id externo. */
 interface CobrancaAPedir {
   pagamentoId: string;
   /** Provedor gravado no pagamento: o ativo da loja quando a linha nasceu. */
   provedor: string;
   pedidoId: string;
+  metodo: MetodoPagamento;
   chaveIdempotencia: string;
   valorCentavos: number;
   expiraEm: Date;
@@ -40,13 +63,14 @@ interface CobrancaAPedir {
 }
 
 /**
- * Cria a cobrança Pix de um pedido novo (`pedido.criado`; fatia 4a, decisão 0006). Idempotente e
+ * Cria a cobrança (Pix, ou cartão pela fatura hospedada) de um pedido novo (`pedido.criado`; fatia 4a, decisão 0006). Idempotente e
  * guardado pelo estado: o mesmo evento em dois workers gera uma única cobrança (chave determinística
  * no provedor e índice de uma cobrança viva por pedido no banco).
  *   1. Numa transação, relê o pedido sob RLS e grava (ou reaproveita) o pagamento `pendente`, com o
  *      provedor da integração ativa da loja (decisão 0008). Sem integração ativa: não cobra.
  *   2. Fora de transação, pede a cobrança ao provedor (timeout e repetições com a fila `eventos`).
- *   3. Noutra transação, grava id externo, código Pix e prazo, e o evento `pagamento.criado`.
+ *   3. Noutra transação, grava id externo, código Pix ou página de pagamento e prazo, e o evento
+ *      `pagamento.criado`.
  * Erro não repetível do provedor vira UnrecoverableError (vai para `eventos-problema`).
  */
 @Injectable()
@@ -94,23 +118,11 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       criada = await provedor.criarCobranca({
         chaveIdempotencia: aPedir.chaveIdempotencia,
         valorCentavos: aPedir.valorCentavos,
-        metodo: 'pix',
+        metodo: aPedir.metodo,
         expiraEm: aPedir.expiraEm,
         cliente: aPedir.cliente,
       });
-      // O código vai para o banco e para a página: fora do formato, é erro do provedor.
-      if (!pixCopiaColaSchema.safeParse(criada.pixCopiaCola).success) {
-        throw new ErroProvedorPagamento('pix_invalido', 'Código Pix fora do formato.', false);
-      }
-      // Provedor real: o código precisa ser um BR Code válido (CRC e campos). Só o falso devolve o
-      // código fictício PIX-DE-TESTE-NAO-PAGAR.
-      if (provedor.nome !== 'falso' && !validarBrCode(criada.pixCopiaCola!)) {
-        throw new ErroProvedorPagamento(
-          'pix_invalido',
-          'Código Pix não é um BR Code válido.',
-          false,
-        );
-      }
+      conferirCobrancaCriada(aPedir.metodo, provedor.nome, criada);
     } catch (erro) {
       if (erro instanceof ErroProvedorPagamento && !erro.repetivel) {
         // Estado final: libera o lugar da cobrança viva e a página para de esperar o código.
@@ -122,7 +134,48 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       throw erro;
     }
 
-    await this.banco.transacao((tx) => this.gravarCobranca(tx, tenantId, aPedir, criada));
+    const desfecho = await this.banco.transacao((tx) =>
+      this.gravarCobranca(tx, tenantId, aPedir, criada),
+    );
+    if (desfecho === 'cancelar')
+      await this.cancelarFaturaTardia(tenantId, provedor, aPedir, criada);
+  }
+
+  /**
+   * Fatura de cartão que chegou depois de o pedido expirar (M1 da revisão da 4a): cancela no
+   * provedor, fora de transação. Cancelada: o pagamento passa a `cancelado`. Erro ou outro
+   * desfecho: fica `pendente` com o id externo, e a reconsulta da expiração tenta de novo.
+   */
+  private async cancelarFaturaTardia(
+    tenantId: string,
+    provedor: ProvedorPagamento,
+    aPedir: CobrancaAPedir,
+    criada: CobrancaCriada,
+  ): Promise<void> {
+    try {
+      if ((await provedor.cancelarCobranca(criada.idExterno)) !== 'cancelada') return;
+    } catch (erro) {
+      this.logger.warn(
+        {
+          pagamentoId: aPedir.pagamentoId,
+          erro: erro instanceof Error ? erro.name : 'desconhecido',
+        },
+        'fatura tardia não cancelada: fica para a reconsulta',
+      );
+      return;
+    }
+    await this.banco.transacao((tx) =>
+      tx
+        .update(pagamentos)
+        .set({ status: 'cancelado' })
+        .where(
+          and(
+            eq(pagamentos.tenantId, tenantId),
+            eq(pagamentos.id, aPedir.pagamentoId),
+            eq(pagamentos.status, 'pendente'),
+          ),
+        ),
+    );
   }
 
   /**
@@ -151,15 +204,18 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       this.logger.warn({ pedidoId }, 'pedido do evento não encontrado na loja');
       return null;
     }
-    if (
-      pedido.status !== 'aguardando_pagamento' ||
-      pedido.expiraEm.getTime() - FOLGA_PIX_MS <= Date.now()
-    ) {
+    const metodo = metodoPagamentoSchema.safeParse(pedido.metodo);
+    if (!metodo.success || pedido.totalCentavos <= 0) {
+      // Pedido de valor zero não tem o que cobrar.
+      this.logger.warn({ pedidoId }, 'pedido sem cobrança possível');
       return null;
     }
-    if (pedido.metodo !== 'pix' || pedido.totalCentavos <= 0) {
-      // Cartão espera o gateway real; pedido de valor zero não tem o que cobrar.
-      this.logger.warn({ pedidoId }, 'pedido sem cobrança Pix possível');
+    if (
+      pedido.status !== 'aguardando_pagamento' ||
+      pedido.expiraEm.getTime() -
+        Math.max(FOLGA_COBRANCA_MS[metodo.data], MARGEM_MINIMA_COBRANCA_MS) <=
+        Date.now()
+    ) {
       return null;
     }
 
@@ -174,7 +230,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         pedidoId,
         provedor: provedorAtivo,
         chaveIdempotencia: chaveCobranca(pedidoId),
-        metodo: 'pix',
+        metodo: metodo.data,
         valorCentavos: pedido.totalCentavos,
       })
       // Outro worker gravou primeiro (índice da cobrança viva ou chave): relê a dele.
@@ -217,18 +273,31 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       );
   }
 
-  /** Passo 3. Só quem grava o id externo grava o evento (e a chave do evento é única). */
+  /**
+   * Passo 3. Só quem grava o id externo grava o evento (e a chave do evento é única). Relê o pedido
+   * travado (a mesma ordem da expiração: pedido, depois pagamento). Cartão de pedido que não aguarda
+   * mais ou já venceu: grava o id externo sem a página e devolve `cancelar`.
+   */
   private async gravarCobranca(
     tx: Transacao,
     tenantId: string,
     aPedir: CobrancaAPedir,
     criada: CobrancaCriada,
-  ): Promise<void> {
+  ): Promise<'gravado' | 'cancelar' | null> {
+    const [pedido] = await tx
+      .select({ status: pedidos.status, expiraEm: pedidos.expiraEm })
+      .from(pedidos)
+      .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, aPedir.pedidoId)))
+      .for('update');
+    const aberto =
+      pedido?.status === 'aguardando_pagamento' && pedido.expiraEm.getTime() > Date.now();
+    const cancelar = aPedir.metodo === 'cartao' && !aberto;
     const [gravado] = await tx
       .update(pagamentos)
       .set({
         idExterno: criada.idExterno,
         pixCopiaCola: criada.pixCopiaCola,
+        urlPagamento: cancelar ? null : criada.urlPagamento,
         expiraEm: aPedir.expiraEm,
       })
       .where(
@@ -240,9 +309,9 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         ),
       )
       .returning({ id: pagamentos.id });
-    if (!gravado) return;
+    if (!gravado) return null;
 
-    // Sem dado pessoal nem código Pix no evento: só ids e valor.
+    // Sem dado pessoal, código Pix nem página de pagamento no evento: só ids, método e valor.
     await gravarEventoOutbox(tx, {
       tenantId,
       tipo: 'pagamento.criado',
@@ -250,27 +319,69 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
       dados: {
         pagamentoId: aPedir.pagamentoId,
         pedidoId: aPedir.pedidoId,
-        metodo: 'pix',
+        metodo: aPedir.metodo,
         valorCentavos: aPedir.valorCentavos,
       },
       chaveIdempotencia: `pagamento.criado:${aPedir.pagamentoId}`,
     });
+    return cancelar ? 'cancelar' : 'gravado';
+  }
+}
+
+/**
+ * O que o provedor devolveu vai para o banco e para a página: fora do formato, é erro dele (não
+ * repetível). Pix: código no formato e, no provedor real, BR Code válido (só o falso devolve o
+ * código fictício PIX-DE-TESTE-NAO-PAGAR). Cartão: sem código, e página https no formato do
+ * contrato (o adaptador já conferiu o host); só o falso não tem página.
+ */
+export function conferirCobrancaCriada(
+  metodo: MetodoPagamento,
+  nomeProvedor: string,
+  criada: CobrancaCriada,
+): void {
+  if (metodo === 'pix') {
+    if (
+      !pixCopiaColaSchema.safeParse(criada.pixCopiaCola).success ||
+      criada.urlPagamento !== null
+    ) {
+      throw new ErroProvedorPagamento('pix_invalido', 'Código Pix fora do formato.', false);
+    }
+    if (nomeProvedor !== 'falso' && !validarBrCode(criada.pixCopiaCola!)) {
+      throw new ErroProvedorPagamento('pix_invalido', 'Código Pix não é um BR Code válido.', false);
+    }
+    return;
+  }
+  const semPagina = criada.urlPagamento === null;
+  if (
+    criada.pixCopiaCola !== null ||
+    (semPagina && nomeProvedor !== 'falso') ||
+    (!semPagina && !urlPagamentoSchema.safeParse(criada.urlPagamento).success)
+  ) {
+    throw new ErroProvedorPagamento('fatura_invalida', 'Página de pagamento inválida.', false);
   }
 }
 
 function paraPedir(
-  pagamento: { id: string; provedor: string; chaveIdempotencia: string; valorCentavos: number },
+  pagamento: {
+    id: string;
+    provedor: string;
+    metodo: string;
+    chaveIdempotencia: string;
+    valorCentavos: number;
+  },
   pedidoId: string,
   pedido: { expiraEm: Date; clienteNome: string; clienteCpf: string; clienteEmail: string },
 ): CobrancaAPedir {
+  const metodo = metodoPagamentoSchema.parse(pagamento.metodo);
   return {
     pagamentoId: pagamento.id,
     provedor: pagamento.provedor,
     pedidoId,
+    metodo,
     chaveIdempotencia: pagamento.chaveIdempotencia,
     valorCentavos: pagamento.valorCentavos,
-    // O Pix vence antes da reserva (FOLGA_PIX_MS).
-    expiraEm: new Date(pedido.expiraEm.getTime() - FOLGA_PIX_MS),
+    // O Pix vence antes da reserva (FOLGA_COBRANCA_MS).
+    expiraEm: new Date(pedido.expiraEm.getTime() - FOLGA_COBRANCA_MS[metodo]),
     cliente: { nome: pedido.clienteNome, cpf: pedido.clienteCpf, email: pedido.clienteEmail },
   };
 }

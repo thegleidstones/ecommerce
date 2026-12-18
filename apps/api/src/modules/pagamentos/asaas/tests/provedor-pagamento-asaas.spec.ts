@@ -8,6 +8,7 @@ import { ClienteAsaas, TETO_RESPOSTA_ASAAS } from '../cliente-asaas.js';
 import {
   EVENTOS_WEBHOOK_ASAAS,
   ProvedorPagamentoAsaas,
+  urlFatura,
   type WebhookAsaas,
 } from '../provedor-pagamento-asaas.js';
 
@@ -18,6 +19,7 @@ const EMAIL = 'ana.souza@exemplo.com';
 const TOKEN = 'tK9_x2'.repeat(7) + 'z';
 const URL_WEBHOOK = `https://api.teste/webhooks/pagamentos/asaas/${LOJA}`;
 const SEM_WEBHOOK: WebhookAsaas = { url: null, token: TOKEN };
+const HOSTS_FATURA: ReadonlySet<string> = new Set(['sandbox.asaas.com', 'www.asaas.com']);
 
 let asaas: AsaasFalso;
 let logs: { dados: Record<string, unknown>; mensagem: string }[];
@@ -37,7 +39,7 @@ function provedor(chaveApi: string, timeoutMs = 2_000, webhook: WebhookAsaas = S
     versao: '1.2.3',
     log: { warn: (dados, mensagem) => logs.push({ dados, mensagem }) },
   });
-  return new ProvedorPagamentoAsaas(LOJA, cliente, webhook);
+  return new ProvedorPagamentoAsaas(LOJA, cliente, webhook, HOSTS_FATURA);
 }
 
 function novaCobranca(extra: Partial<NovaCobranca> = {}): NovaCobranca {
@@ -169,6 +171,107 @@ describe('ProvedorPagamentoAsaas: cobrança Pix', () => {
   });
 });
 
+describe('ProvedorPagamentoAsaas: cartão pela fatura hospedada (fatia 4a)', () => {
+  it('cria a cobrança CREDIT_CARD e devolve a fatura, sem código Pix nem QR', async () => {
+    const chave = asaas.novaConta();
+    const dados = novaCobranca({ metodo: 'cartao' });
+    const criada = await provedor(chave).criarCobranca(dados);
+    expect(criada.status).toBe('pendente');
+    expect(criada.pixCopiaCola).toBeNull();
+    expect(criada.urlPagamento).toMatch(/^https:\/\/sandbox\.asaas\.com\/i\/[0-9a-f]+$/);
+    const cobranca = asaas.conta(chave).cobrancas.get(criada.idExterno)!;
+    expect(cobranca).toMatchObject({ billingType: 'CREDIT_CARD', value: 129.9 });
+    expect(cobranca.description).not.toMatch(/Ana|5299/);
+    expect(criada.urlPagamento).toBe(cobranca.invoiceUrl);
+    const minhas = asaas.requisicoes.filter((r) => r.chave === chave);
+    expect(minhas.some((r) => r.caminho.endsWith('/pixQrCode'))).toBe(false);
+    // Repetir devolve a mesma fatura.
+    expect(await provedor(chave).criarCobranca(dados)).toEqual(criada);
+  });
+
+  it('fatura fora dos hosts do Asaas: resposta_invalida, e o endereço não vai ao log', async () => {
+    const chave = asaas.novaConta();
+    asaas.hostFatura = 'golpe.exemplo.com';
+    const erro = await erroDe(provedor(chave).criarCobranca(novaCobranca({ metodo: 'cartao' })));
+    expect(erro).toMatchObject({ codigo: 'resposta_invalida', repetivel: true });
+    expect(JSON.stringify(logs)).not.toContain('golpe');
+  });
+
+  it('a mesma chave com outra forma de pagamento: chave_reutilizada', async () => {
+    const chave = asaas.novaConta();
+    const dados = novaCobranca();
+    await provedor(chave).criarCobranca(dados);
+    const erro = await erroDe(provedor(chave).criarCobranca({ ...dados, metodo: 'cartao' }));
+    expect(erro).toMatchObject({ codigo: 'chave_reutilizada', repetivel: false });
+  });
+
+  it('cancelar: apaga a pendente; de novo, cancelada (idempotente); desconhecida, inexistente', async () => {
+    const chave = asaas.novaConta();
+    const p = provedor(chave);
+    const { idExterno } = await p.criarCobranca(novaCobranca({ metodo: 'cartao' }));
+    expect(await p.cancelarCobranca(idExterno)).toBe('cancelada');
+    expect(asaas.conta(chave).cobrancas.get(idExterno)!.deleted).toBe(true);
+    expect((await p.consultarCobranca(idExterno))?.status).toBe('cancelado');
+    expect(await p.cancelarCobranca(idExterno)).toBe('cancelada');
+    expect(await p.cancelarCobranca('pay_inexistente')).toBe('inexistente');
+    const antes = asaas.requisicoes.length;
+    expect(await p.cancelarCobranca('../customers')).toBe('inexistente');
+    expect(asaas.requisicoes.length).toBe(antes);
+  });
+
+  it('cancelar a já paga: ja_paga (o Asaas recusa e a consulta decide)', async () => {
+    const chave = asaas.novaConta();
+    const p = provedor(chave);
+    const { idExterno } = await p.criarCobranca(novaCobranca({ metodo: 'cartao' }));
+    asaas.mudarStatus(chave, idExterno, 'CONFIRMED');
+    expect(await p.cancelarCobranca(idExterno)).toBe('ja_paga');
+    expect(asaas.conta(chave).cobrancas.get(idExterno)!.deleted).toBe(false);
+  });
+
+  it('recusa com a cobrança ainda pendente: erro repetível (a fila tenta de novo)', async () => {
+    const chave = asaas.novaConta();
+    const p = provedor(chave);
+    const { idExterno } = await p.criarCobranca(novaCobranca({ metodo: 'cartao' }));
+    asaas.recusarRemocao = true;
+    expect(await erroDe(p.cancelarCobranca(idExterno))).toMatchObject({
+      codigo: 'cancelamento_recusado',
+      repetivel: true,
+    });
+    // Em análise de risco o Asaas também recusa.
+    asaas.mudarStatus(chave, idExterno, 'AWAITING_RISK_ANALYSIS');
+    expect(await erroDe(p.cancelarCobranca(idExterno))).toMatchObject({
+      codigo: 'cancelamento_recusado',
+    });
+    asaas.falhar(503);
+    expect(await erroDe(p.cancelarCobranca(idExterno))).toMatchObject({
+      codigo: 'provedor_indisponivel',
+    });
+  });
+
+  it('isolamento: a conta B não cancela a cobrança da conta A', async () => {
+    const chaveA = asaas.novaConta();
+    const { idExterno } = await provedor(chaveA).criarCobranca(novaCobranca({ metodo: 'cartao' }));
+    expect(await provedor(asaas.novaConta()).cancelarCobranca(idExterno)).toBe('inexistente');
+    expect(asaas.conta(chaveA).cobrancas.get(idExterno)!.deleted).toBe(false);
+  });
+});
+
+describe('urlFatura', () => {
+  const hosts = new Set(['www.asaas.com', 'sandbox.asaas.com']);
+  it('só https, host da lista, sem usuário nem porta, até 500 caracteres', () => {
+    expect(urlFatura('https://www.asaas.com/i/123', hosts)).toBe('https://www.asaas.com/i/123');
+    expect(urlFatura('https://sandbox.asaas.com/i/abc', hosts)).not.toBeNull();
+    expect(urlFatura('http://www.asaas.com/i/123', hosts)).toBeNull();
+    expect(urlFatura('https://www.asaas.com.golpe.com/i/1', hosts)).toBeNull();
+    expect(urlFatura('https://user@www.asaas.com/i/1', hosts)).toBeNull();
+    expect(urlFatura('https://www.asaas.com:8443/i/1', hosts)).toBeNull();
+    expect(urlFatura(`https://www.asaas.com/i/${'a'.repeat(490)}`, hosts)).toBeNull();
+    expect(urlFatura('javascript:alert(1)', hosts)).toBeNull();
+    expect(urlFatura(null, hosts)).toBeNull();
+    expect(urlFatura('', hosts)).toBeNull();
+  });
+});
+
 describe('ProvedorPagamentoAsaas: erros normalizados (sem CPF, corpo nem mensagem do Asaas)', () => {
   it.each([
     [401, 'credenciais_invalidas', false],
@@ -232,7 +335,7 @@ describe('ProvedorPagamentoAsaas: erros normalizados (sem CPF, corpo nem mensage
     });
     logs = [];
     const erro = await erroDe(
-      new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK).testarConexao(),
+      new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK, HOSTS_FATURA).testarConexao(),
     );
     expect(erro).toMatchObject({ codigo: 'provedor_indisponivel', repetivel: true });
   });
@@ -453,7 +556,7 @@ describe('ProvedorPagamentoAsaas: validarWebhook (fatia 3c)', () => {
       versao: 'x',
       log: { warn: () => undefined },
     });
-    const comLog = new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK, {
+    const comLog = new ProvedorPagamentoAsaas(LOJA, cliente, SEM_WEBHOOK, HOSTS_FATURA, {
       warn: (dados, mensagem) => registros.push({ dados, mensagem }),
     });
     comLog.validarWebhook({ 'asaas-access-token': 'errado'.repeat(8) }, corpo(valido));

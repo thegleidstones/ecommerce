@@ -1,13 +1,14 @@
-# Asaas (pagamento Pix)
+# Asaas (Pix e cartão pela fatura hospedada)
 
-Adaptador de `ProvedorPagamento` para o Asaas (`apps/api/src/modules/pagamentos/asaas/`), feito na etapa 5, fatias 3b (adaptador) e 3c (webhook). Decisões em `docs/decisoes/0008-integracoes-pagamentos.md` (seções "Adaptador Asaas" e "Webhook do Asaas"). Documentação oficial conferida em 17/12/2026 em docs.asaas.com.
+Adaptador de `ProvedorPagamento` para o Asaas (`apps/api/src/modules/pagamentos/asaas/`), feito na etapa 5, fatias 3b (adaptador), 3c (webhook) e 4a (cartão pela fatura hospedada). Decisões em `docs/decisoes/0008-integracoes-pagamentos.md` (seções "Adaptador Asaas", "Webhook do Asaas" e "Cartão pela fatura hospedada"). Documentação oficial conferida em 17/12/2026 em docs.asaas.com.
 
-> **Situação:** só Pix, com webhook (3c). Vale em produção como qualquer provedor (o ambiente `sandbox` só onde os adaptadores falsos valem). A confirmação consulta sempre a cobrança no Asaas: chega pelo webhook e, se ele se perder, pela consulta que a expiração faz antes de expirar o pedido.
+> **Situação:** Pix e cartão à vista pela fatura hospedada (4a), com webhook (3c). O cartão é digitado na página do Asaas (`invoiceUrl`): nenhum dado de cartão passa pela plataforma (escopo PCI SAQ-A). Vale em produção como qualquer provedor (o ambiente `sandbox` só onde os adaptadores falsos valem). A confirmação consulta sempre a cobrança no Asaas: chega pelo webhook e, se ele se perder, pela consulta que a expiração faz antes de expirar o pedido.
 
 ## Como conectar
 1. No Asaas do lojista: Integrações > Chaves de API. A chave do sandbox (conta em sandbox.asaas.com) só vale no ambiente `sandbox`; a de produção, só em `producao`.
 2. No painel, em Integrações > Asaas: escolher o ambiente e colar a chave (`PUT /painel/integracoes/pagamento/asaas` com `{ ambiente, credenciais: { chaveApi } }`). Só o dono.
 3. Testar e ativar. O teste (no worker) confere a chave e cria ou atualiza o webhook da loja na conta do Asaas (ver "Webhook").
+4. Formas de pagamento aceitas (padrão: só Pix): `PUT /painel/integracoes/pagamento/asaas/metodos` com `{ metodos: ["pix", "cartao"] }`. Só o dono; não exige novo teste. **A conta do Asaas precisa ter cartão de crédito liberado**: sem isso a criação da cobrança volta 400 (`requisicao_recusada`), o pagamento é cancelado e o pedido expira.
 
 O que fica guardado (cifrado, contexto `integracao:<loja>:pagamento:asaas`): `{ chaveApi, tokenWebhook }`. O `tokenWebhook` é gerado pela API em todo `PUT` (32 bytes, base64url) e vai ao Asaas como `authToken` do webhook no teste seguinte. A resposta traz só a dica (`…` e os 4 últimos caracteres da chave). A chave e o token nunca aparecem em resposta, evento, auditoria ou log.
 
@@ -18,6 +19,7 @@ O que fica guardado (cifrado, contexto `integracao:<loja>:pagamento:asaas`): `{ 
 | `ASAAS_URL_PRODUCAO` | `https://api.asaas.com/v3` | Integrações com `ambiente = producao`. |
 | `ASAAS_TIMEOUT_MS` | `10000` | Tempo máximo de cada chamada (estourou: `provedor_indisponivel`, a fila repete). |
 | `API_URL_PUBLICA` | (nenhum) | Endereço público da API, sem barra no fim. A URL do webhook é `<API_URL_PUBLICA>/webhooks/pagamentos/asaas/<loja>`. Obrigatória e https em produção (http só no compose local, onde os falsos valem). Fora de produção, sem ela o teste só confere a chave (`GET /webhooks?limit=1`) e não cria o webhook. |
+| `ASAAS_HOSTS_FATURA` | `www.asaas.com,sandbox.asaas.com` | Hosts aceitos na `invoiceUrl` da cobrança com cartão. Fora deles, `resposta_invalida` (a fila repete): a loja nunca manda o comprador para outro endereço. **A conferir no sandbox** (o host das faturas de produção e do sandbox não está escrito na doc da API; os exemplos usam `www.asaas.com/i/...`). |
 | `IPS_WEBHOOK_ASAAS` | IPs de produção da doc | IPs de onde o Asaas envia webhooks, separados por vírgula. As falhas vindas deles contam só no teto da loja, nunca no balde global (ver "Limites e IPs"). |
 
 Em produção as duas URLs precisam ser https, e o ambiente `sandbox` só vale onde os adaptadores falsos valem (no sandbox qualquer um confirma uma cobrança sem dinheiro): o `PUT` responde 400 `ambiente_indisponivel`. Os testes apontam as duas URLs para o servidor falso.
@@ -28,8 +30,10 @@ Em produção as duas URLs precisam ser https, e o ambiente `sandbox` só vale o
 | Teste de conexão | `GET /webhooks?limit=100`, depois `PUT /webhooks/{id}` ou `POST /webhooks` | Acha o webhook pela URL da loja e o atualiza; sem ele, cria (ou `webhooks_esgotados` se a conta já tem 10). Sem `API_URL_PUBLICA`: só `GET /webhooks?limit=1`. |
 | Cobrança existente | `GET /payments?externalReference=<chave>` | Idempotência: o Asaas não tem cabeçalho próprio. A primeira não apagada com a mesma referência é reaproveitada. |
 | Cliente | `GET /customers?cpfCnpj=<cpf>` e, se não houver, `POST /customers` | Só `name`, `cpfCnpj` e `notificationDisabled: true` (o Asaas não manda e-mail nem SMS ao comprador; sem notificações, o e-mail não vai). Reaproveita só cliente não apagado e com notificações desligadas (um criado à mão pelo lojista não). A API do Asaas aceita duplicados, por isso a busca antes. |
-| Nova cobrança | `POST /payments` | `billingType: PIX`, `value` em reais, `dueDate` = data do fim do Pix em `America/Sao_Paulo`, `externalReference` = chave de idempotência (UUID), `description` fixa sem dado pessoal. |
-| Código Pix | `GET /payments/{id}/pixQrCode` | O `payload` precisa ser um BR Code válido (`validarBrCode`). |
+| Nova cobrança | `POST /payments` | `billingType: PIX` ou `CREDIT_CARD` (cartão, à vista, sem `installmentCount`), `value` em reais, `dueDate` = data do fim do Pix em `America/Sao_Paulo`, `externalReference` = chave de idempotência (UUID), `description` fixa sem dado pessoal. |
+| Código Pix | `GET /payments/{id}/pixQrCode` | Só no Pix. O `payload` precisa ser um BR Code válido (`validarBrCode`). |
+| Fatura do cartão | `invoiceUrl` da cobrança | Só no cartão: https, sem usuário nem porta, host em `ASAAS_HOSTS_FATURA`, até 500 caracteres. Mesma chave com outro `billingType`: `chave_reutilizada`. |
+| Cancelamento | `DELETE /payments/{id}` | Só na expiração do cartão (o `dueDate` é só a data: sem cancelar, a fatura seguiria pagável até o fim do dia). Cancelada só com `deleted: true` na resposta. 404 ou 400 (paga, em análise de risco): consulta de novo; desconhecida, `inexistente` (o pagamento fica pendente para a reconsulta); paga, `ja_paga` (a expiração confirma); apagada ou estornada, `cancelada`; ainda pendente, `cancelamento_recusado` repetível. |
 | Consulta | `GET /payments/{id}` | 404: desconhecida. Só conta como nossa se a `externalReference` for UUID, e a confirmação exige que seja a chave do pagamento. |
 
 Cabeçalhos: `access_token` (a chave), `User-Agent: ecommerce-plataforma/<APP_VERSION>`, `Content-Type: application/json`. Sem redirecionamento; corpo da resposta até 256 KB.
@@ -76,7 +80,9 @@ Todo erro vira `ErroProvedorPagamento` sem `cause`, sem corpo, sem a URL com con
 | 5xx, timeout, falha de rede | `provedor_indisponivel` | sim |
 | 400 ou 422 | `requisicao_recusada` | não |
 | Resposta fora do formato, QR inválido | `resposta_invalida` | sim |
-| Mesma chave com outro valor | `chave_reutilizada` | não |
+| Mesma chave com outro valor ou outra forma | `chave_reutilizada` | não |
+| Fatura (`invoiceUrl`) ausente ou fora dos hosts | `resposta_invalida` | sim |
+| `DELETE` recusado com a cobrança pendente | `cancelamento_recusado` | sim |
 
 Não repetível na cobrança: o pagamento é cancelado e o job vai para `eventos-problema` (`provedor_pagamento:<código>`). Repetível: a fila tenta de novo com espera crescente. No log: método, caminho sem consulta, status e o `errors[].code` do Asaas (só se for um identificador `^[a-z0-9_]{1,64}$`).
 
@@ -89,13 +95,14 @@ Não repetível na cobrança: o pagamento é cancelado e o job vai para `eventos
 - Webhook recusado: o log leva só o motivo (`token` ou `corpo`, com os nomes dos campos fora do formato).
 
 ## Testes
-- Servidor falso: `apps/api/test/apoio/asaas-falso.ts` (`node:http` na porta 0, uma conta por chave, webhooks com o `authToken` guardado e até 10 por conta, alavancas de falha, atraso, QR inválido e cobrança apagada; `eventoWebhook` monta o corpo de um evento).
+- Servidor falso: `apps/api/test/apoio/asaas-falso.ts` (`node:http` na porta 0, uma conta por chave, webhooks com o `authToken` guardado e até 10 por conta, cobranças Pix e cartão com `invoiceUrl`, `DELETE` que recusa a paga ou em análise, alavancas de falha, atraso, QR inválido, cobrança apagada, host da fatura, remoção recusada e pagamento no meio da remoção; `eventoWebhook` monta o corpo de um evento).
 - Unitários: `apps/api/src/modules/pagamentos/asaas/tests/`.
 - e2e: `apps/api/test/pagamentos/asaas.e2e.spec.ts`.
-- Manual opcional no sandbox: ver "Webhook" (túnel). Sem túnel, conectar, testar e ativar; fazer um pedido Pix pela loja, ver o QR, pagar pelo painel do sandbox e esperar a expiração confirmar o pedido.
+- Manual opcional no sandbox: ver "Webhook" (túnel). Sem túnel, conectar, testar e ativar; fazer um pedido Pix pela loja, ver o QR, pagar pelo painel do sandbox e esperar a expiração confirmar o pedido. Cartão: aceitar `cartao` na integração, fazer o pedido, abrir a `invoiceUrl` e pagar com o cartão de teste do Asaas; conferir também o host da fatura (`ASAAS_HOSTS_FATURA`).
 
 ## Pendências
 - E-mail do webhook: confirmar no sandbox se o Asaas cria o webhook sem `email` (ver "Webhook").
 - IPs do sandbox: a doc não os lista; se o teste manual mostrar falhas barradas pelo balde global, acrescentá-los a `IPS_WEBHOOK_ASAAS` só onde o sandbox vale.
-- Conciliação: apagar a cobrança no Asaas quando o pedido expira; apagar a sobra se duas entregas simultâneas criarem duas cobranças; estorno.
-- Cartão (tokenização no script do Asaas) depois do Pix.
+- Conciliação: apagar a cobrança Pix no Asaas quando o pedido expira (o cartão já é apagado na expiração desde a 4a); apagar a sobra se duas entregas simultâneas criarem duas cobranças; estorno.
+- Cartão: parcelamento (`installmentCount`), checkout transparente (descartado por ora: o Asaas não tokeniza no navegador e a doc recomenda SAQ-D) e `callback.successUrl` da fatura (volta à loja depois de pagar). A doc exige que o domínio do `successUrl` esteja cadastrado na conta do lojista (Minha Conta > Informações): dúvida sobre como fazer isso com o subdomínio de cada loja; sem o callback, o comprador volta à página do pedido pela aba que ficou aberta (a 4b abre a fatura em nova aba).
+- Cartão em análise de risco (`AWAITING_RISK_ANALYSIS`): o Asaas recusa o `DELETE`; a expiração repete até 1 h depois do prazo e então expira sem cancelar. Se o cartão for aprovado depois, o pagamento tardio trata (nova reserva ou `sem_saldo`).

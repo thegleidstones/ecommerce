@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { chaveCobranca, uuidV5 } from '../chave-cobranca.js';
 import { cobrancaFalsaDaChave, PREFIXO_PIX_FALSO } from '../provedor-pagamento-falso.js';
+import { conferirCobrancaCriada, FOLGA_COBRANCA_MS } from '../cobranca-pedido.consumidor.js';
+import { ErroProvedorPagamento } from '../provedor-pagamento.js';
 
 const LOJA_A = '0a000000-0000-4000-8000-00000000000a';
 const LOJA_B = '0b000000-0000-4000-8000-00000000000b';
@@ -51,5 +53,65 @@ describe('provedor falso: cobrança derivada da chave', () => {
     expect(idExterno).toMatch(/^falso_[0-9a-f-]{36}$/);
     expect(pixCopiaCola.startsWith(PREFIXO_PIX_FALSO)).toBe(true);
     expect(pixCopiaCola).not.toContain(LOJA_A);
+  });
+});
+
+describe('conferirCobrancaCriada (etapa 5, fatia 4a)', () => {
+  const base = { idExterno: 'pay_1', status: 'pendente' as const };
+  const BR_CODE_FALSO = `${PREFIXO_PIX_FALSO}.falso_x.7000`;
+  const codigo = (fn: () => void) => {
+    try {
+      fn();
+      return null;
+    } catch (erro) {
+      expect(erro).toBeInstanceOf(ErroProvedorPagamento);
+      expect((erro as ErroProvedorPagamento).repetivel).toBe(false);
+      return (erro as ErroProvedorPagamento).codigo;
+    }
+  };
+
+  it('Pix: código no formato e sem página; no provedor real, BR Code válido', () => {
+    const pix = { ...base, pixCopiaCola: BR_CODE_FALSO, urlPagamento: null };
+    expect(codigo(() => conferirCobrancaCriada('pix', 'falso', pix))).toBeNull();
+    expect(codigo(() => conferirCobrancaCriada('pix', 'asaas', pix))).toBe('pix_invalido');
+    expect(
+      codigo(() =>
+        conferirCobrancaCriada('pix', 'falso', {
+          ...pix,
+          urlPagamento: 'https://www.asaas.com/i/1',
+        }),
+      ),
+    ).toBe('pix_invalido');
+    expect(
+      codigo(() => conferirCobrancaCriada('pix', 'falso', { ...pix, pixCopiaCola: null })),
+    ).toBe('pix_invalido');
+  });
+
+  it('cartão: sem código; página https no provedor real; o falso fica sem página', () => {
+    const cartao = { ...base, pixCopiaCola: null, urlPagamento: 'https://www.asaas.com/i/1' };
+    expect(codigo(() => conferirCobrancaCriada('cartao', 'asaas', cartao))).toBeNull();
+    expect(
+      codigo(() => conferirCobrancaCriada('cartao', 'falso', { ...cartao, urlPagamento: null })),
+    ).toBeNull();
+    expect(
+      codigo(() => conferirCobrancaCriada('cartao', 'asaas', { ...cartao, urlPagamento: null })),
+    ).toBe('fatura_invalida');
+    expect(
+      codigo(() =>
+        conferirCobrancaCriada('cartao', 'asaas', {
+          ...cartao,
+          urlPagamento: 'http://www.asaas.com/i/1',
+        }),
+      ),
+    ).toBe('fatura_invalida');
+    expect(
+      codigo(() =>
+        conferirCobrancaCriada('cartao', 'asaas', { ...cartao, pixCopiaCola: BR_CODE_FALSO }),
+      ),
+    ).toBe('fatura_invalida');
+  });
+
+  it('folga da cobrança: Pix 3 min antes da reserva; cartão nenhuma (a expiração cancela)', () => {
+    expect(FOLGA_COBRANCA_MS).toEqual({ pix: 3 * 60_000, cartao: 0 });
   });
 });

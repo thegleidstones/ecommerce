@@ -19,7 +19,7 @@ export interface OpcoesClienteAsaas {
   fetch?: typeof fetch;
 }
 
-type Metodo = 'GET' | 'POST' | 'PUT';
+type Metodo = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 interface Requisicao {
   consulta?: Readonly<Record<string, string>>;
@@ -70,6 +70,11 @@ export class ClienteAsaas {
   ): Promise<T | null>;
   get<T>(caminho: string, schema: z.ZodType<T>, requisicao: Requisicao = {}): Promise<T | null> {
     return this.requisitar('GET', caminho, schema, requisicao);
+  }
+
+  /** DELETE sem corpo; 404 devolve null (o recurso não existe nesta conta). */
+  delete<T>(caminho: string, schema: z.ZodType<T>): Promise<T | null> {
+    return this.requisitar('DELETE', caminho, schema, { aceita404: true });
   }
 
   post<T>(caminho: string, corpo: unknown, schema: z.ZodType<T>): Promise<T> {

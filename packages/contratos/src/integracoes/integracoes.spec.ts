@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkoutConflitoSchema } from '../pedidos/checkout.js';
 import {
+  alterarMetodosIntegracaoSchema,
   conectarIntegracaoCorpoSchema,
   conectarIntegracaoSchema,
   erroCodigoIntegracaoSchema,
@@ -74,6 +75,25 @@ describe('resposta da integração', () => {
     expect(valido('Chave_Invalida')).toBe(false);
     expect(valido('<script>')).toBe(false);
     expect(integracaoRespostaSchema.shape.erroCodigo.safeParse(null).success).toBe(true);
+  });
+});
+
+describe('formas de pagamento da integração', () => {
+  it('PUT dos métodos: só a lista, com ao menos um', () => {
+    expect(alterarMetodosIntegracaoSchema.safeParse({ metodos: ['pix', 'cartao'] }).success).toBe(
+      true,
+    );
+    expect(alterarMetodosIntegracaoSchema.safeParse({ metodos: [] }).success).toBe(false);
+    expect(alterarMetodosIntegracaoSchema.safeParse({}).success).toBe(false);
+    expect(
+      alterarMetodosIntegracaoSchema.safeParse({ metodos: ['pix'], provedor: 'asaas' }).success,
+    ).toBe(false);
+  });
+
+  it('a resposta traz os métodos aceitos e os suportados', () => {
+    expect(Object.keys(integracaoRespostaSchema.shape)).toEqual(
+      expect.arrayContaining(['metodos', 'metodosSuportados']),
+    );
   });
 });
 

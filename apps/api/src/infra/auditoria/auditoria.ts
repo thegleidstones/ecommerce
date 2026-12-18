@@ -24,6 +24,8 @@ const CHAVES_PERMITIDAS = new Set([
   'categoria',
   'provedor',
   'ambiente',
+  // Formas de pagamento aceitas da integração (etapa 5, fatia 4a): só os nomes dos métodos.
+  'metodos',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

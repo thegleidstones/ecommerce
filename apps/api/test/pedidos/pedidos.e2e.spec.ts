@@ -165,13 +165,13 @@ describe('pedidos: criação', () => {
     expect(JSON.stringify(evs[0]!.dados)).not.toMatch(/52998224725|ana@exemplo|Ana Souza/);
   });
 
-  it('cartão reserva por 15 minutos', async () => {
+  it('cartão reserva por 30 minutos (página externa do provedor; etapa 5, fatia 4a)', async () => {
     const v = await variacaoComSaldo(A, 1);
     const agora = new Date();
     const pedido = await naLojaTx(A, (tx) =>
       servico.criar(tx, novoPedido(A, [{ variacaoId: v, quantidade: 1 }], 'cartao'), agora),
     );
-    expect(new Date(pedido.expiraEm).getTime() - agora.getTime()).toBe(15 * 60_000);
+    expect(new Date(pedido.expiraEm).getTime() - agora.getTime()).toBe(30 * 60_000);
   });
 
   it('sem saldo para um item: lista as variações em falta e desfaz tudo', async () => {

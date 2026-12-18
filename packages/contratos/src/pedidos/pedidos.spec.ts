@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { checkoutConflitoSchema, checkoutEntradaSchema } from './checkout.js';
 import {
+  metodosPagamentoIntegracaoSchema,
+  VALIDADE_RESERVA_MIN,
   pagamentoPedidoSchema,
   pedidoRespostaSchema,
   simulacaoPagamentoConflitoSchema,
@@ -125,6 +127,7 @@ describe('contrato do pedido: pagamento', () => {
       status: 'pendente',
       pixCopiaCola: '00020126TESTE',
       expiraEm: '2026-12-17T12:30:00.000Z',
+      urlPagamento: null,
       simulavel: true,
     };
     expect(pedidoRespostaSchema.safeParse({ ...pedido, pagamento: comPix }).success).toBe(true);
@@ -133,6 +136,7 @@ describe('contrato do pedido: pagamento', () => {
         status: 'pendente',
         pixCopiaCola: null,
         expiraEm: null,
+        urlPagamento: null,
         simulavel: false,
       }).success,
     ).toBe(true);
@@ -145,6 +149,7 @@ describe('contrato do pedido: pagamento', () => {
         status: 'pendente',
         pixCopiaCola,
         expiraEm: null,
+        urlPagamento: null,
         simulavel: false,
       }).success;
     expect(com('x'.repeat(512))).toBe(true);
@@ -159,14 +164,47 @@ describe('contrato do pedido: pagamento', () => {
       status: 'pendente',
       pixCopiaCola: null,
       expiraEm: null,
+      urlPagamento: null,
       simulavel: false,
       idExterno: 'falso_123',
     });
     expect(r).not.toHaveProperty('idExterno');
   });
 
+  it('urlPagamento: obrigatória, https de até 500 caracteres, ou null', () => {
+    const com = (urlPagamento: unknown) =>
+      pagamentoPedidoSchema.safeParse({
+        status: 'pendente',
+        pixCopiaCola: null,
+        expiraEm: null,
+        urlPagamento,
+        simulavel: false,
+      }).success;
+    expect(com(null)).toBe(true);
+    expect(com('https://www.asaas.com/i/123456')).toBe(true);
+    expect(com(`https://www.asaas.com/i/${'a'.repeat(470)}`)).toBe(true);
+    expect(com(`https://www.asaas.com/i/${'a'.repeat(480)}`)).toBe(false);
+    expect(com('http://www.asaas.com/i/123456')).toBe(false);
+    expect(com('javascript:alert(1)')).toBe(false);
+    expect(com(undefined)).toBe(false);
+  });
+
+  it('formas de pagamento da integração: ao menos uma, sem repetir', () => {
+    const valido = (metodos: unknown) =>
+      metodosPagamentoIntegracaoSchema.safeParse(metodos).success;
+    expect(valido(['pix'])).toBe(true);
+    expect(valido(['pix', 'cartao'])).toBe(true);
+    expect(valido([])).toBe(false);
+    expect(valido(['pix', 'pix'])).toBe(false);
+    expect(valido(['boleto'])).toBe(false);
+  });
+
+  it('reserva do cartão vale 30 min (página externa do provedor)', () => {
+    expect(VALIDADE_RESERVA_MIN.cartao).toBe(30);
+  });
+
   it('simulavel é obrigatório e booleano', () => {
-    const base = { status: 'pendente', pixCopiaCola: null, expiraEm: null };
+    const base = { status: 'pendente', pixCopiaCola: null, expiraEm: null, urlPagamento: null };
     expect(pagamentoPedidoSchema.safeParse(base).success).toBe(false);
     expect(pagamentoPedidoSchema.safeParse({ ...base, simulavel: 'sim' }).success).toBe(false);
     expect(pagamentoPedidoSchema.safeParse({ ...base, simulavel: true }).success).toBe(true);

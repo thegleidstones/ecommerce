@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Post, Put } from '@nestjs/common';
 import {
+  alterarMetodosIntegracaoSchema,
   conectarIntegracaoCorpoSchema,
   provedorPagamentoSchema,
+  type AlterarMetodosIntegracao,
   type ConectarIntegracaoCorpo,
   type IntegracaoResposta,
   type ListaIntegracoesResposta,
@@ -35,6 +37,17 @@ export class IntegracoesController {
     @Body(new ValidacaoZod(conectarIntegracaoCorpoSchema)) corpo: ConectarIntegracaoCorpo,
   ): Promise<IntegracaoResposta> {
     return this.integracoes.conectar(provedor, corpo);
+  }
+
+  /** Formas de pagamento aceitas (etapa 5, fatia 4a). Não exige novo teste. */
+  @Put('pagamento/:provedor/metodos')
+  @AcessoLojista('integracoes.gerir')
+  @Header('Cache-Control', 'no-store')
+  alterarMetodos(
+    @Param('provedor', provedorParametro) provedor: string,
+    @Body(new ValidacaoZod(alterarMetodosIntegracaoSchema)) corpo: AlterarMetodosIntegracao,
+  ): Promise<IntegracaoResposta> {
+    return this.integracoes.alterarMetodos(provedor, corpo);
   }
 
   /** 202: o teste roda no worker; o resultado aparece no GET. */

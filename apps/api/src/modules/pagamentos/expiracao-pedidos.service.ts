@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { pagamentos, pedidos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
@@ -9,6 +9,7 @@ import {
   ConfirmacaoPagamentoService,
   type DesfechoConfirmacao,
 } from './confirmacao-pagamento.service.js';
+import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js';
 
 /** Por quanto tempo depois do prazo a expiração espera o provedor responder (ver expirarPedido). */
 export const LIMITE_SEM_CONSULTA_MS = 60 * 60_000;
@@ -30,6 +31,7 @@ export class ExpiracaoPedidosService {
     private readonly contexto: ContextoRequisicao,
     private readonly pedidos: PedidosService,
     private readonly confirmacao: ConfirmacaoPagamentoService,
+    private readonly provedores: ResolvedorProvedorPagamento,
   ) {}
 
   /**
@@ -39,9 +41,15 @@ export class ExpiracaoPedidosService {
    *      dela, ativo ou não; sem integração com ele, expira sem consulta). Erro sobe e a fila
    *      repete: não expira sem saber, até
    *      LIMITE_SEM_CONSULTA_MS depois do prazo (aí expira, e a reconsulta cuida do resto).
+   *   2b. Cartão (etapa 5, fatia 4a): a fatura do provedor vale até o fim do dia (o prazo lá é só a
+   *      data), então, ainda pendente, cancela a cobrança no provedor, também fora de transação e com
+   *      o mesmo limite de erro. Já paga: confirma de novo (o pedido fica pago).
    *   3. Numa transação, trava o pedido e, se ainda aguarda e venceu, passa a `expirado` (libera as
-   *      reservas, grava `pedido.expirado`). O pagamento fica `pendente`: o Pix ainda pode ser pago,
-   *      e o pagamento tardio reserva de novo (ConfirmacaoPagamentoService).
+   *      reservas, grava `pedido.expirado`). O pagamento Pix fica `pendente`: ainda pode ser pago,
+   *      e o pagamento tardio reserva de novo (ConfirmacaoPagamentoService). O de cartão cancelado no
+   *      provedor passa a `cancelado`. `inexistente` (o provedor não a conhece, por exemplo depois de
+   *      trocar a chave da conta) não prova que a fatura morreu: o pagamento fica `pendente` para a
+   *      reconsulta (M2 da revisão da 4a).
    */
   async expirarPedido(pedidoId: string): Promise<DesfechoExpiracao> {
     const tenantId = this.contexto.tenantIdObrigatorio();
@@ -53,8 +61,10 @@ export class ExpiracaoPedidosService {
       if (!pedido) return null;
       const [pagamento] = await tx
         .select({
+          id: pagamentos.id,
           status: pagamentos.status,
           provedor: pagamentos.provedor,
+          metodo: pagamentos.metodo,
           idExterno: pagamentos.idExterno,
         })
         .from(pagamentos)
@@ -72,9 +82,21 @@ export class ExpiracaoPedidosService {
     if (!estado || !vencido(estado.pedido)) return 'ignorado';
 
     const { pagamento } = estado;
+    let canceladaNoProvedor = false;
     if (pagamento?.status === 'pendente' && pagamento.idExterno) {
       try {
-        await this.confirmacao.confirmarCobranca(tenantId, pagamento.provedor, pagamento.idExterno);
+        const desfecho = await this.confirmacao.confirmarCobranca(
+          tenantId,
+          pagamento.provedor,
+          pagamento.idExterno,
+        );
+        if (desfecho === 'ignorado' && pagamento.metodo === 'cartao') {
+          canceladaNoProvedor = await this.cancelarFatura(
+            tenantId,
+            pagamento.provedor,
+            pagamento.idExterno,
+          );
+        }
       } catch (erro) {
         // Até 1 h depois do prazo, erro na confirmação sobe e a fila repete. Depois disso, expira
         // assim mesmo: um pedido que falha sempre não prende a reserva nem a varredura, e o
@@ -97,13 +119,54 @@ export class ExpiracaoPedidosService {
       if (pedido.status === 'pago') return 'pago';
       if (!vencido(pedido)) return 'ignorado';
       await this.pedidos.transicionar(tx, tenantId, pedidoId, 'expirado');
+      if (canceladaNoProvedor && pagamento) {
+        // A fatura não aceita mais pagamento: a reconsulta não precisa mais olhar para ela.
+        await tx
+          .update(pagamentos)
+          .set({ status: 'cancelado' })
+          .where(
+            and(
+              eq(pagamentos.tenantId, tenantId),
+              eq(pagamentos.id, pagamento.id),
+              eq(pagamentos.status, 'pendente'),
+              isNotNull(pagamentos.idExterno),
+            ),
+          );
+      }
       return 'expirado';
     });
   }
 
   /**
+   * Cancela a fatura do cartão no provedor (fora de transação). true só se o provedor a cancelou.
+   * Já paga: confirma de novo e devolve false (o pedido fica pago pela confirmação, ou expira e o
+   * pagamento segue o caminho tardio). `inexistente` ou sem integração com o provedor: false (o
+   * pagamento fica `pendente`; a reconsulta cuida do resto).
+   */
+  private async cancelarFatura(
+    tenantId: string,
+    nomeProvedor: string,
+    idExterno: string,
+  ): Promise<boolean> {
+    const provedor = await this.provedores.daLoja(tenantId, nomeProvedor);
+    if (!provedor) return false;
+    const desfecho = await provedor.cancelarCobranca(idExterno);
+    if (desfecho === 'ja_paga') {
+      await this.confirmacao.confirmarCobranca(tenantId, nomeProvedor, idExterno);
+      return false;
+    }
+    if (desfecho === 'inexistente') {
+      this.logger.warn({ provedor: nomeProvedor }, 'fatura do cartão desconhecida no provedor');
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Reconsulta a cobrança `pendente` de um pedido já expirado (webhook perdido depois da
-   * expiração). Paga: o caminho tardio reserva de novo ou registra `sem_saldo`.
+   * expiração). Paga: o caminho tardio reserva de novo ou registra `sem_saldo`. Cartão ainda
+   * pendente (fatura criada depois de o pedido expirar, ou cancelamento que falhou): cancela no
+   * provedor e, cancelada, o pagamento passa a `cancelado` (M1 da revisão da 4a).
    */
   async reconsultarCobranca(pagamentoId: string): Promise<DesfechoConfirmacao> {
     const tenantId = this.contexto.tenantIdObrigatorio();
@@ -112,6 +175,7 @@ export class ExpiracaoPedidosService {
         .select({
           status: pagamentos.status,
           provedor: pagamentos.provedor,
+          metodo: pagamentos.metodo,
           idExterno: pagamentos.idExterno,
         })
         .from(pagamentos)
@@ -125,6 +189,24 @@ export class ExpiracaoPedidosService {
       pagamento.provedor,
       pagamento.idExterno,
     );
+    if (
+      desfecho === 'ignorado' &&
+      pagamento.metodo === 'cartao' &&
+      (await this.cancelarFatura(tenantId, pagamento.provedor, pagamento.idExterno))
+    ) {
+      await this.banco.transacao((tx) =>
+        tx
+          .update(pagamentos)
+          .set({ status: 'cancelado' })
+          .where(
+            and(
+              eq(pagamentos.tenantId, tenantId),
+              eq(pagamentos.id, pagamentoId),
+              eq(pagamentos.status, 'pendente'),
+            ),
+          ),
+      );
+    }
     return desfecho === 'sem_provedor' ? 'ignorado' : desfecho;
   }
 }

@@ -1,5 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { AmbienteIntegracao, ProvedorPagamentoNome } from '@ecommerce/contratos';
+import type {
+  AmbienteIntegracao,
+  MetodoPagamento,
+  ProvedorPagamentoNome,
+} from '@ecommerce/contratos';
 import type { IntegracaoParaAdaptador } from '../integracoes/integracoes.leitura.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 
@@ -13,6 +17,8 @@ export interface FabricaProvedorPagamento {
   readonly disponivel: boolean;
   /** O provedor não exige credencial (o falso). */
   readonly semCredenciais: boolean;
+  /** Formas de pagamento que o adaptador sabe cobrar (etapa 5, fatia 4a). */
+  readonly metodosSuportados: readonly MetodoPagamento[];
   /**
    * O que guardar (cifrado) das credenciais já validadas pelo contrato, e a dica para o lojista.
    * Sem o método: guarda como vieram, sem dica.
@@ -63,6 +69,11 @@ export class FabricasPagamento {
   /** O IP (já normalizado) é de onde o provedor envia webhooks. */
   ipDoProvedor(nome: string, ip: string | null): boolean {
     return ip !== null && (this.porNome.get(nome)?.ipsWebhook?.has(ip) ?? false);
+  }
+
+  /** Formas que o provedor sabe cobrar (vazio se o provedor não existe). */
+  metodosSuportados(nome: string): readonly MetodoPagamento[] {
+    return this.porNome.get(nome)?.metodosSuportados ?? [];
   }
 
   /** O provedor não exige credencial (vale mesmo fora do ambiente em que está disponível). */

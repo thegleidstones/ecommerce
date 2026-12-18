@@ -33,7 +33,9 @@ function pedido(mudancas: Partial<PedidoResposta> = {}): PedidoResposta {
 }
 
 const comPix = (expiraEm = '2026-12-17T12:27:00.000Z', simulavel = false) =>
-  pedido({ pagamento: { status: 'pendente', pixCopiaCola: PIX, expiraEm, simulavel } });
+  pedido({
+    pagamento: { status: 'pendente', pixCopiaCola: PIX, expiraEm, urlPagamento: null, simulavel },
+  });
 
 describe('estadoPix', () => {
   it('mostra o código no prazo do pagamento', () => {
@@ -64,7 +66,13 @@ describe('estadoPix', () => {
     expect(
       estadoPix(
         pedido({
-          pagamento: { status: 'pendente', pixCopiaCola: null, expiraEm: null, simulavel: false },
+          pagamento: {
+            status: 'pendente',
+            pixCopiaCola: null,
+            expiraEm: null,
+            urlPagamento: null,
+            simulavel: false,
+          },
         }),
         AGORA,
       ),
@@ -75,7 +83,13 @@ describe('estadoPix', () => {
     expect(
       estadoPix(
         pedido({
-          pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null, simulavel: false },
+          pagamento: {
+            status: 'cancelado',
+            pixCopiaCola: null,
+            expiraEm: null,
+            urlPagamento: null,
+            simulavel: false,
+          },
         }),
         AGORA,
       ),
@@ -101,7 +115,13 @@ describe('segundosAteAtualizar', () => {
     expect(
       segundosAteAtualizar(
         pedido({
-          pagamento: { status: 'cancelado', pixCopiaCola: null, expiraEm: null, simulavel: false },
+          pagamento: {
+            status: 'cancelado',
+            pixCopiaCola: null,
+            expiraEm: null,
+            urlPagamento: null,
+            simulavel: false,
+          },
         }),
         AGORA,
       ),

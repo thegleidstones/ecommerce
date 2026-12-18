@@ -39,6 +39,7 @@ type ConfiguracaoAsaas = Pick<
   | 'ASAAS_URL_SANDBOX'
   | 'ASAAS_URL_PRODUCAO'
   | 'ASAAS_TIMEOUT_MS'
+  | 'ASAAS_HOSTS_FATURA'
   | 'APP_VERSION'
 >;
 
@@ -53,15 +54,19 @@ type ConfiguracaoAsaas = Pick<
 export class FabricaPagamentoAsaas implements FabricaProvedorPagamento {
   readonly nome = 'asaas' as const;
   readonly semCredenciais = false;
+  /** Pix e cartão pela fatura hospedada (`invoiceUrl`; etapa 5, fatia 4a). */
+  readonly metodosSuportados = ['pix', 'cartao'] as const;
   readonly disponivel = true;
   /** IPs oficiais do Asaas, já normalizados como os dos tetos (rede /64 no IPv6). */
   readonly ipsWebhook: ReadonlySet<string>;
   private readonly sandboxPermitido: boolean;
   private readonly log = new Logger('ClienteAsaas');
+  private readonly hostsFatura: ReadonlySet<string>;
 
   constructor(@Inject(CONFIGURACAO) private readonly config: ConfiguracaoAsaas) {
     this.sandboxPermitido = adaptadoresFalsosPermitidos(config);
     this.ipsWebhook = new Set(config.IPS_WEBHOOK_ASAAS.map(redeDoIp));
+    this.hostsFatura = new Set(config.ASAAS_HOSTS_FATURA);
   }
 
   ambientePermitido(ambiente: AmbienteIntegracao): boolean {
@@ -99,6 +104,7 @@ export class FabricaPagamentoAsaas implements FabricaProvedorPagamento {
         url: base ? `${base}/webhooks/pagamentos/asaas/${integracao.tenantId}` : null,
         token: credenciais.data.tokenWebhook,
       },
+      this.hostsFatura,
       log,
     );
   }

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
+  checkoutConflitoSchema,
   integracaoRespostaSchema,
   listaIntegracoesRespostaSchema,
   pedidoRespostaSchema,
@@ -181,7 +182,12 @@ function vitrine(
 }
 
 /** Pedido Pix criado pelo checkout da vitrine (sem a cobrança, que é do worker). */
-async function pedidoPix(loja: LojaTeste, cpf = novoCpf()) {
+function pedidoPix(loja: LojaTeste, cpf = novoCpf()) {
+  return pedidoCom(loja, 'pix', cpf);
+}
+
+/** Resposta crua do checkout (para conferir recusas). */
+async function checkout(loja: LojaTeste, metodoPagamento: 'pix' | 'cartao', cpf = novoCpf()) {
   const produto = await pedir('POST', '/painel/produtos', loja, {
     nome: `Asaas ${randomUUID().slice(0, 8)}`,
     status: 'ativo',
@@ -210,13 +216,39 @@ async function pedidoPix(loja: LojaTeste, cpf = novoCpf()) {
         cidade: 'São Paulo',
         uf: 'SP',
       },
-      metodoPagamento: 'pix',
+      metodoPagamento,
       totalEsperadoCentavos: TOTAL,
     },
     { token, chave: randomUUID() },
   );
+  return { resposta, token };
+}
+
+async function pedidoCom(loja: LojaTeste, metodo: 'pix' | 'cartao', cpf = novoCpf()) {
+  const { resposta, token } = await checkout(loja, metodo, cpf);
   expect(resposta.statusCode, resposta.body).toBe(201);
-  return { pedido: pedidoRespostaSchema.parse(resposta.json()), cpf };
+  return { pedido: pedidoRespostaSchema.parse(resposta.json()), cpf, token };
+}
+
+/** O pedido como a loja o lê (GET /vitrine/pedidos/:id com o token do carrinho). */
+async function lerPedido(loja: LojaTeste, pedidoId: string, token: string) {
+  const caminho = `/vitrine/pedidos/${pedidoId}`;
+  const resposta = await app.inject({
+    method: 'GET',
+    url: caminho,
+    headers: comoVitrine(hostDaLoja(loja.subdominio), 'GET', caminho, {
+      carrinho: token,
+      ip: ipAleatorio(),
+    }),
+  });
+  expect(resposta.statusCode, resposta.body).toBe(200);
+  return pedidoRespostaSchema.parse(resposta.json());
+}
+
+/** Formas de pagamento aceitas pela integração do Asaas na loja. */
+async function aceitar(loja: LojaTeste, metodos: ('pix' | 'cartao')[]) {
+  const resposta = await pedir('PUT', `${ASAAS}/metodos`, loja, { metodos });
+  expect(resposta.statusCode, resposta.body).toBe(200);
 }
 
 /** Entrega `pedido.criado` ao consumidor da cobrança, como o despachante. */
@@ -236,10 +268,11 @@ const pagamentosDo = (loja: LojaTeste, pedidoId: string) =>
     status: string;
     id_externo: string | null;
     pix_copia_cola: string | null;
+    url_pagamento: string | null;
     provedor: string;
   }>(
     loja.id,
-    'select status, id_externo, pix_copia_cola, provedor from pagamentos where pedido_id = $1 order by created_at',
+    'select status, id_externo, pix_copia_cola, url_pagamento, provedor from pagamentos where pedido_id = $1 order by created_at',
     [pedidoId],
   );
 
@@ -288,7 +321,7 @@ beforeAll(async () => {
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedor);
   const pedidos = app.get(PedidosService, { strict: false });
   confirmacao = new ConfirmacaoPagamentoService(banco, pedidos, resolvedor);
-  expiracao = new ExpiracaoPedidosService(banco, contexto, pedidos, confirmacao);
+  expiracao = new ExpiracaoPedidosService(banco, contexto, pedidos, confirmacao, resolvedor);
 });
 
 afterEach(() => asaas.limparAlavancas());
@@ -787,5 +820,160 @@ describe('Asaas: isolamento entre lojas', () => {
     const [pagamento] = await pagamentosDo(B, pedido.id);
     const daA = await comoJob(A.id, () => resolvedor.daLoja(A.id, 'asaas'));
     expect(await daA!.consultarCobranca(pagamento!.id_externo!)).toBeNull();
+  });
+});
+
+describe('Asaas: cartão pela fatura hospedada (fatia 4a)', () => {
+  it('cartão não aceito pela integração: 409 metodo_indisponivel, sem pedido', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { resposta } = await checkout(loja, 'cartao');
+    expect(resposta.statusCode, resposta.body).toBe(409);
+    expect(checkoutConflitoSchema.parse(resposta.json()).motivo).toBe('metodo_indisponivel');
+    expect(await consultar(loja.id, 'select 1 from pedidos')).toHaveLength(0);
+  });
+
+  it('checkout com cartão: cobrança CREDIT_CARD e a fatura na resposta do pedido, sem código Pix', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['pix', 'cartao']);
+    const { pedido, token } = await pedidoCom(loja, 'cartao');
+    expect(pedido).toMatchObject({ metodoPagamento: 'cartao', pagamento: null });
+    await cobrar(loja, pedido.id);
+
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    expect(pagamento).toMatchObject({
+      status: 'pendente',
+      provedor: 'asaas',
+      pix_copia_cola: null,
+    });
+    const cobranca = asaas.conta(loja.chave).cobrancas.get(pagamento!.id_externo!)!;
+    expect(cobranca).toMatchObject({ billingType: 'CREDIT_CARD', value: TOTAL / 100 });
+    expect(pagamento!.url_pagamento).toBe(cobranca.invoiceUrl);
+
+    const lido = await lerPedido(loja, pedido.id, token);
+    expect(lido.pagamento).toMatchObject({
+      status: 'pendente',
+      pixCopiaCola: null,
+      urlPagamento: cobranca.invoiceUrl,
+      simulavel: false,
+      // Sem folga no cartão: a cobrança vale até o fim da reserva (a expiração a cancela).
+      expiraEm: pedido.expiraEm,
+    });
+    // O evento não leva a página de pagamento.
+    const eventos = await consultar<{ dados: Record<string, unknown> }>(
+      loja.id,
+      "select dados from outbox_eventos where tipo = 'pagamento.criado'",
+    );
+    expect(eventos.map((e) => e.dados)).toEqual([
+      expect.objectContaining({ metodo: 'cartao', valorCentavos: TOTAL }),
+    ]);
+    expect(JSON.stringify(eventos)).not.toContain('asaas.com');
+  });
+
+  it('fatura com host fora do Asaas: não grava a página (a fila repete)', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['cartao']);
+    const { pedido } = await pedidoCom(loja, 'cartao');
+    asaas.hostFatura = 'golpe.exemplo.com';
+    await expect(cobrar(loja, pedido.id)).rejects.toMatchObject({ codigo: 'resposta_invalida' });
+    expect(await pagamentosDo(loja, pedido.id)).toMatchObject([
+      { status: 'pendente', id_externo: null, url_pagamento: null },
+    ]);
+  });
+
+  it('webhook PAYMENT_CONFIRMED: o pedido com cartão é confirmado', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['cartao']);
+    const { pedido } = await pedidoCom(loja, 'cartao');
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo!, 'CONFIRMED');
+
+    const resposta = await webhook(
+      loja.id,
+      eventoWebhook(pagamento!.id_externo!, 'PAYMENT_CONFIRMED'),
+      webhookDaConta(loja).authToken!,
+      IP_ASAAS,
+    );
+    expect(resposta.statusCode, resposta.body).toBe(200);
+    expect(await confirmarNotificados(loja)).toBe(1);
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('aprovado');
+  });
+
+  it('expiração: cancela a fatura no Asaas e o pagamento fica cancelado', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['cartao']);
+    const { pedido, token } = await pedidoCom(loja, 'cartao');
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('expirado');
+    expect(asaas.conta(loja.chave).cobrancas.get(pagamento!.id_externo!)!.deleted).toBe(true);
+    // A fatura some da resposta do pedido encerrado.
+    expect((await lerPedido(loja, pedido.id, token)).pagamento?.urlPagamento).toBeNull();
+    expect(await statusPedido(loja, pedido.id)).toBe('expirado');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('cancelado');
+    // Repetir não chama o Asaas de novo.
+    const antes = asaas.requisicoes.length;
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('ignorado');
+    expect(asaas.requisicoes.length).toBe(antes);
+  });
+
+  it('expiração com a fatura paga no meio (o Asaas recusa apagar): confirma o pedido', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['cartao']);
+    const { pedido } = await pedidoCom(loja, 'cartao');
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.pagarNaRemocao = true;
+
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('pago');
+    expect(asaas.conta(loja.chave).cobrancas.get(pagamento!.id_externo!)!.deleted).toBe(false);
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('aprovado');
+  });
+
+  it('expiração com o Asaas recusando apagar a pendente: não expira (a fila repete)', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    await aceitar(loja, ['cartao']);
+    const { pedido } = await pedidoCom(loja, 'cartao');
+    await cobrar(loja, pedido.id);
+    asaas.recusarRemocao = true;
+
+    await expect(expirarDepoisDoPrazo(loja, pedido.id)).rejects.toMatchObject({
+      codigo: 'cancelamento_recusado',
+    });
+    expect(await statusPedido(loja, pedido.id)).toBe('aguardando_pagamento');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('pendente');
+  });
+
+  it('isolamento: o cartão aceito na A não vale na B, e a fatura da A não aparece na B', async () => {
+    const a = await novaLoja();
+    const b = await novaLoja();
+    await ligarAsaas(a);
+    await ligarAsaas(b);
+    await aceitar(a, ['pix', 'cartao']);
+    const { pedido } = await pedidoCom(a, 'cartao');
+    await cobrar(a, pedido.id);
+
+    const { resposta } = await checkout(b, 'cartao');
+    expect(checkoutConflitoSchema.parse(resposta.json()).motivo).toBe('metodo_indisponivel');
+    const daB = listaIntegracoesRespostaSchema.parse(
+      (await pedir('GET', '/painel/integracoes', b)).json(),
+    );
+    expect(daB.integracoes[0]!.metodos).toEqual(['pix']);
+    // Com a loja B na transação, o pagamento (e a fatura) da A não aparece.
+    expect(
+      await consultar(b.id, 'select url_pagamento from pagamentos where pedido_id = $1', [
+        pedido.id,
+      ]),
+    ).toHaveLength(0);
+    expect(asaas.conta(b.chave).cobrancas.size).toBe(0);
   });
 });

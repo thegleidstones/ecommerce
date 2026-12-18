@@ -62,7 +62,13 @@ beforeAll(() => {
   pedidosService = new PedidosService(new EstoqueService(banco, contexto));
   provedor = new ProvedorPagamentoFalso(banco, contexto, { CHAVE_HMAC: process.env.CHAVE_HMAC });
   confirmacao = new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(provedor));
-  expiracao = new ExpiracaoPedidosService(banco, contexto, pedidosService, confirmacao);
+  expiracao = new ExpiracaoPedidosService(
+    banco,
+    contexto,
+    pedidosService,
+    confirmacao,
+    resolvedorCom(provedor),
+  );
   varredor = new VarredorPedidos(poolApp);
 });
 afterAll(() => poolApp.end());
@@ -159,13 +165,18 @@ async function criarPedido(
  * Cobrança Pix pendente no falso e no banco. (O consumidor de pedido.criado não cobra pedido perto
  * de vencer; aqui o pedido já nasce vencido.)
  */
-async function cobrar(tenantId: string, pedidoId: string, valorCentavos: number) {
+async function cobrar(
+  tenantId: string,
+  pedidoId: string,
+  valorCentavos: number,
+  metodo: 'pix' | 'cartao' = 'pix',
+) {
   const chave = chaveCobranca(pedidoId);
   const criada = await comoJob(tenantId, () =>
     provedor.criarCobranca({
       chaveIdempotencia: chave,
       valorCentavos,
-      metodo: 'pix',
+      metodo,
       expiraEm: new Date(),
       cliente: { nome: 'Ana Souza', cpf: '52998224725', email: 'ana@exemplo.com' },
     }),
@@ -178,7 +189,7 @@ async function cobrar(tenantId: string, pedidoId: string, valorCentavos: number)
         pedidoId,
         provedor: 'falso',
         chaveIdempotencia: chave,
-        metodo: 'pix',
+        metodo,
         valorCentavos,
         idExterno: criada.idExterno,
         pixCopiaCola: criada.pixCopiaCola,
@@ -278,6 +289,65 @@ describe('expiração de pedidos', () => {
     expect(await statusPagamento(A, pagamentoId)).toBe('pendente');
   });
 
+  it('cartão vencido com cobrança pendente: cancela no provedor, expira e o pagamento fica cancelado', async () => {
+    const { pedido } = await criarPedido(A, { vencido: true });
+    const { idExterno, pagamentoId } = await cobrar(A, pedido.id, pedido.totalCentavos, 'cartao');
+
+    expect(await expirar(A, pedido.id)).toBe('expirado');
+    expect(await statusPagamento(A, pagamentoId)).toBe('cancelado');
+    const [falsa] = await consultar<{ status: string }>(
+      A,
+      'select status from cobrancas_falsas where id_externo = $1',
+      [idExterno],
+    );
+    expect(falsa!.status).toBe('cancelado');
+    // A fatura cancelada não pode mais ser paga.
+    expect(await pagarNoProvedor(A, idExterno)).toBe(false);
+  });
+
+  it('cartão vencido já pago no provedor: confirma, não cancela', async () => {
+    const { pedido } = await criarPedido(A, { vencido: true });
+    const { idExterno, pagamentoId } = await cobrar(A, pedido.id, pedido.totalCentavos, 'cartao');
+    expect(await pagarNoProvedor(A, idExterno)).toBe(true);
+
+    expect(await expirar(A, pedido.id)).toBe('pago');
+    expect(await statusPagamento(A, pagamentoId)).toBe('aprovado');
+  });
+
+  it('reconsulta de cartão pendente de pedido já expirado: cancela a fatura (M1 da revisão da 4a)', async () => {
+    const { pedido } = await criarPedido(A, { vencido: true });
+    const { idExterno, pagamentoId } = await cobrar(A, pedido.id, pedido.totalCentavos, 'cartao');
+    // Expirado sem cancelar (a fatura chegou depois, ou o cancelamento falhou).
+    await naLojaTx(A, (tx) => pedidosService.transicionar(tx, A, pedido.id, 'expirado'));
+
+    expect(await reconsultar(A, pagamentoId)).toBe('ignorado');
+    expect(await statusPagamento(A, pagamentoId)).toBe('cancelado');
+    expect(await pagarNoProvedor(A, idExterno)).toBe(false);
+  });
+
+  it('cartão com a fatura desconhecida no provedor: expira, mas o pagamento fica pendente (M2)', async () => {
+    const { pedido } = await criarPedido(A, { vencido: true });
+    const { pagamentoId } = await cobrar(A, pedido.id, pedido.totalCentavos, 'cartao');
+    const semFatura: ProvedorPagamento = {
+      nome: 'falso',
+      criarCobranca: () => Promise.reject(new Error('não usado')),
+      consultarCobranca: () => Promise.resolve(null),
+      cancelarCobranca: () => Promise.resolve('inexistente' as const),
+      validarWebhook: () => null,
+      testarConexao: () => Promise.resolve(),
+      estornar: () => Promise.resolve(),
+    };
+    const servico = new ExpiracaoPedidosService(
+      banco,
+      contexto,
+      pedidosService,
+      new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(semFatura)),
+      resolvedorCom(semFatura),
+    );
+    expect(await expirar(A, pedido.id, servico)).toBe('expirado');
+    expect(await statusPagamento(A, pagamentoId)).toBe('pendente');
+  });
+
   it('provedor com erro: não expira (a fila repete)', async () => {
     const { pedido, variacaoId } = await criarPedido(A, { vencido: true });
     await cobrar(A, pedido.id, pedido.totalCentavos);
@@ -289,12 +359,14 @@ describe('expiração de pedidos', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
+      cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
       new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
+      resolvedorCom(foraDoAr),
     );
 
     await expect(expirar(A, pedido.id, semProvedor)).rejects.toBeInstanceOf(ErroProvedorPagamento);
@@ -314,12 +386,14 @@ describe('expiração de pedidos', () => {
       validarWebhook: () => null,
       testarConexao: () => Promise.resolve(),
       estornar: () => Promise.resolve(),
+      cancelarCobranca: () => Promise.resolve('inexistente' as const),
     };
     const semProvedor = new ExpiracaoPedidosService(
       banco,
       contexto,
       pedidosService,
       new ConfirmacaoPagamentoService(banco, pedidosService, resolvedorCom(foraDoAr)),
+      resolvedorCom(foraDoAr),
     );
 
     expect(await expirar(A, pedido.id, semProvedor)).toBe('expirado');

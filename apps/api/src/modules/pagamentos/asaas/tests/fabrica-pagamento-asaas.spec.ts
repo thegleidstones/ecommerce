@@ -13,6 +13,7 @@ const config = {
   ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
   ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
   ASAAS_TIMEOUT_MS: 1_000,
+  ASAAS_HOSTS_FATURA: ['sandbox.asaas.com'],
   APP_VERSION: 'teste',
 };
 

@@ -126,6 +126,14 @@ export const configuracaoSchema = z.object({
    */
   ASAAS_URL_SANDBOX: z.url({ protocol: /^https?$/ }).default('https://api-sandbox.asaas.com/v3'),
   ASAAS_URL_PRODUCAO: z.url({ protocol: /^https?$/ }).default('https://api.asaas.com/v3'),
+  /**
+   * Hosts aceitos na página de pagamento (`invoiceUrl`) que o Asaas devolve na cobrança com cartão
+   * (etapa 5, fatia 4a). Fora deles, a resposta é tratada como inválida: a loja nunca manda o
+   * comprador para um endereço que não seja do Asaas. Padrão: produção e sandbox.
+   */
+  ASAAS_HOSTS_FATURA: listaSeparadaPorVirgula
+    .pipe(z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/)).min(1))
+    .default(['www.asaas.com', 'sandbox.asaas.com']),
   /** Tempo máximo de cada chamada ao Asaas; estourou, a fila repete (provedor_indisponivel). */
   ASAAS_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(10_000),
   /**

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { metodoPagamentoSchema, metodosPagamentoIntegracaoSchema } from '../pedidos/pedidos.js';
 
 /*
  * Integrações por loja (etapa 5, fatia 1; decisão 0008). Cada loja liga o próprio provedor, com as
@@ -60,6 +61,15 @@ export const conectarIntegracaoCorpoSchema = z
   .default({});
 export type ConectarIntegracaoCorpo = z.infer<typeof conectarIntegracaoCorpoSchema>;
 
+/**
+ * PUT /painel/integracoes/pagamento/:provedor/metodos (etapa 5, fatia 4a): as formas de pagamento
+ * aceitas. Cada uma precisa ser suportada pelo provedor (senão, 400). Não exige novo teste.
+ */
+export const alterarMetodosIntegracaoSchema = z.strictObject({
+  metodos: metodosPagamentoIntegracaoSchema,
+});
+export type AlterarMetodosIntegracao = z.infer<typeof alterarMetodosIntegracaoSchema>;
+
 /** Código normalizado de falha: minúsculas, dígitos e sublinhado (ex.: `credenciais_ilegiveis`). */
 export const erroCodigoIntegracaoSchema = z.string().regex(/^[a-z0-9_]{1,64}$/);
 
@@ -73,6 +83,10 @@ export const integracaoRespostaSchema = z.object({
   /** Só o fim da chave (ex.: "…a1b2"), para o lojista reconhecer qual está guardada. */
   credencialDica: z.string().nullable(),
   ativa: z.boolean(),
+  /** Formas de pagamento que a loja aceita por esta integração (etapa 5, fatia 4a). */
+  metodos: metodosPagamentoIntegracaoSchema,
+  /** Formas que o provedor suporta (o que a tela deixa marcar). */
+  metodosSuportados: z.array(metodoPagamentoSchema),
   statusConexao: statusConexaoSchema,
   /**
    * Código normalizado da última falha do teste (nunca a resposta crua do provedor). A tela mostra

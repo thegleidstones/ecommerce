@@ -27,8 +27,17 @@ function integracao(extra: Partial<IntegracaoParaAdaptador> = {}): IntegracaoPar
   };
 }
 
-function fabricaFalso(disponivel: boolean): FabricaProvedorPagamento {
-  return { nome: 'falso', disponivel, semCredenciais: true, montar: () => adaptador };
+function fabricaFalso(
+  disponivel: boolean,
+  metodosSuportados: FabricaProvedorPagamento['metodosSuportados'] = ['pix', 'cartao'],
+): FabricaProvedorPagamento {
+  return {
+    nome: 'falso',
+    disponivel,
+    semCredenciais: true,
+    metodosSuportados,
+    montar: () => adaptador,
+  };
 }
 
 function montar(
@@ -36,14 +45,20 @@ function montar(
     ativa?: IntegracaoParaAdaptador | null;
     doProvedor?: IntegracaoParaAdaptador | null;
     ilegivel?: boolean;
+    metodos?: string[];
   },
   disponivel = true,
+  suportados?: FabricaProvedorPagamento['metodosSuportados'],
 ) {
   const chamadas: string[] = [];
   const falsa = {
     provedorAtivo: (tenantId: string) => {
       chamadas.push(`provedorAtivo:${tenantId}`);
-      return Promise.resolve(leitura.ativa?.provedor ?? null);
+      return Promise.resolve(
+        leitura.ativa
+          ? { provedor: leitura.ativa.provedor, metodos: leitura.metodos ?? ['pix'] }
+          : null,
+      );
     },
     ativa: (tenantId: string) => {
       chamadas.push(`ativa:${tenantId}`);
@@ -57,7 +72,7 @@ function montar(
   } as unknown as IntegracoesLeitura;
   const resolvedor = new ResolvedorProvedorPagamento(
     falsa,
-    new FabricasPagamento([fabricaFalso(disponivel)]),
+    new FabricasPagamento([fabricaFalso(disponivel, suportados)]),
   );
   return { resolvedor, chamadas };
 }
@@ -81,12 +96,21 @@ describe('ResolvedorProvedorPagamento', () => {
     expect(await resolvedor.daLoja(LOJA, 'falso')).toBeNull();
   });
 
-  it('temAtivo não decifra (só lê o nome do provedor) e respeita a disponibilidade', async () => {
+  it('metodosAtivos não decifra (só lê provedor e métodos) e respeita a disponibilidade', async () => {
     const comAtiva = montar({ ativa: integracao() });
-    expect(await comAtiva.resolvedor.temAtivo(LOJA)).toBe(true);
+    expect(await comAtiva.resolvedor.metodosAtivos(LOJA)).toEqual(['pix']);
     expect(comAtiva.chamadas).toEqual([`provedorAtivo:${LOJA}`]);
-    expect(await montar({}).resolvedor.temAtivo(LOJA)).toBe(false);
-    expect(await montar({ ativa: integracao() }, false).resolvedor.temAtivo(LOJA)).toBe(false);
+    expect(await montar({}).resolvedor.metodosAtivos(LOJA)).toBeNull();
+    expect(await montar({ ativa: integracao() }, false).resolvedor.metodosAtivos(LOJA)).toBeNull();
+  });
+
+  it('metodosAtivos: os marcados na integração que o provedor sabe cobrar', async () => {
+    const ambos = montar({ ativa: integracao(), metodos: ['pix', 'cartao'] });
+    expect(await ambos.resolvedor.metodosAtivos(LOJA)).toEqual(['pix', 'cartao']);
+    const soPix = montar({ ativa: integracao(), metodos: ['pix', 'cartao'] }, true, ['pix']);
+    expect(await soPix.resolvedor.metodosAtivos(LOJA)).toEqual(['pix']);
+    const nenhum = montar({ ativa: integracao(), metodos: ['cartao'] }, true, ['pix']);
+    expect(await nenhum.resolvedor.metodosAtivos(LOJA)).toEqual([]);
   });
 
   it('credencial ilegível conta como sem integração (sem 500)', async () => {
@@ -129,6 +153,7 @@ describe('FabricasPagamento', () => {
         ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
         ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
         ASAAS_TIMEOUT_MS: 1_000,
+        ASAAS_HOSTS_FATURA: ['sandbox.asaas.com'],
         APP_VERSION: 'teste',
       }),
     ]);
@@ -155,6 +180,7 @@ describe('ResolvedorProvedorPagamento com o Asaas', () => {
           ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
           ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
           ASAAS_TIMEOUT_MS: 1_000,
+          ASAAS_HOSTS_FATURA: ['sandbox.asaas.com'],
           APP_VERSION: 'teste',
         }),
       ]),
