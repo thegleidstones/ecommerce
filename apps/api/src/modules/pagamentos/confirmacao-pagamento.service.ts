@@ -272,6 +272,7 @@ export class ConfirmacaoPagamentoService {
         status: 'aprovado',
         divergencia: sql`coalesce(${pagamentos.divergencia}, ${motivo})`,
         divergenteEm: sql`coalesce(${pagamentos.divergenteEm}, now())`,
+        valorRecebidoCentavos: sql`coalesce(${pagamentos.valorRecebidoCentavos}, ${valorPagoCentavos}::integer)`,
       })
       .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.id, pagamento.id)));
     await gravarEventoOutbox(tx, {

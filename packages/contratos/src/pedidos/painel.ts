@@ -88,6 +88,11 @@ export const pagamentoPainelSchema = z.object({
   atualizadoEm: z.iso.datetime(),
   /** O dinheiro entrou e o pedido não pôde ser pago: precisa voltar ao comprador (fatia 5a). */
   divergencia: motivoDivergenciaSchema.nullable(),
+  /**
+   * Quanto o comprador realmente pagou (etapa 5, fatia 5b). Só com divergência; no motivo `valor`
+   * difere de `valorCentavos`, e é este o valor que o estorno devolve.
+   */
+  valorRecebidoCentavos: z.int().min(0).nullable(),
   estorno: estornoPainelSchema.nullable(),
   /**
    * Calculado pela API: divergente, sem estorno em andamento ou concluído, e com o provedor do

@@ -305,7 +305,8 @@ export class EstornoPagamentoService {
           provedor: pagamentos.provedor,
           idExterno: pagamentos.idExterno,
           chaveIdempotencia: pagamentos.chaveIdempotencia,
-          valorCentavos: pagamentos.valorCentavos,
+          // O estorno é total, do que o provedor recebeu (fatia 5b).
+          valorCentavos: sql<number>`coalesce(${pagamentos.valorRecebidoCentavos}, ${pagamentos.valorCentavos})`,
           estornoEstado: pagamentos.estornoEstado,
           estornoSolicitadoEm: pagamentos.estornoSolicitadoEm,
           marca: sql<string | null>`${pagamentos.estornoSolicitadoEm}::text`,

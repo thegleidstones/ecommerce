@@ -40,6 +40,7 @@ const COLUNAS_PAGAMENTO = {
   expiraEm: pagamentos.expiraEm,
   atualizadoEm: pagamentos.updatedAt,
   divergencia: pagamentos.divergencia,
+  valorRecebidoCentavos: pagamentos.valorRecebidoCentavos,
   estornoEstado: pagamentos.estornoEstado,
   estornoSolicitadoEm: pagamentos.estornoSolicitadoEm,
   estornoErroCodigo: pagamentos.estornoErroCodigo,
@@ -55,6 +56,7 @@ interface LinhaPagamento {
   expiraEm: Date | null;
   atualizadoEm: Date;
   divergencia: string | null;
+  valorRecebidoCentavos: number | null;
   estornoEstado: string | null;
   estornoSolicitadoEm: Date | null;
   estornoErroCodigo: string | null;
@@ -274,6 +276,7 @@ export class PedidosPainelService {
       expiraEm: c.expiraEm?.toISOString() ?? null,
       atualizadoEm: c.atualizadoEm.toISOString(),
       divergencia: c.divergencia ? motivoDivergenciaSchema.parse(c.divergencia) : null,
+      valorRecebidoCentavos: c.divergencia ? c.valorRecebidoCentavos : null,
       estorno:
         c.estornoEstado && c.estornoSolicitadoEm
           ? {

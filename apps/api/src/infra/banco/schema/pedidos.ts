@@ -217,6 +217,11 @@ export const pagamentos = pgTable(
      */
     divergencia: text('divergencia'),
     divergenteEm: instante('divergente_em'),
+    /**
+     * Quanto o comprador realmente pagou (etapa 5, fatia 5b). Só com divergência; no motivo
+     * 'valor' difere de valor_centavos. É o valor que o estorno devolve.
+     */
+    valorRecebidoCentavos: integer('valor_recebido_centavos'),
     /** Estorno do divergente: 'solicitado', 'concluido' ou 'falhou' (o dono tenta de novo). */
     estornoEstado: text('estorno_estado'),
     estornoSolicitadoEm: instante('estorno_solicitado_em'),
@@ -283,6 +288,12 @@ export const pagamentos = pgTable(
         and (${t.estornoEstado} is null) = (${t.estornoSolicitadoEm} is null)
         and (${t.estornoEstado} is not distinct from 'falhou') = (${t.estornoErroCodigo} is not null)
         and (${t.status} <> 'estornado' or ${t.estornoEstado} = 'concluido')`,
+    ),
+    // Valor recebido junto com a divergência (fatia 5b).
+    check(
+      'pagamentos_valor_recebido_coerente',
+      sql`(${t.divergencia} is null) = (${t.valorRecebidoCentavos} is null)
+        and (${t.valorRecebidoCentavos} is null or ${t.valorRecebidoCentavos} >= 0)`,
     ),
   ],
 );

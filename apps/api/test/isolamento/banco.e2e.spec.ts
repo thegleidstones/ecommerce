@@ -265,6 +265,7 @@ describe('isolamento: estrutura do banco', () => {
         'pix_copia_cola',
         'status',
         'url_pagamento',
+        'valor_recebido_centavos',
       ],
       pedido_itens: [],
       webhooks_recebidos: [],

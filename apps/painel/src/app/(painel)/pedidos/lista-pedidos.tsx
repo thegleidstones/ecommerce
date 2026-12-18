@@ -26,6 +26,7 @@ interface Filtros {
   numero?: string;
   de?: string;
   ate?: string;
+  aDevolver?: string;
   pagina?: number;
 }
 
@@ -43,14 +44,18 @@ function lerConsulta(parametros: URLSearchParams) {
     numero: Number.isInteger(numero) && numero > 0 ? numero : undefined,
     de: dia('de'),
     ate: dia('ate'),
+    aDevolver: parametros.get('aDevolver') === 'true' ? true : undefined,
     pagina: Number.isInteger(pagina) && pagina > 0 ? pagina : 1,
   };
 }
 
-function SeloStatus({ pedido }: { pedido: Pick<PedidoResumoPainel, 'status'> }) {
+function SeloStatus({ pedido }: { pedido: Pick<PedidoResumoPainel, 'status' | 'aDevolver'> }) {
   return (
-    <span className={CLASSE_STATUS_PEDIDO[pedido.status]}>
-      {ROTULO_STATUS_PEDIDO[pedido.status]}
+    <span className="linha" style={{ gap: 'var(--espaco-1)', alignItems: 'center' }}>
+      <span className={CLASSE_STATUS_PEDIDO[pedido.status]}>
+        {ROTULO_STATUS_PEDIDO[pedido.status]}
+      </span>
+      {pedido.aDevolver ? <span className="etiqueta etiqueta-alerta">A devolver</span> : null}
     </span>
   );
 }
@@ -68,8 +73,22 @@ export function ListaPedidos() {
   const [ate, setAte] = useState(consulta.ate ?? '');
   const [dados, setDados] = useState<ListaPedidosPainelResposta | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // Pedidos com dinheiro a devolver (etapa 5, fatia 5b): só para a faixa; falha não quebra a lista.
+  const [totalADevolver, setTotalADevolver] = useState<number | null>(null);
 
-  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.pagina}`;
+  useEffect(() => {
+    const controle = new AbortController();
+    api
+      .requisitar('/painel/pedidos', listaPedidosPainelRespostaSchema, {
+        consulta: { aDevolver: true, porPagina: 1 },
+        sinal: controle.signal,
+      })
+      .then((resposta) => setTotalADevolver(resposta.total))
+      .catch(() => undefined);
+    return () => controle.abort();
+  }, []);
+
+  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.aDevolver ?? ''}|${consulta.pagina}`;
   useEffect(() => {
     const controle = new AbortController();
     setErro(null);
@@ -108,7 +127,9 @@ export function ListaPedidos() {
     router.replace('/pedidos');
   }
 
-  const filtrando = Boolean(consulta.status || consulta.numero || consulta.de || consulta.ate);
+  const filtrando = Boolean(
+    consulta.status || consulta.numero || consulta.de || consulta.ate || consulta.aDevolver,
+  );
   const periodoInvertido = Boolean(de && ate && de > ate);
 
   return (
@@ -116,6 +137,17 @@ export function ListaPedidos() {
       <div className="cabecalho-pagina">
         <h1>Pedidos</h1>
       </div>
+
+      {totalADevolver && !consulta.aDevolver ? (
+        <Aviso tipo="alerta">
+          <p>
+            {totalADevolver === 1
+              ? '1 pedido com dinheiro a devolver ao comprador.'
+              : `${formatarNumero(totalADevolver)} pedidos com dinheiro a devolver ao comprador.`}
+          </p>
+          <Botao onClick={() => navegar({ aDevolver: 'true', pagina: 1 })}>Ver esses pedidos</Botao>
+        </Aviso>
+      ) : null}
 
       <form
         role="search"
@@ -174,6 +206,16 @@ export function ListaPedidos() {
             />
           )}
         </Campo>
+        <label className="caixa">
+          <input
+            type="checkbox"
+            checked={consulta.aDevolver === true}
+            onChange={(e) =>
+              navegar({ aDevolver: e.target.checked ? 'true' : undefined, pagina: 1 })
+            }
+          />
+          Só com dinheiro a devolver
+        </label>
         <Botao type="submit" disabled={periodoInvertido}>
           Filtrar
         </Botao>
@@ -192,7 +234,17 @@ export function ListaPedidos() {
             itens={dados.itens}
             chave={(p) => p.id}
             legenda="Pedidos"
-            vazio={filtrando ? 'Nenhum pedido encontrado.' : 'Nenhum pedido ainda.'}
+            vazio={
+              consulta.aDevolver &&
+              !consulta.status &&
+              !consulta.numero &&
+              !consulta.de &&
+              !consulta.ate
+                ? 'Nenhum pedido com dinheiro a devolver.'
+                : filtrando
+                  ? 'Nenhum pedido encontrado.'
+                  : 'Nenhum pedido ainda.'
+            }
             cartao={(p) => (
               <div className="pilha" style={{ gap: 'var(--espaco-1)', minWidth: 0 }}>
                 <span className="linha" style={{ justifyContent: 'space-between' }}>

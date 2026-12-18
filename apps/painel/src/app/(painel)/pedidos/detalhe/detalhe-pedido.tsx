@@ -1,11 +1,27 @@
 'use client';
 
-import { type PedidoDetalhePainel, pedidoDetalhePainelSchema } from '@ecommerce/contratos';
+import {
+  type PagamentoPainel,
+  type PedidoDetalhePainel,
+  pedidoDetalhePainelSchema,
+} from '@ecommerce/contratos';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Aviso, Carregando } from '../../../../componentes/aviso';
-import { api, ErroApi, mensagemDeErro } from '../../../../lib/api';
+import { Botao } from '../../../../componentes/botao';
+import { type ClienteApi, clienteDaLoja, ErroApi, mensagemDeErro } from '../../../../lib/api';
+import {
+  estornarPagamento,
+  estornoTerminou,
+  mensagemConflitoEstorno,
+  mensagemErroEstorno,
+  ROTULO_DEVOLUCAO,
+  ROTULO_DIVERGENCIA,
+  type SituacaoDevolucao,
+  situacaoDevolucao,
+  valorADevolver,
+} from '../../../../lib/estornos';
 import {
   formatarCep,
   formatarDataHora,
@@ -19,8 +35,30 @@ import {
   ROTULO_STATUS_PAGAMENTO,
   ROTULO_STATUS_PEDIDO,
 } from '../../../../lib/textos';
+import { useSessao } from '../../../../lib/sessao';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Releitura do detalhe enquanto a devolução pedida não termina (etapa 5, fatia 5b). */
+const INTERVALO_ESTORNO_MS = 3_000;
+const PRAZO_ESTORNO_MS = 60_000;
+
+const CLASSE_DEVOLUCAO: Record<SituacaoDevolucao, string> = {
+  a_devolver: 'etiqueta etiqueta-alerta',
+  devolvendo: 'etiqueta etiqueta-alerta',
+  devolvido: 'etiqueta etiqueta-sucesso',
+  falhou: 'etiqueta etiqueta-alerta',
+};
+
+type Resultado = { tipo: 'sucesso' | 'erro' | 'alerta'; mensagem: string };
+
+const MENSAGEM_EM_ANDAMENTO =
+  'A devolução foi pedida e está em andamento; atualize a página mais tarde.';
+
+const esperar = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
+
+const carregarDetalhe = (cliente: ClienteApi, id: string, sinal?: AbortSignal) =>
+  cliente.requisitar(`/painel/pedidos/${id}`, pedidoDetalhePainelSchema, { sinal });
 
 function Voltar() {
   return <Link href="/pedidos">Voltar para os pedidos</Link>;
@@ -75,7 +113,16 @@ function Itens({ pedido }: { pedido: PedidoDetalhePainel }) {
   );
 }
 
-function Pagamento({ pedido }: { pedido: PedidoDetalhePainel }) {
+interface PropsPagamento {
+  pedido: PedidoDetalhePainel;
+  podeEstornar: boolean;
+  confirmando: string | null;
+  ocupado: string | null;
+  aoPedirConfirmacao: (pagamentoId: string | null) => void;
+  aoEstornar: (pagamentoId: string) => void;
+}
+
+function Pagamento({ pedido, ...props }: PropsPagamento) {
   return (
     <section className="secao" aria-labelledby="secao-pagamento">
       <h2 id="secao-pagamento">Pagamento</h2>
@@ -87,27 +134,103 @@ function Pagamento({ pedido }: { pedido: PedidoDetalhePainel }) {
         <p>Nenhuma cobrança gerada ainda.</p>
       ) : (
         <ul className="cartoes" aria-label="Cobranças">
-          {pedido.pagamentos.map((pagamento, indice) => (
-            <li key={indice} className="cartao">
-              <dl>
-                <dt>Status</dt>
-                <dd>{ROTULO_STATUS_PAGAMENTO[pagamento.status]}</dd>
-                <dt>Valor</dt>
-                <dd>{formatarReais(pagamento.valorCentavos)}</dd>
-                {pagamento.expiraEm ? (
-                  <>
-                    <dt>Vence em</dt>
-                    <dd>{formatarDataHora(pagamento.expiraEm)}</dd>
-                  </>
-                ) : null}
-                <dt>Atualizado em</dt>
-                <dd>{formatarDataHora(pagamento.atualizadoEm)}</dd>
-              </dl>
-            </li>
+          {pedido.pagamentos.map((pagamento) => (
+            <CartaoPagamento key={pagamento.id} pagamento={pagamento} {...props} />
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+function CartaoPagamento({
+  pagamento,
+  podeEstornar,
+  confirmando,
+  ocupado,
+  aoPedirConfirmacao,
+  aoEstornar,
+}: Omit<PropsPagamento, 'pedido'> & { pagamento: PagamentoPainel }) {
+  const situacao = situacaoDevolucao(pagamento);
+  const valor = formatarReais(valorADevolver(pagamento));
+  const emConfirmacao = confirmando === pagamento.id;
+  const idTitulo = `pagamento-${pagamento.id}`;
+  return (
+    <li className="cartao" aria-labelledby={situacao ? idTitulo : undefined}>
+      {situacao && pagamento.divergencia ? (
+        <div className="integracao-topo">
+          <strong id={idTitulo}>{ROTULO_DIVERGENCIA[pagamento.divergencia]}</strong>
+          <span className={CLASSE_DEVOLUCAO[situacao]}>{ROTULO_DEVOLUCAO[situacao]}</span>
+        </div>
+      ) : null}
+      <dl>
+        <dt>Status</dt>
+        <dd>{ROTULO_STATUS_PAGAMENTO[pagamento.status]}</dd>
+        {situacao ? (
+          <>
+            <dt>Cobrado</dt>
+            <dd>{formatarReais(pagamento.valorCentavos)}</dd>
+            <dt>Recebido</dt>
+            <dd>{valor}</dd>
+          </>
+        ) : (
+          <>
+            <dt>Valor</dt>
+            <dd>{formatarReais(pagamento.valorCentavos)}</dd>
+          </>
+        )}
+        {pagamento.expiraEm && !situacao ? (
+          <>
+            <dt>Vence em</dt>
+            <dd>{formatarDataHora(pagamento.expiraEm)}</dd>
+          </>
+        ) : null}
+        {pagamento.estorno ? (
+          <>
+            <dt>Devolução pedida em</dt>
+            <dd>{formatarDataHora(pagamento.estorno.solicitadoEm)}</dd>
+          </>
+        ) : null}
+        <dt>Atualizado em</dt>
+        <dd>{formatarDataHora(pagamento.atualizadoEm)}</dd>
+      </dl>
+      {situacao === 'falhou' ? (
+        <Aviso tipo="erro">{mensagemErroEstorno(pagamento.estorno?.erroCodigo ?? null)}</Aviso>
+      ) : null}
+      {pagamento.estornavel && podeEstornar ? (
+        emConfirmacao ? (
+          <div className="pilha">
+            <p>
+              Devolver {valor} ao comprador? Volta o valor recebido inteiro, pelo provedor do
+              pagamento, e a devolução não se desfaz.
+            </p>
+            <div className="linha">
+              <Botao
+                variante="perigo"
+                ocupado={ocupado === pagamento.id}
+                disabled={ocupado !== null}
+                onClick={() => aoEstornar(pagamento.id)}
+              >
+                Confirmar devolução
+              </Botao>
+              <Botao disabled={ocupado !== null} onClick={() => aoPedirConfirmacao(null)}>
+                Cancelar
+              </Botao>
+            </div>
+          </div>
+        ) : (
+          <div className="linha">
+            <Botao
+              variante="primario"
+              disabled={ocupado !== null}
+              onClick={() => aoPedirConfirmacao(pagamento.id)}
+            >
+              Devolver {valor} ao comprador
+            </Botao>
+          </div>
+        )
+      ) : null}
+    </li>
   );
 }
 
@@ -143,16 +266,35 @@ function Cliente({ pedido }: { pedido: PedidoDetalhePainel }) {
 
 export function DetalhePedido() {
   const id = useSearchParams().get('id') ?? '';
+  const { loja, pode } = useSessao();
+  // Leitura e ação presas à loja da sessão (como em Integrações).
+  const apiLoja = useMemo(() => clienteDaLoja(loja.id), [loja.id]);
   const [pedido, setPedido] = useState<PedidoDetalhePainel | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<Resultado | null>(null);
+  const [confirmando, setConfirmando] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState<string | null>(null);
+  // A espera da devolução para quando a tela sai ou passa a outro pedido ou loja: cada espera só
+  // mexe na tela enquanto a chave em que começou é a vigente.
+  const chave = `${loja.id}|${id}`;
+  const vigente = useRef<string | null>(chave);
+  useEffect(() => {
+    vigente.current = chave;
+    return () => {
+      vigente.current = null;
+    };
+  }, [chave]);
+  const ativa = (de: string) => vigente.current === de;
 
   useEffect(() => {
     if (!UUID.test(id)) return;
     const controle = new AbortController();
     setPedido(null);
     setErro(null);
-    api
-      .requisitar(`/painel/pedidos/${id}`, pedidoDetalhePainelSchema, { sinal: controle.signal })
+    setResultado(null);
+    setConfirmando(null);
+    setOcupado(null);
+    carregarDetalhe(apiLoja, id, controle.signal)
       .then(setPedido)
       .catch((falha: unknown) => {
         if (controle.signal.aborted) return;
@@ -163,7 +305,75 @@ export function DetalhePedido() {
         );
       });
     return () => controle.abort();
-  }, [id]);
+  }, [apiLoja, id]);
+
+  async function recarregar(de: string) {
+    const atual = await carregarDetalhe(apiLoja, id);
+    if (ativa(de)) setPedido(atual);
+    return atual;
+  }
+
+  /** Relê o detalhe a cada 3 s até a devolução terminar ou o prazo passar. */
+  async function aguardarEstorno(de: string, antes: PagamentoPainel) {
+    const limite = Date.now() + PRAZO_ESTORNO_MS;
+    while (Date.now() < limite) {
+      await esperar(INTERVALO_ESTORNO_MS);
+      if (!ativa(de)) return;
+      const atual = await recarregar(de);
+      if (!ativa(de)) return;
+      const agora = atual.pagamentos.find((g) => g.id === antes.id);
+      if (estornoTerminou(antes, agora)) {
+        setResultado(
+          agora!.estorno?.estado === 'concluido'
+            ? { tipo: 'sucesso', mensagem: 'Devolução concluída. O dinheiro voltou ao comprador.' }
+            : {
+                tipo: 'erro',
+                mensagem: `A devolução falhou: ${mensagemErroEstorno(agora!.estorno?.erroCodigo ?? null)}`,
+              },
+        );
+        return;
+      }
+    }
+    if (ativa(de)) setResultado({ tipo: 'alerta', mensagem: MENSAGEM_EM_ANDAMENTO });
+  }
+
+  /** Os botões ficam travados até a devolução terminar ou a espera acabar. */
+  async function estornar(pagamentoId: string) {
+    const de = chave;
+    setResultado(null);
+    setOcupado(pagamentoId);
+    try {
+      const atualizado = await estornarPagamento(apiLoja, id, pagamentoId);
+      if (!ativa(de)) return;
+      setConfirmando(null);
+      setPedido((atual) =>
+        atual
+          ? {
+              ...atual,
+              pagamentos: atual.pagamentos.map((g) => (g.id === atualizado.id ? atualizado : g)),
+            }
+          : atual,
+      );
+      setResultado({ tipo: 'alerta', mensagem: 'Devolução pedida. Aguardando o provedor…' });
+      try {
+        await aguardarEstorno(de, atualizado);
+      } catch {
+        // A releitura falhou: a devolução segue no worker; a pessoa atualiza depois.
+        if (ativa(de)) setResultado({ tipo: 'alerta', mensagem: MENSAGEM_EM_ANDAMENTO });
+      }
+    } catch (falha) {
+      if (!ativa(de)) return;
+      setConfirmando(null);
+      if (falha instanceof ErroApi && falha.status === 409) {
+        setResultado({ tipo: 'erro', mensagem: mensagemConflitoEstorno(falha.corpo) });
+        await recarregar(de).catch(() => undefined);
+      } else {
+        setResultado({ tipo: 'erro', mensagem: mensagemDeErro(falha) });
+      }
+    } finally {
+      if (ativa(de)) setOcupado(null);
+    }
+  }
 
   if (!UUID.test(id) || erro) {
     return (
@@ -173,6 +383,8 @@ export function DetalhePedido() {
     );
   }
   if (!pedido) return <Carregando />;
+
+  const podeEstornar = pode('pagamentos.estornar');
 
   return (
     <>
@@ -191,8 +403,26 @@ export function DetalhePedido() {
           ? ` · ${ROTULO_STATUS_PEDIDO[pedido.status].toLowerCase()} em ${formatarDataHora(pedido.encerradoEm)}`
           : null}
       </p>
+      {pedido.aDevolver ? (
+        <Aviso tipo="alerta" titulo="Dinheiro a devolver ao comprador.">
+          <p>
+            O comprador pagou e o pedido não pôde ser pago. O dinheiro precisa voltar.
+            {podeEstornar ? null : ' Só o dono da loja pode devolver.'}
+          </p>
+        </Aviso>
+      ) : null}
+      <div aria-live="polite">
+        {resultado ? <Aviso tipo={resultado.tipo}>{resultado.mensagem}</Aviso> : null}
+      </div>
       <Itens pedido={pedido} />
-      <Pagamento pedido={pedido} />
+      <Pagamento
+        pedido={pedido}
+        podeEstornar={podeEstornar}
+        confirmando={confirmando}
+        ocupado={ocupado}
+        aoPedirConfirmacao={setConfirmando}
+        aoEstornar={(pagamentoId) => void estornar(pagamentoId)}
+      />
       <Cliente pedido={pedido} />
     </>
   );

@@ -337,6 +337,8 @@ describe('divergência marcada no pagamento', () => {
       estorno: null,
       estornavel: true,
     });
+    // Pagou o cobrado: o recebido é o próprio valor da cobrança.
+    expect(pagamento.valorRecebidoCentavos).toBe(pagamento.valorCentavos);
   });
 
   it('valor diferente: o pagamento passa a aprovado com a divergência; a confirmação repetida não muda nada', async () => {
@@ -363,11 +365,17 @@ describe('divergência marcada no pagamento', () => {
     const consultado = await detalhe(LOJAS.aurora, pedido.id);
     expect(consultado.status).toBe('aguardando_pagamento');
     expect(consultado.aDevolver).toBe(true);
-    expect(consultado.pagamentos[0]).toMatchObject({ divergencia: 'valor', estornavel: true });
+    const cobrado = consultado.pagamentos[0]!;
+    expect(cobrado).toMatchObject({ divergencia: 'valor', estornavel: true });
+    // O valor pago (diferente do cobrado) fica gravado e sai no painel; a repetição não o muda.
+    expect(cobrado.valorRecebidoCentavos).toBe(cobrado.valorCentavos - 1);
     // O estorno devolve o total recebido.
     expect((await estornar(LOJAS.aurora, pedido.id, pagamentoId)).statusCode).toBe(202);
     expect(await processarEstorno(aurora.id, pagamentoId)).toBe('concluido');
     expect((await pagamentoDo(aurora.id, pagamentoId)).status).toBe('estornado');
+    // O evento leva o valor devolvido: o recebido, não o cobrado.
+    const [estornado] = await eventosDe(aurora.id, 'pagamento.estornado', pagamentoId);
+    expect(estornado!.dados).toMatchObject({ valorCentavos: cobrado.valorCentavos - 1 });
   });
 
   it('pagamento não divergente: estornavel false e a rota responde 409 nao_estornavel', async () => {
@@ -375,6 +383,7 @@ describe('divergência marcada no pagamento', () => {
     expect(await confirmar(aurora.id, idExterno)).toBe('aprovado');
     expect((await detalhe(LOJAS.aurora, pedido.id)).pagamentos[0]).toMatchObject({
       divergencia: null,
+      valorRecebidoCentavos: null,
       estornavel: false,
     });
     const resposta = await estornar(LOJAS.aurora, pedido.id, pagamentoId);
@@ -393,6 +402,8 @@ describe('estorno pelo dono', () => {
     expect(pagamentoPainelSchema.parse(resposta.json())).toMatchObject({
       id: pagamentoId,
       status: 'aprovado',
+      divergencia: 'pedido_encerrado',
+      valorRecebidoCentavos: expect.any(Number) as number,
       estorno: { estado: 'solicitado', erroCodigo: null },
       estornavel: false,
     });

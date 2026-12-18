@@ -162,6 +162,13 @@
       "when": 1797598430659,
       "tag": "0022_estorno_divergentes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797602301539,
+      "tag": "0023_valor_recebido_divergencia",
+      "breakpoints": true
     }
   ]
 }

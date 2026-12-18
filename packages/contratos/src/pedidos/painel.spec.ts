@@ -81,6 +81,7 @@ describe('estorno de divergentes', () => {
     expiraEm: null,
     atualizadoEm: '2026-12-18T12:00:00.000Z',
     divergencia: 'sem_saldo',
+    valorRecebidoCentavos: 7000,
     estorno: null,
     estornavel: true,
   };
@@ -106,6 +107,15 @@ describe('estorno de divergentes', () => {
     expect(pagamentoPainelSchema.safeParse({ ...pagamento, divergencia: 'outro' }).success).toBe(
       false,
     );
+  });
+
+  it('valor recebido: inteiro não negativo ou nulo', () => {
+    const comRecebido = (valorRecebidoCentavos: unknown) =>
+      pagamentoPainelSchema.safeParse({ ...pagamento, valorRecebidoCentavos }).success;
+    expect(comRecebido(6500)).toBe(true);
+    expect(comRecebido(null)).toBe(true);
+    expect(comRecebido(-1)).toBe(false);
+    expect(comRecebido(10.5)).toBe(false);
   });
 
   it('o código do erro é normalizado, nunca texto do provedor', () => {

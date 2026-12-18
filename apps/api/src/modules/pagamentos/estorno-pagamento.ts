@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { type AutorRegistro, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
@@ -36,7 +36,8 @@ export async function concluirEstorno(
     .returning({
       pedidoId: pagamentos.pedidoId,
       provedor: pagamentos.provedor,
-      valorCentavos: pagamentos.valorCentavos,
+      // O que voltou ao comprador: o recebido (fatia 5b), que no motivo 'valor' difere do cobrado.
+      valorCentavos: sql<number>`coalesce(${pagamentos.valorRecebidoCentavos}, ${pagamentos.valorCentavos})`,
     });
   if (!concluido) return false;
   await gravarEventoOutbox(tx, {
