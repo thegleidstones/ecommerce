@@ -1074,3 +1074,27 @@ progress {
 .previa-rodape-minimo {
   justify-content: center;
 }
+
+/* ---------------------------------------------------------------- integrações */
+
+.integracoes-lista {
+  margin-top: var(--espaco-3);
+}
+
+.integracao-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--espaco-2);
+}
+
+.integracao-topo h3 {
+  margin: 0;
+  font-size: var(--tamanho-texto);
+}
+
+.integracao-acoes,
+.integracao-formulario {
+  margin-top: var(--espaco-3);
+}

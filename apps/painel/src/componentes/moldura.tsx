@@ -17,6 +17,7 @@ const ITENS_MENU: readonly { href: string; rotulo: string; permissao?: Permissao
   { href: '/opcoes', rotulo: 'Opções' },
   { href: '/estoque', rotulo: 'Estoque' },
   { href: '/aparencia', rotulo: 'Aparência', permissao: 'loja.ler' },
+  { href: '/integracoes', rotulo: 'Integrações', permissao: 'integracoes.gerir' },
 ];
 
 function Topo() {

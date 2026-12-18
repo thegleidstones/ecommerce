@@ -1,4 +1,5 @@
 import type {
+  AmbienteIntegracao,
   CoresTema,
   FonteTema,
   MODELOS_CABECALHO,
@@ -11,6 +12,7 @@ import type {
   PendenciaFiscal,
   PendenciaPublicacao,
   StatusImagem,
+  StatusConexao,
   StatusLoja,
   StatusPagamento,
   StatusPedido,
@@ -157,4 +159,15 @@ export const ROTULO_COR_TEMA: Record<keyof CoresTema, string> = {
   texto: 'Texto',
   primaria: 'Cor principal (botões e links)',
   textoSobrePrimaria: 'Texto dos botões',
+};
+
+export const ROTULO_STATUS_CONEXAO: Record<StatusConexao, string> = {
+  nao_testada: 'Não testada',
+  ok: 'Conexão ok',
+  falhou: 'Falhou',
+};
+
+export const ROTULO_AMBIENTE_INTEGRACAO: Record<AmbienteIntegracao, string> = {
+  sandbox: 'Teste (sandbox)',
+  producao: 'Produção',
 };

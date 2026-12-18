@@ -1,6 +1,6 @@
 # 0008: Integrações por loja e provedor de pagamento por loja
 
-Data: 17/12/2026. Situação: **Decidido** (etapa 5, fatia 1 feita em 17/12/2026). Plano: `docs/planos/etapa-5-pagamentos-frete-fiscal.md` e `docs/planos/etapa-5-fatia-1-integracoes.md`.
+Data: 17/12/2026. Situação: **Decidido** (etapa 5, fatias 1 e 2 feitas em 17/12/2026). Plano: `docs/planos/etapa-5-pagamentos-frete-fiscal.md`, `docs/planos/etapa-5-fatia-1-integracoes.md` e `docs/planos/etapa-5-fatia-2-tela-integracoes.md`.
 
 O dinheiro vai direto para a conta do lojista (ARQUITETURA §8.2): cada loja conecta o próprio gateway, com as próprias credenciais. O provedor global da etapa 4 (`PROVEDOR_PAGAMENTO`) deixa de existir.
 
@@ -27,14 +27,18 @@ O dinheiro vai direto para a conta do lojista (ARQUITETURA §8.2): cada loja con
 - **Custo do webhook antes da assinatura (revisão de segurança, médio M2):** para validar com o adaptador da loja, o webhook abre uma transação curta (leitura da integração, com a credencial decifrada) antes de conferir a assinatura, e a rota não tem limite. Uma inundação de POSTs anônimos consome conexões do pool da API. Aceito até o primeiro gateway real; ver pendência abaixo.
 - O falso é a mesma instância para todas as lojas (lê a loja do contexto), como antes. Adaptadores reais serão montados por integração, com as credenciais dela.
 
+## Tela no painel (fatia 2, 17/12/2026)
+
+Tela "Integrações" (`apps/painel`, item de menu só com `integracoes.gerir`; sem a permissão, a URL direta mostra "Só o dono da loja gerencia integrações" e não chama a API). Um cartão por provedor disponível (e, só leitura, os já ligados que deixaram de estar disponíveis), com selo de situação (`situacaoIntegracao`), ambiente, dica da credencial, data do último teste e a falha traduzida. Ações: conectar (o falso só confirma), trocar credenciais (aviso de que desativa e exige novo teste; confirmação se ativa), testar (202 e releitura do `GET` a cada 2 s por até 30 s até `testadaEm` mudar; passou do prazo, botão "Atualizar"), ativar (só com `ok`; avisa qual provedor substitui) e desativar (confirmação). Sem integração ativa, aviso "Sua loja não aceita pagamentos". Os campos de credencial (a partir do Asaas, em `CREDENCIAIS_PROVEDOR`) são `type="password"`, `autoComplete="new-password"` e limpos ao enviar. Sem rota, contrato ou migração novos.
+
 ## Revisão de segurança (17/12/2026)
 
 Aprovada com ressalvas, sem achado alto. Corrigidos antes do commit: credencial ilegível virava 500 no checkout e no webhook, e o checkout decifrava sem precisar (M1: `temAtivo` sem decifrar; o resolvedor trata a ilegível como sem integração); marca do teste comparada como instante, não texto dependente do fuso (B1); só o código normalizado no log (B2); `testar` de provedor indisponível responde 404 (B3); a leitura confere a loja do contexto (B4); tag do GCM exigida com 16 bytes no cofre (B5); gerente no teste de permissão (B6); 404 do webhook falso não é repetido (B7). M2 ficou como risco aceito.
 
 ## Pendências
 
-- **Tela "Integrações"** no painel (fatia 2), avisando que trocar a credencial desativa a integração.
 - **Asaas** (fatia 3): fábrica com `semCredenciais = false`, schema das credenciais no `conectarIntegracaoSchema` (chave de API), dica com o fim da chave, `ambiente` sandbox/produção, webhook com o token da conta e o cabeçalho dele no `redact`; ampliar o CHECK de `provedor` numa migração.
 - Rotação da `CHAVE_SEGREDOS`: o formato já leva a versão (`v1.`), mas não existe rotina de recifrar; até lá, trocar a chave deixa as credenciais ilegíveis (o teste de conexão mostra `credenciais_ilegiveis`).
 - **Webhook (antes do Asaas):** teto por IP no Redis (global e por loja na chave) e, se preciso, cache curto da existência da integração por loja e provedor (nunca do segredo decifrado), para não ir ao banco antes da assinatura (M2 da revisão).
+- `erroCodigo` no contrato como `^[a-z0-9_]{1,64}$` (revisão da fatia 2, baixo): hoje é texto livre e a tela mostra o código desconhecido; entra com o Asaas.
 - Teto de pedidos de teste por loja (hoje só a autenticação do dono limita): entra com o primeiro provedor real, que tem limite de requisições.
