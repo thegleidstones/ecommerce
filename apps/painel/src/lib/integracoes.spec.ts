@@ -132,6 +132,11 @@ describe('mensagens', () => {
   it('traduz os códigos conhecidos de falha da conexão', () => {
     expect(mensagemErroConexao('credenciais_ilegiveis')).toMatch(/credenciais de novo/);
     expect(mensagemErroConexao('erro_desconhecido')).toMatch(/inesperado/);
+    // Códigos do Asaas (fatia 3b).
+    expect(mensagemErroConexao('credenciais_invalidas')).toMatch(/recusou a chave/);
+    expect(mensagemErroConexao('limite_provedor')).toMatch(/esperar/);
+    expect(mensagemErroConexao('provedor_indisponivel')).toMatch(/não respondeu/);
+    expect(mensagemErroConexao('requisicao_recusada')).toMatch(/recusou o pedido/);
   });
 
   it('mostra o código quando não o conhece', () => {

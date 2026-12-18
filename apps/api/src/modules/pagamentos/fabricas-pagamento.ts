@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ProvedorPagamentoNome } from '@ecommerce/contratos';
+import type { AmbienteIntegracao, ProvedorPagamentoNome } from '@ecommerce/contratos';
 import type { IntegracaoParaAdaptador } from '../integracoes/integracoes.leitura.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 
@@ -13,7 +13,24 @@ export interface FabricaProvedorPagamento {
   readonly disponivel: boolean;
   /** O provedor não exige credencial (o falso). */
   readonly semCredenciais: boolean;
+  /**
+   * O que guardar (cifrado) das credenciais já validadas pelo contrato, e a dica para o lojista.
+   * Sem o método: guarda como vieram, sem dica.
+   */
+  prepararCredenciais?(credenciais: Readonly<Record<string, unknown>>): CredenciaisPreparadas;
+  /**
+   * O ambiente da integração vale aqui (o sandbox do Asaas não vale em produção). Sem o método:
+   * todos os que o contrato aceita.
+   */
+  ambientePermitido?(ambiente: AmbienteIntegracao): boolean;
+  /** CredenciaisIlegiveisError se as credenciais guardadas não servem a este provedor. */
   montar(integracao: IntegracaoParaAdaptador): ProvedorPagamento;
+}
+
+export interface CredenciaisPreparadas {
+  guardar: Readonly<Record<string, unknown>>;
+  /** Só o fim da chave (ex.: "…a1b2"), ou null. Nunca o segredo. */
+  dica: string | null;
 }
 
 export const FABRICAS_PAGAMENTO = Symbol('FABRICAS_PAGAMENTO');
@@ -43,9 +60,14 @@ export class FabricasPagamento {
     return this.porNome.get(nome)?.semCredenciais ?? false;
   }
 
-  /** Adaptador da integração; null se o provedor não está disponível neste ambiente. */
+  /**
+   * Adaptador da integração; null se o provedor, ou o ambiente da integração, não vale neste
+   * ambiente. CredenciaisIlegiveisError se as credenciais guardadas não servem ao provedor.
+   */
   montar(integracao: IntegracaoParaAdaptador): ProvedorPagamento | null {
     if (integracao.categoria !== 'pagamento') return null;
-    return this.fabrica(integracao.provedor)?.montar(integracao) ?? null;
+    const fabrica = this.fabrica(integracao.provedor);
+    if (!fabrica || fabrica.ambientePermitido?.(integracao.ambiente) === false) return null;
+    return fabrica.montar(integracao);
   }
 }

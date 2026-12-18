@@ -59,6 +59,24 @@ describe('logger', () => {
     }
   });
 
+  it('oculta a chave de API e o token do webhook do Asaas, no corpo e no cabeçalho', () => {
+    const { linhas, logger } = capturar();
+    logger.info({
+      integracao: { chaveApi: 'chave-api-secreta', tokenWebhook: 'token-webhook-secreto' },
+      chaveApi: 'chave-na-raiz',
+      req: { headers: { 'asaas-access-token': 'token-no-cabecalho' } },
+    });
+    const texto = JSON.stringify(linhas[0]);
+    for (const segredo of [
+      'chave-api-secreta',
+      'token-webhook-secreto',
+      'chave-na-raiz',
+      'token-no-cabecalho',
+    ]) {
+      expect(texto).not.toContain(segredo);
+    }
+  });
+
   it('oculta os dados do cliente do pedido', () => {
     const { linhas, logger } = capturar();
     logger.info({

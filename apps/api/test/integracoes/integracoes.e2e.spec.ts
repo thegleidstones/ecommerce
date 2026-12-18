@@ -178,14 +178,14 @@ afterAll(async () => {
 });
 
 describe('integrações: rotas do painel', () => {
-  it('loja nova: sem integração; o falso aparece como disponível fora de produção', async () => {
+  it('loja nova: sem integração; o falso (fora de produção) e o Asaas aparecem como disponíveis', async () => {
     const loja = await novaLoja();
     const resposta = await pedir('GET', BASE, loja);
     expect(resposta.statusCode, resposta.body).toBe(200);
     expect(resposta.headers['cache-control']).toBe('no-store');
     expect(listaIntegracoesRespostaSchema.parse(resposta.json())).toEqual({
       integracoes: [],
-      provedoresPagamento: ['falso'],
+      provedoresPagamento: ['falso', 'asaas'],
     });
   });
 
@@ -223,9 +223,9 @@ describe('integrações: rotas do painel', () => {
       // O valor recebido nunca volta no erro.
       expect(resposta.body).not.toContain('"x"');
     }
-    expect((await pedir('PUT', `${BASE}/pagamento/asaas`, loja, { payload: {} })).statusCode).toBe(
-      400,
-    );
+    expect(
+      (await pedir('PUT', `${BASE}/pagamento/mercadopago`, loja, { payload: {} })).statusCode,
+    ).toBe(400);
   });
 
   it('ativar exige o teste de conexão com sucesso (409 conexao_nao_testada)', async () => {

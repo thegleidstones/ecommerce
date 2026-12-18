@@ -234,3 +234,31 @@ describe('expiração dos pedidos', () => {
     );
   });
 });
+
+describe('carregarConfiguracao: Asaas', () => {
+  it('padrões da documentação oficial e timeout de 10 s', () => {
+    const config = carregarConfiguracao({ ...BASE });
+    expect(config.ASAAS_URL_SANDBOX).toBe('https://api-sandbox.asaas.com/v3');
+    expect(config.ASAAS_URL_PRODUCAO).toBe('https://api.asaas.com/v3');
+    expect(config.ASAAS_TIMEOUT_MS).toBe(10_000);
+    // Sem webhook até a fatia 3c: em produção, só com a liberação explícita.
+    expect(config.PERMITIR_ASAAS_EM_PRODUCAO).toBe('nao');
+  });
+
+  it('em produção, só https (a chave do lojista vai no cabeçalho)', () => {
+    expect(() =>
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        ASAAS_URL_PRODUCAO: 'http://asaas.interno/v3',
+      }),
+    ).toThrow(/ASAAS_URL_PRODUCAO: use https em produção/);
+    expect(
+      carregarConfiguracao({ ...BASE, ASAAS_URL_SANDBOX: 'http://127.0.0.1:4000/v3' })
+        .ASAAS_URL_SANDBOX,
+    ).toBe('http://127.0.0.1:4000/v3');
+    expect(() => carregarConfiguracao({ ...BASE, ASAAS_TIMEOUT_MS: '100' })).toThrow(
+      /ASAAS_TIMEOUT_MS/,
+    );
+  });
+});

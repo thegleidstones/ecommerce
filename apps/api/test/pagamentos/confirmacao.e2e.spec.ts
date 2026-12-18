@@ -412,7 +412,7 @@ describe('pagamento Pix: simulação → webhook → confirmação', () => {
     const dados = { eventoId: randomUUID(), idExterno: `falso_${randomUUID()}` };
     const espiao = vi.spyOn(app.get(ResolvedorProvedorPagamento, { strict: false }), 'daLoja');
     try {
-      const resposta = await enviarWebhook(aurora.id, dados, { provedor: 'asaas' });
+      const resposta = await enviarWebhook(aurora.id, dados, { provedor: 'mercadopago' });
       expect(resposta.statusCode).toBe(404);
       expect(espiao).not.toHaveBeenCalled();
     } finally {

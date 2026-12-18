@@ -46,7 +46,7 @@ export const integracoesLoja = pgTable(
       .on(t.tenantId, t.categoria)
       .where(sql`${t.ativa}`),
     check('integracoes_loja_categoria_valida', sql`${t.categoria} in ('pagamento')`),
-    check('integracoes_loja_provedor_valido', sql`${t.provedor} in ('falso')`),
+    check('integracoes_loja_provedor_valido', sql`${t.provedor} in ('falso', 'asaas')`),
     check('integracoes_loja_ambiente_valido', sql`${t.ambiente} in ('sandbox', 'producao')`),
     check(
       'integracoes_loja_status_valido',

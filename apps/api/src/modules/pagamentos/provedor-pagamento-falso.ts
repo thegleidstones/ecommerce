@@ -191,6 +191,7 @@ export class ProvedorPagamentoFalso implements ProvedorPagamento {
       status: statusDaLinha(linha.status),
       valorCentavos: linha.valorCentavos,
       tenantId: linha.tenantId,
+      chaveIdempotencia: linha.chaveIdempotencia,
     };
   }
 

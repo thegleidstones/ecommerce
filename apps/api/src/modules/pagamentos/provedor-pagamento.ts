@@ -44,6 +44,11 @@ export interface CobrancaConsultada {
   valorCentavos: number;
   /** Loja a que a cobrança pertence, segundo o provedor. */
   tenantId: string;
+  /**
+   * Chave de idempotência com que a cobrança foi criada (no Asaas, a `externalReference`). A
+   * confirmação exige que seja a do pagamento: duas lojas do mesmo lojista podem usar a mesma conta.
+   */
+  chaveIdempotencia: string;
 }
 
 /** Evento de webhook já validado (assinatura) e normalizado. Nada nele é confiado sem consulta. */

@@ -1,0 +1,2 @@
+ALTER TABLE "integracoes_loja" DROP CONSTRAINT "integracoes_loja_provedor_valido";--> statement-breakpoint
+ALTER TABLE "integracoes_loja" ADD CONSTRAINT "integracoes_loja_provedor_valido" CHECK ("integracoes_loja"."provedor" in ('falso', 'asaas'));

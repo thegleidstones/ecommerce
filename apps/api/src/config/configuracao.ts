@@ -121,6 +121,19 @@ export const configuracaoSchema = z.object({
    */
   API_URL_INTERNA: z.url({ protocol: /^https?$/ }).optional(),
   /**
+   * API do Asaas (etapa 5, fatia 3b), por ambiente da integração da loja. Os padrões são os da
+   * documentação oficial; os testes apontam as duas para o servidor falso. Em produção, só https.
+   */
+  ASAAS_URL_SANDBOX: z.url({ protocol: /^https?$/ }).default('https://api-sandbox.asaas.com/v3'),
+  ASAAS_URL_PRODUCAO: z.url({ protocol: /^https?$/ }).default('https://api.asaas.com/v3'),
+  /** Tempo máximo de cada chamada ao Asaas; estourou, a fila repete (provedor_indisponivel). */
+  ASAAS_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(10_000),
+  /**
+   * "sim" libera o Asaas com NODE_ENV=production. Sem o webhook (fatia 3c), o pagamento só é
+   * confirmado na expiração: não liberar com lojas reais antes da 3c. Fora de produção vale sempre.
+   */
+  PERMITIR_ASAAS_EM_PRODUCAO: z.enum(['sim', 'nao']).default('nao'),
+  /**
    * "sim" libera os adaptadores falsos com NODE_ENV=production (frete, verificação humana e o
    * pagamento falso, que cada loja liga em Integrações). Só para o compose local de réplicas; nunca
    * num ambiente com lojas de verdade.
@@ -254,6 +267,12 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
           path: ['VERIFICADOR_HUMANO'],
           message: 'adaptador de teste em produção',
         });
+      }
+      // A chave de API do lojista vai no cabeçalho: nunca em texto aberto.
+      for (const nome of ['ASAAS_URL_SANDBOX', 'ASAAS_URL_PRODUCAO'] as const) {
+        if (!config[nome].startsWith('https://')) {
+          ctx.addIssue({ code: 'custom', path: [nome], message: 'use https em produção' });
+        }
       }
       for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {

@@ -102,15 +102,16 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
 
   /** null se a conexão funcionou; senão, o código normalizado da falha. */
   private async chamarProvedor(tenantId: string, provedor: string): Promise<string | null> {
-    let integracao;
+    let adaptador;
     try {
-      integracao = await this.leitura.doProvedor(tenantId, 'pagamento', provedor);
+      const integracao = await this.leitura.doProvedor(tenantId, 'pagamento', provedor);
+      if (!integracao) return 'integracao_inexistente';
+      // A fábrica também recusa credencial fora do formato do provedor (como ilegível).
+      adaptador = this.fabricas.montar(integracao);
     } catch (erro) {
       if (erro instanceof CredenciaisIlegiveisError) return 'credenciais_ilegiveis';
       throw erro;
     }
-    if (!integracao) return 'integracao_inexistente';
-    const adaptador = this.fabricas.montar(integracao);
     if (!adaptador) return 'provedor_indisponivel';
     try {
       await adaptador.testarConexao();

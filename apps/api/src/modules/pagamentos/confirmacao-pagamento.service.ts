@@ -87,6 +87,7 @@ export class ConfirmacaoPagamentoService {
         pedidoId: pagamentos.pedidoId,
         status: pagamentos.status,
         valorCentavos: pagamentos.valorCentavos,
+        chaveIdempotencia: pagamentos.chaveIdempotencia,
       })
       .from(pagamentos)
       .where(
@@ -99,6 +100,11 @@ export class ConfirmacaoPagamentoService {
       .for('update');
     if (!pagamento) {
       this.logger.warn({ idExterno: consultada.idExterno }, 'cobrança paga sem pagamento na loja');
+      return 'ignorado';
+    }
+    if (pagamento.chaveIdempotencia !== consultada.chaveIdempotencia) {
+      // Cobrança de outra loja na mesma conta do provedor, ou criada fora da plataforma.
+      this.logger.warn({ pagamentoId: pagamento.id }, 'cobrança paga com outra chave');
       return 'ignorado';
     }
     if (pagamento.status === 'aprovado') return 'ja_aprovado';

@@ -35,18 +35,20 @@ export class ResolvedorProvedorPagamento {
 
   async daLoja(tenantId: string, provedor?: string): Promise<ProvedorPagamento | null> {
     let integracao: IntegracaoParaAdaptador | null;
+    let adaptador: ProvedorPagamento | null;
     try {
       integracao =
         provedor === undefined
           ? await this.leitura.ativa(tenantId, 'pagamento')
           : await this.leitura.doProvedor(tenantId, 'pagamento', provedor);
+      if (!integracao) return null;
+      // A fábrica também recusa credencial fora do formato do provedor (como ilegível).
+      adaptador = this.fabricas.montar(integracao);
     } catch (erro) {
       if (!(erro instanceof CredenciaisIlegiveisError)) throw erro;
       this.logger.warn({ provedor: provedor ?? 'ativo' }, 'credencial da integração ilegível');
       return null;
     }
-    if (!integracao) return null;
-    const adaptador = this.fabricas.montar(integracao);
     if (!adaptador) {
       this.logger.warn(
         { provedor: integracao.provedor },

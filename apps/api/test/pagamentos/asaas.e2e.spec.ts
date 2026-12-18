@@ -1,0 +1,571 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import {
+  integracaoRespostaSchema,
+  listaIntegracoesRespostaSchema,
+  pedidoRespostaSchema,
+  produtoPainelRespostaSchema,
+} from '@ecommerce/contratos';
+import { UnrecoverableError } from 'bullmq';
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { BancoLoja } from '../../src/infra/banco/banco-loja.service.js';
+import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
+import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
+import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
+import { IntegracoesLeitura } from '../../src/modules/integracoes/integracoes.leitura.js';
+import { EVENTO_TESTE_SOLICITADO } from '../../src/modules/integracoes/integracoes.service.js';
+import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-conexao.consumidor.js';
+import { validarBrCode } from '../../src/modules/pagamentos/br-code.js';
+import { CobrancaPedidoConsumidor } from '../../src/modules/pagamentos/cobranca-pedido.consumidor.js';
+import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confirmacao-pagamento.service.js';
+import { ExpiracaoPedidosService } from '../../src/modules/pagamentos/expiracao-pedidos.service.js';
+import { FabricasPagamento } from '../../src/modules/pagamentos/fabricas-pagamento.js';
+import { ErroProvedorPagamento } from '../../src/modules/pagamentos/provedor-pagamento.js';
+import { ResolvedorProvedorPagamento } from '../../src/modules/pagamentos/resolvedor-provedor-pagamento.js';
+import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
+import { comoLojista, criarApp } from '../apoio/app.js';
+import { AsaasFalso } from '../apoio/asaas-falso.js';
+import { naLoja } from '../apoio/banco.js';
+import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
+
+// Adaptador Asaas (etapa 5, fatia 3b) contra o servidor falso do Asaas. Lojas novas: as da semente
+// seguem com o falso ativo para os outros arquivos.
+const ASAAS = '/painel/integracoes/pagamento/asaas';
+const MEDIDAS = { pesoG: 450, alturaMm: 40, larguraMm: 280, comprimentoMm: 350 };
+const TOTAL = 7000; // 5000 do produto + 2000 do frete fixo falso
+
+interface LojaTeste {
+  id: string;
+  subdominio: string;
+  dono: string;
+  chave: string;
+}
+
+let asaas: AsaasFalso;
+let app: NestFastifyApplication;
+let poolApp: pg.Pool;
+let poolPlataforma: pg.Pool;
+let contexto: ContextoRequisicao;
+let banco: BancoLoja;
+let resolvedor: ResolvedorProvedorPagamento;
+let testeConexao: TesteConexaoConsumidor;
+let cobranca: CobrancaPedidoConsumidor;
+let expiracao: ExpiracaoPedidosService;
+
+/** CPF válido ao acaso: o teto por CPF do checkout fica no Redis, que sobrevive entre execuções. */
+function novoCpf(): string {
+  const d = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
+  for (const n of [9, 10]) {
+    const soma = d.reduce((s, x, i) => s + x * (n + 1 - i), 0);
+    d.push(((soma * 10) % 11) % 10);
+  }
+  return d.join('');
+}
+
+async function novaLoja(): Promise<LojaTeste> {
+  const subdominio = `asaas-${randomUUID().slice(0, 8)}`;
+  const { rows } = await poolPlataforma.query<{ id: string }>(
+    `insert into tenants (nome, subdominio, documento, status)
+     values ('Loja Asaas', $1, '11222333000181', 'ativa') returning id`,
+    [subdominio],
+  );
+  const id = rows[0]!.id;
+  const dono = randomUUID();
+  await poolPlataforma.query('insert into usuarios_lojista (id, nome, email) values ($1, $2, $3)', [
+    dono,
+    'Dono',
+    `${dono}@teste.local`,
+  ]);
+  await naLoja(poolPlataforma, id, (c) =>
+    c.query("insert into membros_loja (tenant_id, usuario_id, papel) values ($1, $2, 'dono')", [
+      id,
+      dono,
+    ]),
+  );
+  return { id, subdominio, dono, chave: asaas.novaConta() };
+}
+
+function pedir(
+  metodo: 'GET' | 'PUT' | 'POST',
+  url: string,
+  loja: LojaTeste,
+  payload?: Record<string, unknown>,
+) {
+  return app.inject({
+    method: metodo,
+    url,
+    headers: comoLojista(loja.dono, loja.id),
+    ...(payload !== undefined && { payload }),
+  });
+}
+
+const consultar = <T extends pg.QueryResultRow>(
+  loja: string,
+  sql: string,
+  valores: unknown[] = [],
+) => naLoja(poolApp, loja, async (c) => (await c.query<T>(sql, valores)).rows);
+
+const comoJob = <T>(tenantId: string, fn: () => Promise<T>) =>
+  executarJobDaLoja(contexto, { tenantId }, null, fn);
+
+/** Pede o teste e roda o job do worker; devolve o desfecho. */
+async function testar(loja: LojaTeste) {
+  expect((await pedir('POST', `${ASAAS}/testar`, loja)).statusCode).toBe(202);
+  const [linha] = await consultar<{
+    id: string;
+    agregado_id: string;
+    dados: Record<string, unknown>;
+  }>(
+    loja.id,
+    'select id, agregado_id, dados from outbox_eventos where tipo = $1 order by criado_em desc, id limit 1',
+    [EVENTO_TESTE_SOLICITADO],
+  );
+  const job: DadosJobEvento = {
+    tenantId: loja.id,
+    eventoId: linha!.id,
+    tipo: EVENTO_TESTE_SOLICITADO,
+    agregadoId: linha!.agregado_id,
+    dados: linha!.dados,
+  };
+  return executarJobDaLoja(contexto, job, job.eventoId, () => testeConexao.testar(job));
+}
+
+async function conectar(loja: LojaTeste, chaveApi = loja.chave) {
+  const resposta = await pedir('PUT', ASAAS, loja, {
+    ambiente: 'sandbox',
+    credenciais: { chaveApi },
+  });
+  expect(resposta.statusCode, resposta.body).toBe(200);
+  return resposta;
+}
+
+/** Conecta, testa e ativa o Asaas na loja. */
+async function ligarAsaas(loja: LojaTeste) {
+  await conectar(loja);
+  expect(await testar(loja)).toBe('ok');
+  const ativada = await pedir('POST', `${ASAAS}/ativar`, loja);
+  expect(ativada.statusCode, ativada.body).toBe(200);
+}
+
+let momento = Date.now();
+function vitrine(
+  loja: LojaTeste,
+  caminho: string,
+  corpo: unknown,
+  extra: { token: string; chave?: string },
+) {
+  const texto = JSON.stringify(corpo);
+  momento = Math.max(Date.now(), momento + 1);
+  return app.inject({
+    method: 'POST',
+    url: caminho,
+    headers: {
+      ...comoVitrine(hostDaLoja(loja.subdominio), 'POST', caminho, {
+        corpo: texto,
+        carrinho: extra.token,
+        ip: ipAleatorio(),
+        momento,
+        idempotencia: extra.chave,
+      }),
+      'content-type': 'application/json',
+    },
+    payload: texto,
+  });
+}
+
+/** Pedido Pix criado pelo checkout da vitrine (sem a cobrança, que é do worker). */
+async function pedidoPix(loja: LojaTeste, cpf = novoCpf()) {
+  const produto = await pedir('POST', '/painel/produtos', loja, {
+    nome: `Asaas ${randomUUID().slice(0, 8)}`,
+    status: 'ativo',
+    variacoes: [{ custoCentavos: 1000, ...MEDIDAS, precoCentavos: 5000, estoqueInicial: 5 }],
+  });
+  expect(produto.statusCode, produto.body).toBe(201);
+  const variacaoId = produtoPainelRespostaSchema.parse(produto.json()).variacoes[0]!.id;
+  const token = randomBytes(32).toString('base64url');
+  const item = await vitrine(
+    loja,
+    '/vitrine/carrinho/itens',
+    { variacaoId, quantidade: 1 },
+    { token },
+  );
+  expect(item.statusCode, item.body).toBe(200);
+  const resposta = await vitrine(
+    loja,
+    '/vitrine/checkout',
+    {
+      cliente: { email: 'ana@exemplo.com', nome: 'Ana Souza', cpf, telefone: '11987654321' },
+      endereco: {
+        cep: '01310100',
+        logradouro: 'Av. Paulista',
+        numero: '1000',
+        bairro: 'Bela Vista',
+        cidade: 'São Paulo',
+        uf: 'SP',
+      },
+      metodoPagamento: 'pix',
+      totalEsperadoCentavos: TOTAL,
+    },
+    { token, chave: randomUUID() },
+  );
+  expect(resposta.statusCode, resposta.body).toBe(201);
+  return { pedido: pedidoRespostaSchema.parse(resposta.json()), cpf };
+}
+
+/** Entrega `pedido.criado` ao consumidor da cobrança, como o despachante. */
+function cobrar(loja: LojaTeste, pedidoId: string) {
+  const evento: DadosJobEvento = {
+    tenantId: loja.id,
+    eventoId: randomUUID(),
+    tipo: 'pedido.criado',
+    agregadoId: pedidoId,
+    dados: { pedidoId },
+  };
+  return executarJobDaLoja(contexto, evento, evento.eventoId, () => cobranca.tratar(evento));
+}
+
+const pagamentosDo = (loja: LojaTeste, pedidoId: string) =>
+  consultar<{
+    status: string;
+    id_externo: string | null;
+    pix_copia_cola: string | null;
+    provedor: string;
+  }>(
+    loja.id,
+    'select status, id_externo, pix_copia_cola, provedor from pagamentos where pedido_id = $1 order by created_at',
+    [pedidoId],
+  );
+
+const statusPedido = async (loja: LojaTeste, pedidoId: string) =>
+  (
+    await consultar<{ status: string }>(loja.id, 'select status from pedidos where id = $1', [
+      pedidoId,
+    ])
+  )[0]!.status;
+
+/** Expira o pedido como se o relógio estivesse 1 min depois do prazo (dentro da 1 h de consulta). */
+async function expirarDepoisDoPrazo(loja: LojaTeste, pedidoId: string) {
+  const [linha] = await consultar<{ expira_em: Date }>(
+    loja.id,
+    'select expira_em from pedidos where id = $1',
+    [pedidoId],
+  );
+  const relogio = vi.spyOn(Date, 'now').mockReturnValue(linha!.expira_em.getTime() + 60_000);
+  try {
+    return await comoJob(loja.id, () => expiracao.expirarPedido(pedidoId));
+  } finally {
+    relogio.mockRestore();
+  }
+}
+
+beforeAll(async () => {
+  asaas = await AsaasFalso.iniciar();
+  process.env.ASAAS_URL_SANDBOX = asaas.url;
+  process.env.ASAAS_URL_PRODUCAO = asaas.url;
+  process.env.ASAAS_TIMEOUT_MS = '1000';
+  app = await criarApp();
+  const bancoE2E = inject('bancoE2E');
+  poolApp = new pg.Pool({ connectionString: bancoE2E.urlApp, max: 3 });
+  poolPlataforma = new pg.Pool({ connectionString: bancoE2E.urlPlataforma, max: 2 });
+  contexto = app.get(ContextoRequisicao);
+  banco = app.get(BancoLoja);
+  resolvedor = app.get(ResolvedorProvedorPagamento, { strict: false });
+  testeConexao = new TesteConexaoConsumidor(
+    banco,
+    contexto,
+    app.get(IntegracoesLeitura, { strict: false }),
+    app.get(FabricasPagamento, { strict: false }),
+  );
+  cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedor);
+  const pedidos = app.get(PedidosService, { strict: false });
+  expiracao = new ExpiracaoPedidosService(
+    banco,
+    contexto,
+    pedidos,
+    new ConfirmacaoPagamentoService(banco, pedidos, resolvedor),
+  );
+});
+
+afterEach(() => asaas.limparAlavancas());
+
+afterAll(async () => {
+  await app?.close();
+  await poolApp?.end();
+  await poolPlataforma?.end();
+  await asaas?.fechar();
+  delete process.env.ASAAS_URL_SANDBOX;
+  delete process.env.ASAAS_URL_PRODUCAO;
+  delete process.env.ASAAS_TIMEOUT_MS;
+});
+
+describe('Asaas: conectar e testar', () => {
+  it('aparece como disponível; conectar guarda só a dica, nunca a chave nem o token', async () => {
+    const loja = await novaLoja();
+    const lista = listaIntegracoesRespostaSchema.parse(
+      (await pedir('GET', '/painel/integracoes', loja)).json(),
+    );
+    expect(lista.provedoresPagamento).toContain('asaas');
+
+    const resposta = await conectar(loja);
+    expect(integracaoRespostaSchema.parse(resposta.json())).toMatchObject({
+      provedor: 'asaas',
+      ambiente: 'sandbox',
+      configurada: true,
+      credencialDica: `…${loja.chave.slice(-4)}`,
+      ativa: false,
+      statusConexao: 'nao_testada',
+    });
+    const [linha] = await consultar<{ credenciais_cifradas: string }>(
+      loja.id,
+      "select credenciais_cifradas from integracoes_loja where provedor = 'asaas'",
+    );
+    const listaDepois = await pedir('GET', '/painel/integracoes', loja);
+    const auditoria = await consultar(
+      loja.id,
+      "select dados from auditoria_loja where acao like 'integracao.%'",
+    );
+    for (const texto of [
+      resposta.body,
+      listaDepois.body,
+      linha!.credenciais_cifradas,
+      JSON.stringify(auditoria),
+    ]) {
+      expect(texto).not.toContain(loja.chave);
+      expect(texto).not.toContain(loja.chave.slice(11, 40));
+    }
+    // O token do webhook nasce cifrado junto com a chave e não vem do cliente.
+    const comToken = await pedir('PUT', ASAAS, loja, {
+      ambiente: 'sandbox',
+      credenciais: { chaveApi: loja.chave, tokenWebhook: 'x'.repeat(43) },
+    });
+    expect(comToken.statusCode).toBe(400);
+    expect(comToken.body).not.toContain(loja.chave);
+  });
+
+  it('o ambiente e a chave são obrigatórios (400)', async () => {
+    const loja = await novaLoja();
+    for (const payload of [
+      {},
+      { ambiente: 'sandbox' },
+      { credenciais: { chaveApi: loja.chave } },
+    ]) {
+      expect((await pedir('PUT', ASAAS, loja, payload)).statusCode, JSON.stringify(payload)).toBe(
+        400,
+      );
+    }
+  });
+
+  it('teste de conexão: ok com a chave da conta; falhou com credenciais_invalidas com outra', async () => {
+    const loja = await novaLoja();
+    await conectar(loja);
+    expect(await testar(loja)).toBe('ok');
+    expect(asaas.requisicoes.at(-1)).toMatchObject({ caminho: '/v3/webhooks', chave: loja.chave });
+
+    await conectar(loja, `$aact_hmlg_${randomBytes(24).toString('hex')}`);
+    expect(await testar(loja)).toBe('falhou');
+    const [linha] = await consultar<{ status_conexao: string; erro_codigo: string }>(
+      loja.id,
+      "select status_conexao, erro_codigo from integracoes_loja where provedor = 'asaas'",
+    );
+    expect(linha).toEqual({ status_conexao: 'falhou', erro_codigo: 'credenciais_invalidas' });
+  });
+
+  it('Asaas fora do ar no teste: falhou com provedor_indisponivel', async () => {
+    const loja = await novaLoja();
+    await conectar(loja);
+    asaas.falhar(503);
+    expect(await testar(loja)).toBe('falhou');
+    const [linha] = await consultar<{ erro_codigo: string }>(
+      loja.id,
+      "select erro_codigo from integracoes_loja where provedor = 'asaas'",
+    );
+    expect(linha!.erro_codigo).toBe('provedor_indisponivel');
+  });
+});
+
+describe('Asaas: cobrança Pix do pedido', () => {
+  it('checkout → cobrança: Pix com BR Code válido e cliente sem notificações do Asaas', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido, cpf } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    expect(pagamento).toMatchObject({ status: 'pendente', provedor: 'asaas' });
+    expect(pagamento!.id_externo).toMatch(/^pay_/);
+    expect(validarBrCode(pagamento!.pix_copia_cola!)).toBe(true);
+
+    const conta = asaas.conta(loja.chave);
+    expect([...conta.clientes.values()]).toMatchObject([
+      { cpfCnpj: cpf, name: 'Ana Souza', email: null, notificationDisabled: true },
+    ]);
+    expect(conta.cobrancas.get(pagamento!.id_externo!)).toMatchObject({
+      value: 70,
+      billingType: 'PIX',
+    });
+  });
+
+  it('o job repetido não cria segunda cobrança nem segundo cliente', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    await cobrar(loja, pedido.id);
+    const conta = asaas.conta(loja.chave);
+    expect(conta.cobrancas.size).toBe(1);
+    expect(conta.clientes.size).toBe(1);
+
+    // Pagamento gravado sem id externo (job interrompido): a nova entrega reaproveita pela referência.
+    const loja2 = await novaLoja();
+    await ligarAsaas(loja2);
+    const { pedido: pedido2 } = await pedidoPix(loja2);
+    asaas.qrInvalido = true; // cria cliente e cobrança, falha no QR (repetível)
+    await expect(cobrar(loja2, pedido2.id)).rejects.toMatchObject({ codigo: 'resposta_invalida' });
+    asaas.qrInvalido = false;
+    await cobrar(loja2, pedido2.id);
+    const conta2 = asaas.conta(loja2.chave);
+    expect(conta2.cobrancas.size).toBe(1);
+    expect(conta2.clientes.size).toBe(1);
+    const [pagamento2] = await pagamentosDo(loja2, pedido2.id);
+    expect(pagamento2!.id_externo).toBe([...conta2.cobrancas.keys()][0]);
+  });
+
+  it('timeout e 500: erro repetível (a fila repete), pagamento pendente sem id; depois conclui', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido, cpf } = await pedidoPix(loja);
+
+    asaas.atrasar(1_500);
+    const timeout = await cobrar(loja, pedido.id).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(timeout).toBeInstanceOf(ErroProvedorPagamento);
+    expect(timeout).toMatchObject({ codigo: 'provedor_indisponivel', repetivel: true });
+    expect((timeout as Error).message).not.toContain(cpf);
+
+    asaas.falhar(500);
+    await expect(cobrar(loja, pedido.id)).rejects.toMatchObject({
+      codigo: 'provedor_indisponivel',
+    });
+    expect(await pagamentosDo(loja, pedido.id)).toMatchObject([
+      { status: 'pendente', id_externo: null },
+    ]);
+
+    await cobrar(loja, pedido.id);
+    expect((await pagamentosDo(loja, pedido.id))[0]!.id_externo).toMatch(/^pay_/);
+  });
+
+  it('401: não repetível, vai para a fila de problemas sem CPF; o pagamento é cancelado', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido, cpf } = await pedidoPix(loja);
+    asaas.falhar(401);
+    const erro = await cobrar(loja, pedido.id).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(erro).toBeInstanceOf(UnrecoverableError);
+    expect((erro as Error).message).toBe('provedor_pagamento:credenciais_invalidas');
+    expect(JSON.stringify({ m: (erro as Error).message, s: (erro as Error).stack })).not.toContain(
+      cpf,
+    );
+    expect(await pagamentosDo(loja, pedido.id)).toMatchObject([
+      { status: 'cancelado', id_externo: null },
+    ]);
+  });
+});
+
+describe('Asaas: confirmação pela expiração (sem webhook até a 3c)', () => {
+  it('pago no Asaas: a expiração consulta e confirma o pedido', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo!, 'RECEIVED');
+
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('pago');
+    expect(await statusPedido(loja, pedido.id)).toBe('pago');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('aprovado');
+  });
+
+  it('paga, mas com outra chave (outra loja na mesma conta): não confirma, o pedido expira', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.mudarStatus(loja.chave, pagamento!.id_externo!, 'RECEIVED');
+    asaas.conta(loja.chave).cobrancas.get(pagamento!.id_externo!)!.externalReference = randomUUID();
+
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('expirado');
+    expect((await pagamentosDo(loja, pedido.id))[0]!.status).toBe('pendente');
+  });
+
+  it('apagada no Asaas: o pedido expira', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const { pedido } = await pedidoPix(loja);
+    await cobrar(loja, pedido.id);
+    const [pagamento] = await pagamentosDo(loja, pedido.id);
+    asaas.apagar(loja.chave, pagamento!.id_externo!);
+
+    expect(await expirarDepoisDoPrazo(loja, pedido.id)).toBe('expirado');
+    expect(await statusPedido(loja, pedido.id)).toBe('expirado');
+  });
+
+  it('webhook do Asaas: 401 até a 3c, mesmo com a integração ligada', async () => {
+    const loja = await novaLoja();
+    await ligarAsaas(loja);
+    const resposta = await app.inject({
+      method: 'POST',
+      url: `/webhooks/pagamentos/asaas/${loja.id}`,
+      headers: { 'content-type': 'application/json', 'asaas-access-token': 'x'.repeat(43) },
+      payload: JSON.stringify({ id: 'evt_1', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_1' } }),
+      remoteAddress: ipAleatorio(),
+    });
+    expect(resposta.statusCode).toBe(401);
+  });
+});
+
+describe('Asaas: isolamento entre lojas', () => {
+  it('a credencial cifrada da A não monta o adaptador na B', async () => {
+    const A = await novaLoja();
+    const B = await novaLoja();
+    await conectar(A);
+    await conectar(B);
+    const [daA] = await consultar<{ credenciais_cifradas: string }>(
+      A.id,
+      "select credenciais_cifradas from integracoes_loja where provedor = 'asaas'",
+    );
+    await consultar(
+      B.id,
+      "update integracoes_loja set credenciais_cifradas = $1 where provedor = 'asaas'",
+      [daA!.credenciais_cifradas],
+    );
+    expect(await comoJob(B.id, () => resolvedor.daLoja(B.id, 'asaas'))).toBeNull();
+    expect(await testar(B)).toBe('falhou');
+  });
+
+  it('a cobrança da Brisa usa a chave da Brisa (o Asaas confere a chave por requisição)', async () => {
+    const A = await novaLoja();
+    const B = await novaLoja();
+    await ligarAsaas(A);
+    await ligarAsaas(B);
+    const { pedido } = await pedidoPix(B);
+    const inicio = asaas.requisicoes.length;
+    await cobrar(B, pedido.id);
+    const chamadas = asaas.requisicoes.slice(inicio);
+    expect(chamadas.length).toBeGreaterThan(0);
+    expect(chamadas.every((r) => r.chave === B.chave)).toBe(true);
+    expect(asaas.conta(A.chave).cobrancas.size).toBe(0);
+    expect(asaas.conta(B.chave).cobrancas.size).toBe(1);
+
+    // Com a loja A no contexto, o adaptador da A não acha a cobrança da B.
+    const [pagamento] = await pagamentosDo(B, pedido.id);
+    const daA = await comoJob(A.id, () => resolvedor.daLoja(A.id, 'asaas'));
+    expect(await daA!.consultarCobranca(pagamento!.id_externo!)).toBeNull();
+  });
+});

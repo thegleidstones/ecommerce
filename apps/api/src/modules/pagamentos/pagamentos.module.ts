@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { IntegracoesModule } from '../integracoes/integracoes.module.js';
+import { FabricaPagamentoAsaas } from './asaas/fabrica-pagamento-asaas.js';
 import { FabricaPagamentoFalso } from './fabrica-pagamento-falso.js';
 import {
   FABRICAS_PAGAMENTO,
@@ -19,9 +20,10 @@ import { ResolvedorProvedorPagamento } from './resolvedor-provedor-pagamento.js'
   providers: [
     ProvedorPagamentoFalso,
     FabricaPagamentoFalso,
+    FabricaPagamentoAsaas,
     {
       provide: FABRICAS_PAGAMENTO,
-      inject: [FabricaPagamentoFalso],
+      inject: [FabricaPagamentoFalso, FabricaPagamentoAsaas],
       useFactory: (...fabricas: FabricaProvedorPagamento[]) => fabricas,
     },
     FabricasPagamento,

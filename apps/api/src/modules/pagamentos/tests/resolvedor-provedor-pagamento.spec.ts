@@ -4,6 +4,7 @@ import type {
   IntegracaoParaAdaptador,
   IntegracoesLeitura,
 } from '../../integracoes/integracoes.leitura.js';
+import { FabricaPagamentoAsaas } from '../asaas/fabrica-pagamento-asaas.js';
 import { FabricasPagamento, type FabricaProvedorPagamento } from '../fabricas-pagamento.js';
 import type { ProvedorPagamento } from '../provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from '../resolvedor-provedor-pagamento.js';
@@ -113,7 +114,50 @@ describe('FabricasPagamento', () => {
 
   it('provedor desconhecido: null', () => {
     const fabricas = new FabricasPagamento([fabricaFalso(true)]);
-    expect(fabricas.fabrica('asaas')).toBeNull();
-    expect(fabricas.montar(integracao({ provedor: 'asaas' }))).toBeNull();
+    expect(fabricas.fabrica('mercadopago')).toBeNull();
+    expect(fabricas.montar(integracao({ provedor: 'mercadopago' }))).toBeNull();
+  });
+
+  it('o Asaas fica disponível em qualquer ambiente, ao lado do falso', () => {
+    const fabricas = new FabricasPagamento([
+      fabricaFalso(false),
+      new FabricaPagamentoAsaas({
+        NODE_ENV: 'development',
+        PERMITIR_ADAPTADORES_FALSOS: 'nao',
+        PERMITIR_ASAAS_EM_PRODUCAO: 'nao',
+        ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
+        ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
+        ASAAS_TIMEOUT_MS: 1_000,
+        APP_VERSION: 'teste',
+      }),
+    ]);
+    expect(fabricas.disponiveis()).toEqual(['asaas']);
+    expect(fabricas.semCredenciais('asaas')).toBe(false);
+  });
+});
+
+describe('ResolvedorProvedorPagamento com o Asaas', () => {
+  it('credencial que a fábrica recusa (fora do formato) conta como sem integração', async () => {
+    const asaas = integracao({ provedor: 'asaas', credenciais: { chaveApi: 'curta' } });
+    const leitura = {
+      ativa: () => Promise.resolve(asaas),
+      doProvedor: () => Promise.resolve(asaas),
+    } as unknown as IntegracoesLeitura;
+    const resolvedor = new ResolvedorProvedorPagamento(
+      leitura,
+      new FabricasPagamento([
+        new FabricaPagamentoAsaas({
+          NODE_ENV: 'development',
+          PERMITIR_ADAPTADORES_FALSOS: 'nao',
+          PERMITIR_ASAAS_EM_PRODUCAO: 'nao',
+          ASAAS_URL_SANDBOX: 'https://sandbox.teste/v3',
+          ASAAS_URL_PRODUCAO: 'https://producao.teste/v3',
+          ASAAS_TIMEOUT_MS: 1_000,
+          APP_VERSION: 'teste',
+        }),
+      ]),
+    );
+    expect(await resolvedor.daLoja(LOJA)).toBeNull();
+    expect(await resolvedor.daLoja(LOJA, 'asaas')).toBeNull();
   });
 });

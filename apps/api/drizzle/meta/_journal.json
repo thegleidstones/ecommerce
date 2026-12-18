@@ -141,6 +141,13 @@
       "when": 1797536572540,
       "tag": "0019_integracoes_loja",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797558806996,
+      "tag": "0020_integracoes_asaas",
+      "breakpoints": true
     }
   ]
 }

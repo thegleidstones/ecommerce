@@ -83,7 +83,7 @@ export interface DescricaoProvedor {
   ambientes: readonly AmbienteIntegracao[];
 }
 
-/** O que a tela mostra de cada provedor. A fatia 3 acrescenta o Asaas aqui. */
+/** O que a tela mostra de cada provedor. */
 export const CREDENCIAIS_PROVEDOR: Record<ProvedorPagamentoNome, DescricaoProvedor> = {
   falso: {
     nome: 'Pagamento de teste',
@@ -91,6 +91,19 @@ export const CREDENCIAIS_PROVEDOR: Record<ProvedorPagamentoNome, DescricaoProved
       'Aprova os pagamentos sem cobrar ninguém. Serve para experimentar a loja antes de ligar um provedor de verdade.',
     campos: [],
     ambientes: ['sandbox'],
+  },
+  asaas: {
+    nome: 'Asaas',
+    descricao:
+      'Recebe por Pix direto na sua conta do Asaas. Use o ambiente de testes (sandbox) para experimentar antes de vender.',
+    campos: [
+      {
+        chave: 'chaveApi',
+        rotulo: 'Chave de API',
+        dica: 'No Asaas, em Integrações > Chaves de API. A chave do sandbox só funciona no ambiente de testes.',
+      },
+    ],
+    ambientes: ['sandbox', 'producao'],
   },
 };
 
@@ -134,6 +147,13 @@ const MENSAGENS_ERRO_CONEXAO: Record<string, string> = {
   credenciais_ilegiveis:
     'Não foi possível ler as credenciais guardadas. Informe as credenciais de novo.',
   erro_desconhecido: 'O provedor respondeu de um jeito inesperado. Tente testar de novo.',
+  credenciais_invalidas:
+    'O provedor recusou a chave. Confira se ela é do ambiente escolhido e informe de novo.',
+  limite_provedor:
+    'O provedor pediu para esperar um pouco. Tente testar de novo em alguns minutos.',
+  provedor_indisponivel: 'O provedor não respondeu agora. Tente testar de novo em alguns minutos.',
+  requisicao_recusada: 'O provedor recusou o pedido. Confira os dados da sua conta no provedor.',
+  resposta_invalida: 'O provedor respondeu de um jeito inesperado. Tente testar de novo.',
 };
 
 /** Texto da última falha do teste (o código já vem normalizado pela API). */

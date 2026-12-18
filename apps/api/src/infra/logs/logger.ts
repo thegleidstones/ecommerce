@@ -20,7 +20,15 @@ const CAMPOS_CLIENTE = [
 ];
 
 /** Credenciais das integrações das lojas (decisão 0008), decifradas ou não. */
-const CAMPOS_CREDENCIAIS = ['credenciais', 'credenciaisCifradas', 'credenciais_cifradas'];
+const CAMPOS_CREDENCIAIS = [
+  'credenciais',
+  'credenciaisCifradas',
+  'credenciais_cifradas',
+  // Asaas (fatia 3b): chave de API do lojista e token do webhook (3c).
+  'chaveApi',
+  'tokenWebhook',
+  'access_token',
+];
 
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
 export function criarLogger(
@@ -48,6 +56,8 @@ export function criarLogger(
         'req.headers["x-vitrine-ip"]',
         'req.headers["x-vitrine-assinatura"]',
         'req.headers["idempotency-key"]',
+        // Token do webhook do Asaas (fatia 3c), já oculto desde a 3b.
+        'req.headers["asaas-access-token"]',
         'res.headers["set-cookie"]',
         '*.senha',
         '*.password',

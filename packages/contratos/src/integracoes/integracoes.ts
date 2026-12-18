@@ -10,8 +10,8 @@ import { z } from 'zod';
 export const categoriaIntegracaoSchema = z.enum(['pagamento']);
 export type CategoriaIntegracao = z.infer<typeof categoriaIntegracaoSchema>;
 
-/** Provedores de pagamento. Só o falso até o Asaas (fatia 3). */
-export const provedorPagamentoSchema = z.enum(['falso']);
+/** Provedores de pagamento: o falso (teste) e o Asaas (etapa 5, fatia 3b). */
+export const provedorPagamentoSchema = z.enum(['falso', 'asaas']);
 export type ProvedorPagamentoNome = z.infer<typeof provedorPagamentoSchema>;
 
 export const ambienteIntegracaoSchema = z.enum(['sandbox', 'producao']);
@@ -21,15 +21,32 @@ export const statusConexaoSchema = z.enum(['nao_testada', 'ok', 'falhou']);
 export type StatusConexao = z.infer<typeof statusConexaoSchema>;
 
 /**
+ * Chave de API do Asaas (no Asaas: Integrações > Chaves de API). Sem espaço; o tamanho é folgado
+ * porque a documentação não fixa o formato. Nunca volta em resposta.
+ */
+export const chaveApiAsaasSchema = z
+  .string()
+  .trim()
+  .min(30)
+  .max(300)
+  .regex(/^\S+$/, { message: 'a chave não pode ter espaço' });
+
+/**
  * PUT /painel/integracoes/pagamento/:provedor (conectar ou trocar as credenciais). O provedor vem
  * do caminho e entra aqui para discriminar as credenciais de cada um. O falso não tem credencial e
- * só existe em sandbox.
+ * só existe em sandbox. O Asaas exige o ambiente e a chave de API; o token do webhook é gerado pela
+ * API (o strictObject recusa qualquer outro campo vindo do cliente).
  */
 export const conectarIntegracaoSchema = z.discriminatedUnion('provedor', [
   z.strictObject({
     provedor: z.literal('falso'),
     ambiente: z.literal('sandbox').default('sandbox'),
     credenciais: z.strictObject({}).default({}),
+  }),
+  z.strictObject({
+    provedor: z.literal('asaas'),
+    ambiente: ambienteIntegracaoSchema,
+    credenciais: z.strictObject({ chaveApi: chaveApiAsaasSchema }),
   }),
 ]);
 export type ConectarIntegracao = z.infer<typeof conectarIntegracaoSchema>;

@@ -1,4 +1,10 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   conectarIntegracaoSchema,
   type CategoriaIntegracao,
@@ -74,15 +80,25 @@ export class IntegracoesService {
    * credencial, conectado de novo): devolve o estado, sem escrever.
    */
   async conectar(provedor: string, corpo: ConectarIntegracaoCorpo): Promise<IntegracaoResposta> {
-    if (!this.fabricas.fabrica(provedor)) throw naoEncontrada();
+    const fabrica = this.fabricas.fabrica(provedor);
+    if (!fabrica) throw naoEncontrada();
     const entrada = validarConexao.transform({ provedor, ...corpo });
+    if (fabrica.ambientePermitido?.(entrada.ambiente) === false) {
+      throw new BadRequestException({
+        mensagem: 'Este ambiente do provedor não está disponível aqui.',
+        motivo: 'ambiente_indisponivel',
+      });
+    }
     const tenantId = this.contexto.tenantIdObrigatorio();
     const dono = { tenantId, categoria: CATEGORIA, provedor: entrada.provedor };
     const credenciais: Readonly<Record<string, unknown>> = entrada.credenciais;
-    const cifradas =
-      Object.keys(credenciais).length > 0 ? cifrarCredenciais(this.cofre, dono, credenciais) : null;
-    // Por provedor (Asaas: fim da chave de API); o falso não tem.
-    const credencialDica: string | null = null;
+    // Por provedor: o Asaas acrescenta o token do webhook e dá o fim da chave como dica.
+    const preparadas =
+      Object.keys(credenciais).length === 0
+        ? null
+        : (fabrica.prepararCredenciais?.(credenciais) ?? { guardar: credenciais, dica: null });
+    const cifradas = preparadas ? cifrarCredenciais(this.cofre, dono, preparadas.guardar) : null;
+    const credencialDica = preparadas?.dica ?? null;
 
     try {
       return await this.banco.transacao(async (tx) => {

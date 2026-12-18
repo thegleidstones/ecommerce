@@ -1,0 +1,281 @@
+import { randomBytes } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { setTimeout as esperar } from 'node:timers/promises';
+import { crc16Ccitt } from '../../src/modules/pagamentos/br-code.js';
+
+/*
+ * Servidor falso do Asaas para os testes (etapa 5, fatia 3b). Só o que o adaptador usa, no formato
+ * da documentação oficial: webhooks (listagem), clientes, cobranças e QR Pix. Cada chave de API é
+ * uma conta separada (o estado de uma loja não aparece na outra), e chave desconhecida dá 401.
+ * Alavancas: falhar com um status, atrasar além do timeout e devolver QR inválido.
+ */
+
+export interface ClienteFalso {
+  id: string;
+  name: string;
+  cpfCnpj: string;
+  email: string | null;
+  notificationDisabled: boolean;
+  deleted: boolean;
+}
+
+export interface CobrancaFalsa {
+  id: string;
+  customer: string;
+  billingType: string;
+  value: number;
+  dueDate: string;
+  externalReference: string | null;
+  description: string | null;
+  status: string;
+  deleted: boolean;
+}
+
+export interface ContaFalsa {
+  clientes: Map<string, ClienteFalso>;
+  cobrancas: Map<string, CobrancaFalsa>;
+}
+
+export interface RequisicaoRecebida {
+  metodo: string;
+  caminho: string;
+  consulta: Record<string, string>;
+  chave: string | null;
+  userAgent: string | null;
+  corpo: unknown;
+}
+
+const tlv = (id: string, valor: string) => `${id}${String(valor.length).padStart(2, '0')}${valor}`;
+
+/** BR Code Pix válido (com CRC), como o do Asaas. */
+export function brCodeDeTeste(valor: number, txid: string): string {
+  const conta = tlv('00', 'br.gov.bcb.pix') + tlv('01', 'b0e4a6c2-1f3d-4c5e-9a7b-8d6f2e1c0a9b');
+  const semCrc =
+    tlv('00', '01') +
+    tlv('26', conta) +
+    tlv('52', '0000') +
+    tlv('53', '986') +
+    tlv('54', valor.toFixed(2)) +
+    tlv('58', 'BR') +
+    tlv('59', 'LOJA DE TESTE') +
+    tlv('60', 'SAO PAULO') +
+    tlv('62', tlv('05', txid.replace(/[^A-Za-z0-9]/g, '').slice(0, 25))) +
+    '6304';
+  return semCrc + crc16Ccitt(semCrc);
+}
+
+const novoId = (prefixo: string) => `${prefixo}_${randomBytes(8).toString('hex')}`;
+
+export class AsaasFalso {
+  readonly contas = new Map<string, ContaFalsa>();
+  readonly requisicoes: RequisicaoRecebida[] = [];
+  private falhas: { status: number; vezes: number } | null = null;
+  private atraso: { ms: number; vezes: number } | null = null;
+  qrInvalido = false;
+
+  private constructor(
+    private readonly servidor: Server,
+    readonly url: string,
+  ) {}
+
+  static async iniciar(): Promise<AsaasFalso> {
+    const servidor = createServer();
+    await new Promise<void>((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    const { port } = servidor.address() as AddressInfo;
+    const instancia = new AsaasFalso(servidor, `http://127.0.0.1:${port}/v3`);
+    servidor.on('request', (req: IncomingMessage, res: ServerResponse) => {
+      void instancia.tratar(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+    });
+    return instancia;
+  }
+
+  fechar(): Promise<void> {
+    this.servidor.closeAllConnections();
+    return new Promise((pronto) => this.servidor.close(() => pronto()));
+  }
+
+  /** Abre uma conta com uma chave de API nova (formato da doc, com 50+ caracteres). */
+  novaConta(): string {
+    const chave = `$aact_hmlg_${randomBytes(24).toString('hex')}`;
+    this.contas.set(chave, { clientes: new Map(), cobrancas: new Map() });
+    return chave;
+  }
+
+  conta(chave: string): ContaFalsa {
+    const conta = this.contas.get(chave);
+    if (!conta) throw new Error('Conta falsa inexistente.');
+    return conta;
+  }
+
+  /** As próximas `vezes` requisições respondem com `status`. */
+  falhar(status: number, vezes = 1): void {
+    this.falhas = { status, vezes };
+  }
+
+  /** As próximas `vezes` requisições demoram `ms` antes de responder. */
+  atrasar(ms: number, vezes = 1): void {
+    this.atraso = { ms, vezes };
+  }
+
+  limparAlavancas(): void {
+    this.falhas = null;
+    this.atraso = null;
+    this.qrInvalido = false;
+  }
+
+  /** O comprador pagou (ou outro status do Asaas). */
+  mudarStatus(chave: string, id: string, status: string): void {
+    this.conta(chave).cobrancas.get(id)!.status = status;
+  }
+
+  apagar(chave: string, id: string): void {
+    this.conta(chave).cobrancas.get(id)!.deleted = true;
+  }
+
+  private async tratar(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://asaas.teste');
+    const partes: Buffer[] = [];
+    for await (const parte of req) partes.push(parte as Buffer);
+    const texto = Buffer.concat(partes).toString('utf8');
+    const chave = typeof req.headers.access_token === 'string' ? req.headers.access_token : null;
+    this.requisicoes.push({
+      metodo: req.method ?? 'GET',
+      caminho: url.pathname,
+      consulta: Object.fromEntries(url.searchParams),
+      chave,
+      userAgent: req.headers['user-agent'] ?? null,
+      corpo: texto ? (JSON.parse(texto) as unknown) : null,
+    });
+
+    if (this.atraso && this.atraso.vezes > 0) {
+      this.atraso.vezes--;
+      await esperar(this.atraso.ms);
+    }
+    if (this.falhas && this.falhas.vezes > 0) {
+      this.falhas.vezes--;
+      return responder(res, this.falhas.status, {
+        errors: [{ code: 'erro_simulado', description: 'Falha simulada pelo teste.' }],
+      });
+    }
+    const conta = chave ? this.contas.get(chave) : undefined;
+    if (!conta) {
+      return responder(res, 401, {
+        errors: [
+          {
+            code: 'invalid_access_token',
+            description: 'A chave de API informada não pertence a este ambiente',
+          },
+        ],
+      });
+    }
+    const corpo = (texto ? JSON.parse(texto) : {}) as Record<string, unknown>;
+    const rota = `${req.method} ${url.pathname}`;
+    const id = /^\/v3\/payments\/([^/]+)(\/pixQrCode)?$/.exec(url.pathname);
+
+    if (rota === 'GET /v3/webhooks') return responder(res, 200, lista([]));
+    if (rota === 'GET /v3/customers') {
+      const cpf = url.searchParams.get('cpfCnpj');
+      return responder(
+        res,
+        200,
+        lista([...conta.clientes.values()].filter((c) => c.cpfCnpj === cpf)),
+      );
+    }
+    if (rota === 'POST /v3/customers') {
+      if (typeof corpo.name !== 'string' || typeof corpo.cpfCnpj !== 'string') {
+        return recusar(res, 'invalid_object', `O CPF ${String(corpo.cpfCnpj)} é inválido.`);
+      }
+      const cliente: ClienteFalso = {
+        id: novoId('cus'),
+        name: corpo.name,
+        cpfCnpj: corpo.cpfCnpj,
+        email: typeof corpo.email === 'string' ? corpo.email : null,
+        notificationDisabled: corpo.notificationDisabled === true,
+        deleted: false,
+      };
+      conta.clientes.set(cliente.id, cliente);
+      return responder(res, 200, { object: 'customer', ...cliente });
+    }
+    if (rota === 'GET /v3/payments') {
+      const referencia = url.searchParams.get('externalReference');
+      return responder(
+        res,
+        200,
+        lista(
+          [...conta.cobrancas.values()].filter(
+            (c) => c.externalReference === referencia && !c.deleted,
+          ),
+        ),
+      );
+    }
+    if (rota === 'POST /v3/payments') {
+      const cliente = conta.clientes.get(String(corpo.customer));
+      if (
+        !cliente ||
+        corpo.billingType !== 'PIX' ||
+        typeof corpo.value !== 'number' ||
+        corpo.value <= 0
+      ) {
+        return recusar(res, 'invalid_customer', 'Cliente inválido ou não informado.');
+      }
+      if (typeof corpo.dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(corpo.dueDate)) {
+        return recusar(res, 'invalid_dueDate', 'Data de vencimento inválida.');
+      }
+      const cobranca: CobrancaFalsa = {
+        id: novoId('pay'),
+        customer: cliente.id,
+        billingType: 'PIX',
+        value: corpo.value,
+        dueDate: corpo.dueDate,
+        externalReference:
+          typeof corpo.externalReference === 'string' ? corpo.externalReference : null,
+        description: typeof corpo.description === 'string' ? corpo.description : null,
+        status: 'PENDING',
+        deleted: false,
+      };
+      conta.cobrancas.set(cobranca.id, cobranca);
+      return responder(res, 200, { object: 'payment', ...cobranca });
+    }
+    if (req.method === 'GET' && id) {
+      const cobranca = conta.cobrancas.get(id[1]!);
+      if (!cobranca) return responder(res, 404, {});
+      if (id[2]) {
+        const payload = this.qrInvalido
+          ? `${brCodeDeTeste(cobranca.value, cobranca.id).slice(0, -4)}0000`
+          : brCodeDeTeste(cobranca.value, cobranca.id);
+        return responder(res, 200, {
+          encodedImage: 'iVBORw0KGgo=',
+          payload,
+          expirationDate: `${cobranca.dueDate} 23:59:59`,
+        });
+      }
+      return responder(res, 200, { object: 'payment', ...cobranca });
+    }
+    return responder(res, 404, {});
+  }
+}
+
+function lista(itens: unknown[]) {
+  return {
+    object: 'list',
+    hasMore: false,
+    totalCount: itens.length,
+    limit: 10,
+    offset: 0,
+    data: itens,
+  };
+}
+
+/** 400 como o Asaas, com uma descrição que ecoa o dado recebido (o adaptador nunca a repassa). */
+function recusar(res: ServerResponse, code: string, description: string): void {
+  responder(res, 400, { errors: [{ code, description }] });
+}
+
+function responder(res: ServerResponse, status: number, corpo: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(corpo));
+}

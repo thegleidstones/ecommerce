@@ -24,7 +24,32 @@ describe('conectar integração', () => {
   });
 
   it('provedor desconhecido é recusado', () => {
-    expect(conectarIntegracaoSchema.safeParse({ provedor: 'asaas' }).success).toBe(false);
+    expect(conectarIntegracaoSchema.safeParse({ provedor: 'mercadopago' }).success).toBe(false);
+  });
+
+  it('o Asaas exige ambiente e chave de API, sem espaço e sem campo a mais', () => {
+    const chaveApi = `$aact_${'a'.repeat(40)}`;
+    expect(
+      conectarIntegracaoSchema.parse({
+        provedor: 'asaas',
+        ambiente: 'sandbox',
+        credenciais: { chaveApi: `  ${chaveApi} ` },
+      }),
+    ).toEqual({ provedor: 'asaas', ambiente: 'sandbox', credenciais: { chaveApi } });
+    const vale = (dados: Record<string, unknown>) =>
+      conectarIntegracaoSchema.safeParse({ provedor: 'asaas', ...dados }).success;
+    expect(vale({ ambiente: 'producao', credenciais: { chaveApi } })).toBe(true);
+    expect(vale({ credenciais: { chaveApi } })).toBe(false);
+    expect(vale({ ambiente: 'sandbox' })).toBe(false);
+    expect(vale({ ambiente: 'sandbox', credenciais: { chaveApi: 'curta' } })).toBe(false);
+    expect(vale({ ambiente: 'sandbox', credenciais: { chaveApi: 'a'.repeat(301) } })).toBe(false);
+    expect(
+      vale({ ambiente: 'sandbox', credenciais: { chaveApi: `${chaveApi} ${chaveApi}` } }),
+    ).toBe(false);
+    // O token do webhook é gerado pela API: o cliente nunca o manda.
+    expect(
+      vale({ ambiente: 'sandbox', credenciais: { chaveApi, tokenWebhook: 'x'.repeat(40) } }),
+    ).toBe(false);
   });
 
   it('corpo vazio vale; campo a mais não', () => {

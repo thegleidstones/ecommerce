@@ -35,6 +35,10 @@ x-ambiente-api: &ambiente-api
   # Botão "Simular pagamento (teste)": liberação própria em produção (qualquer comprador paga o
   # próprio pedido com ele). Só neste compose local.
   PERMITIR_SIMULAR_PAGAMENTO: sim
+  # Asaas (fatia 3b): endereços oficiais de cada ambiente; a chave é de cada loja, no painel.
+  ASAAS_URL_SANDBOX: ${ASAAS_URL_SANDBOX:-https://api-sandbox.asaas.com/v3}
+  ASAAS_URL_PRODUCAO: ${ASAAS_URL_PRODUCAO:-https://api.asaas.com/v3}
+  ASAAS_TIMEOUT_MS: ${ASAAS_TIMEOUT_MS:-10000}
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
 x-ambiente-so-api: &ambiente-so-api
