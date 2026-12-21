@@ -50,6 +50,15 @@ describe('papéis e permissões', () => {
   });
 });
 
+describe('envios', () => {
+  it('dono e gerente gerem a etiqueta; operador e somente leitura só veem', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'envios.gerir'),
+    );
+    expect(comPermissao).toEqual(['dono', 'gerente']);
+  });
+});
+
 describe('integrações', () => {
   it('só o dono gere as integrações (define para onde vai o dinheiro)', () => {
     const comPermissao = papelLojistaSchema.options.filter((papel) =>

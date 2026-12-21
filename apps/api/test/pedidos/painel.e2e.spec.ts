@@ -258,6 +258,9 @@ describe('painel: detalhe do pedido', () => {
       },
       enderecoEntrega: { cep: '01310100', uf: 'SP' },
       encerradoEm: null,
+      // Etiqueta (etapa 5, fatia 8d): nenhuma pedida; o frete falso não gera etiqueta.
+      envio: null,
+      podeGerirEnvio: false,
     });
     expect(corpo.itens).toEqual([
       expect.objectContaining({ produtoNome: 'Camiseta', quantidade: 2, totalCentavos: 10000 }),

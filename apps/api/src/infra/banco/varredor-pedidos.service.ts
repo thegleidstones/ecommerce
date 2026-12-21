@@ -12,6 +12,11 @@ export interface IntegracaoARenovar {
   integracaoId: string;
 }
 
+export interface EnvioAReconsultar {
+  tenantId: string;
+  envioId: string;
+}
+
 export interface CobrancaAReconsultar {
   tenantId: string;
   pagamentoId: string;
@@ -71,5 +76,16 @@ export class VarredorPedidos {
       [limite],
     );
     return rows.map((r) => ({ tenantId: r.tenant_id, integracaoId: r.integracao_id }));
+  }
+
+  /**
+   * Envios em compra ou cancelamento sem conclusão há mais de 15 min (etiqueta; etapa 5, fatia 8d).
+   */
+  async enviosAReconsultar(limite: number): Promise<EnvioAReconsultar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; envio_id: string }>(
+      'select tenant_id, envio_id from envios_a_reconsultar($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, envioId: r.envio_id }));
   }
 }

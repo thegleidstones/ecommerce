@@ -24,6 +24,12 @@ const CAMPOS_CLIENTE = [
   'inscricaoEstadual',
   // Token do desafio anti-robô (vale uma vez, mas nunca vai para o log).
   'verificacaoHumana',
+  // Etiqueta (fatia 8d): chave da NF-e do pedido, destinatário e conteúdo do volume.
+  'nfeChave',
+  'nfe_chave',
+  'chave',
+  'destinatario',
+  'produtos',
 ];
 
 /** Credenciais das integrações das lojas (decisão 0008), decifradas ou não. */

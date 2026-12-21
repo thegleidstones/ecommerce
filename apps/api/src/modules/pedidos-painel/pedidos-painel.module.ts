@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { CotacaoFreteService } from '../frete/cotacao-frete.service.js';
+import { FreteModule } from '../frete/frete.module.js';
 import { PagamentosModule } from '../pagamentos/pagamentos.module.js';
 import { PedidosPainelController } from './pedidos-painel.controller.js';
 import { PedidosPainelService } from './pedidos-painel.service.js';
@@ -8,9 +10,10 @@ import { PedidosPainelService } from './pedidos-painel.service.js';
  * sem rotas porque o worker o importa. Registrado só no AppModule.
  */
 @Module({
-  // Estorno de divergentes (etapa 5, fatia 5a).
-  imports: [PagamentosModule],
+  // Estorno de divergentes (etapa 5, fatia 5a) e etiqueta de envio (fatia 8d).
+  imports: [PagamentosModule, FreteModule],
   controllers: [PedidosPainelController],
-  providers: [PedidosPainelService],
+  // Cotação nova da etiqueta: só na API, com os tetos da loja (como na vitrine).
+  providers: [PedidosPainelService, CotacaoFreteService],
 })
 export class PedidosPainelModule {}

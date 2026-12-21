@@ -26,6 +26,8 @@ const CHAVES_PERMITIDAS = new Set([
   'ambiente',
   // Formas de pagamento aceitas da integração (etapa 5, fatia 4a): só os nomes dos métodos.
   'metodos',
+  // Etiqueta de envio (etapa 5, fatia 8d): `nfe` ou `declaracao`, nunca a chave da NF-e.
+  'documento_tipo',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { listaPaginadaSchema, paginacaoConsultaSchema } from '../catalogo/comum.js';
+import { envioPainelSchema } from '../envios/envios.js';
 import { enderecoEntregaSchema } from './checkout.js';
 import {
   estadoContestacaoSchema,
@@ -148,6 +149,16 @@ export const pedidoDetalhePainelSchema = pedidoResumoPainelSchema.extend({
   expiraEm: z.iso.datetime(),
   /** Quando expirou ou foi cancelado. */
   encerradoEm: z.iso.datetime().nullable(),
+  /**
+   * Envio do pedido (etapa 5, fatia 8d): o vigente ou, sem ele, o último cancelado. null: nenhuma
+   * etiqueta pedida.
+   */
+  envio: envioPainelSchema.nullable(),
+  /**
+   * Calculado pela API: pedido pago, sem pagamento estornado ou contestado, e a loja com frete ativo
+   * que gera etiqueta. Quem pode comprar é outra pergunta (`envios.gerir`).
+   */
+  podeGerirEnvio: z.boolean(),
 });
 export type PedidoDetalhePainel = z.infer<typeof pedidoDetalhePainelSchema>;
 

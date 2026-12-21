@@ -1,12 +1,14 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /*
- * Servidor falso do Melhor Envio para os testes (etapas 5, fatias 8a e 8c), no formato da
- * documentação: /oauth/token (código e renovação, com rotação do refresh token) e a cotação.
- * Alavancas: próxima resposta do /oauth/token, uma pausa antes de responder e o modo da cotação
- * (resposta configurável, demora além do timeout, 5xx, 429 ou 401).
+ * Servidor falso do Melhor Envio para os testes (etapa 5, fatias 8a, 8c e 8d), no formato da
+ * documentação: /oauth/token (código e renovação, com rotação do refresh token), a cotação e as
+ * etiquetas (carrinho, compra, geração, impressão, cancelamento e consulta).
+ * Alavancas: próxima resposta do /oauth/token, uma pausa antes de responder, o modo da cotação
+ * (resposta configurável, demora além do timeout, 5xx, 429 ou 401) e, nas etiquetas, resposta
+ * perdida (o provedor faz e responde 502), saldo insuficiente, cancelamento recusado e 429.
  */
 export const APLICATIVO_FALSO = { clientId: '4321', clientSecret: 'segredo-do-aplicativo-e2e' };
 
@@ -58,7 +60,20 @@ export type ModoCotacao =
   | 'recusa_token'
   | 'recusa_pedido';
 
+/** Uma etiqueta no falso. */
+export interface EtiquetaFalsa {
+  status: 'pending' | 'paid' | 'generated' | 'posted' | 'canceled';
+  tracking: string | null;
+  protocol: string;
+  /** Corpo recebido no carrinho. */
+  corpo: Record<string, unknown>;
+}
+
+/** Rota de etiqueta (a alavanca de resposta perdida é por rota). */
+export type RotaEtiqueta = 'cart' | 'checkout' | 'generate' | 'print' | 'cancel' | 'orders';
+
 export interface ChamadaMelhorEnvio {
+  metodo: string;
   caminho: string;
   corpo: Record<string, unknown>;
   autorizacao: string | undefined;
@@ -80,6 +95,22 @@ export class MelhorEnvioFalso {
   cotacao: ModoCotacao = { status: 200, corpo: SERVICOS_FALSOS };
   /** Pausa do modo `demora` (acima do MELHOR_ENVIO_TIMEOUT_MS dos testes). */
   demoraMs = 1500;
+  /** Pacotes que o PAC monta na cotação padrão (cada um com todos os produtos recebidos). */
+  volumesPac = 1;
+  /** Etiquetas por id. */
+  readonly etiquetas = new Map<string, EtiquetaFalsa>();
+  /** Rotas cuja próxima chamada é feita e responde 502 (resposta perdida). */
+  readonly perder = new Set<RotaEtiqueta>();
+  /** Rotas que respondem 429 enquanto estiverem aqui. */
+  readonly limitar = new Set<RotaEtiqueta>();
+  /** Quantas compras o saldo ainda paga (null: sem limite); acabou, a compra responde 422. */
+  saldoPara: number | null = null;
+  /** O cancelamento responde 422. */
+  recusarCancelamento = false;
+  /** A próxima compra paga as etiquetas e mesmo assim responde 422 (recusa que não diz a verdade). */
+  pagarERecusar = false;
+  /** Roda antes de responder uma rota de etiqueta (ex.: outro processo agindo no meio). */
+  antesDaEtiqueta: ((rota: RotaEtiqueta) => Promise<void>) | null = null;
 
   private constructor(
     private readonly servidor: Server,
@@ -95,10 +126,12 @@ export class MelhorEnvioFalso {
       const partes: Buffer[] = [];
       req.on('data', (parte: Buffer) => partes.push(parte));
       req.on('end', () => {
+        const texto = Buffer.concat(partes).toString('utf8');
         void falso
           .responder({
+            metodo: req.method ?? 'GET',
             caminho: req.url ?? '',
-            corpo: JSON.parse(Buffer.concat(partes).toString('utf8')) as Record<string, unknown>,
+            corpo: (texto ? JSON.parse(texto) : {}) as Record<string, unknown>,
             autorizacao: req.headers.authorization,
             agente: req.headers['user-agent'],
           })
@@ -133,8 +166,25 @@ export class MelhorEnvioFalso {
     return this.chamadas.filter((c) => c.caminho === '/api/v2/me/shipment/calculate');
   }
 
+  chamadasDe(rota: RotaEtiqueta): ChamadaMelhorEnvio[] {
+    return this.chamadas.filter((c) => rotaDe(c.caminho) === rota);
+  }
+
+  /** A transportadora recebeu o pacote: não cancela mais. */
+  postar(id: string): void {
+    this.etiquetas.get(id)!.status = 'posted';
+  }
+
   limpar(): void {
     this.chamadas.length = 0;
+    this.etiquetas.clear();
+    this.perder.clear();
+    this.limitar.clear();
+    this.saldoPara = null;
+    this.volumesPac = 1;
+    this.recusarCancelamento = false;
+    this.pagarERecusar = false;
+    this.antesDaEtiqueta = null;
     this.proxima = null;
     this.antesDoToken = null;
     this.cotacao = { status: 200, corpo: SERVICOS_FALSOS };
@@ -150,6 +200,17 @@ export class MelhorEnvioFalso {
   ): Promise<{ status: number; corpo: unknown }> {
     this.chamadas.push(chamada);
     if (chamada.caminho === '/oauth/token') return this.token(chamada.corpo);
+    const rota = rotaDe(chamada.caminho);
+    if (rota) {
+      if (!this.acessos.has(chamada.autorizacao?.replace('Bearer ', '') ?? '')) {
+        return { status: 401, corpo: { message: 'Unauthenticated.' } };
+      }
+      if (this.limitar.has(rota)) return { status: 429, corpo: { message: 'Too Many Attempts.' } };
+      await this.antesDaEtiqueta?.(rota);
+      const resposta = this.etiqueta(rota, chamada);
+      if (this.perder.delete(rota)) return { status: 502, corpo: { message: 'Bad Gateway' } };
+      return resposta;
+    }
     if (chamada.caminho === '/api/v2/me/shipment/calculate') {
       const negado = { status: 401, corpo: { message: 'Unauthenticated.' } };
       if (!this.acessos.has(chamada.autorizacao?.replace('Bearer ', '') ?? '')) return negado;
@@ -174,16 +235,100 @@ export class MelhorEnvioFalso {
           'packages' in s && s.packages
             ? {
                 ...s,
-                packages: s.packages.map((p) => ({
-                  ...p,
-                  products: [...produtos, { id: 'estranho', quantity: 1 }],
-                })),
+                packages: Array.from({ length: this.volumesPac }, () => s.packages[0]!).map(
+                  (p) => ({ ...p, products: [...produtos, { id: 'estranho', quantity: 1 }] }),
+                ),
               }
             : s,
         ),
       };
     }
     return { status: 404, corpo: {} };
+  }
+
+  private etiqueta(
+    rota: RotaEtiqueta,
+    { caminho, corpo }: ChamadaMelhorEnvio,
+  ): { status: number; corpo: unknown } {
+    const ids = (corpo.orders as string[] | undefined) ?? [];
+    const naoAchou = { status: 404, corpo: { message: 'Not found.' } };
+    switch (rota) {
+      case 'cart': {
+        const id = randomUUID();
+        this.etiquetas.set(id, {
+          status: 'pending',
+          tracking: null,
+          protocol: `ORD-${randomBytes(4).toString('hex')}`,
+          corpo,
+        });
+        return { status: 200, corpo: { id, service: corpo.service } };
+      }
+      case 'checkout': {
+        const etiquetas = ids.map((id) => this.etiquetas.get(id));
+        if (etiquetas.some((e) => !e || e.status !== 'pending')) {
+          return { status: 422, corpo: { message: 'Pedido já pago ou inexistente.' } };
+        }
+        if (this.saldoPara !== null && this.saldoPara-- <= 0) {
+          return { status: 422, corpo: { message: 'Saldo insuficiente para a compra.' } };
+        }
+        for (const e of etiquetas) e!.status = 'paid';
+        if (this.pagarERecusar) {
+          this.pagarERecusar = false;
+          return { status: 422, corpo: { message: 'Não foi possível concluir a compra.' } };
+        }
+        return { status: 200, corpo: { purchase: { id: randomUUID(), status: 'paid' } } };
+      }
+      case 'generate': {
+        const resultado: Record<string, unknown> = {};
+        for (const id of ids) {
+          const e = this.etiquetas.get(id);
+          if (e?.status === 'paid') {
+            e.status = 'generated';
+            e.tracking = `ME${randomBytes(5).toString('hex').toUpperCase()}BR`;
+          }
+          resultado[id] = { status: e?.status === 'generated', message: 'ok' };
+        }
+        return { status: 200, corpo: resultado };
+      }
+      case 'print':
+        if (ids.some((id) => this.etiquetas.get(id)?.status !== 'generated')) return naoAchou;
+        return {
+          status: 200,
+          corpo: { url: `${this.url}/imprimir/${randomBytes(6).toString('hex')}` },
+        };
+      case 'cancel': {
+        const id = (corpo.order as { id: string }).id;
+        const e = this.etiquetas.get(id);
+        if (!e) return naoAchou;
+        if (this.recusarCancelamento || e.status === 'posted') {
+          return { status: 422, corpo: { error: { message: 'Não foi possível cancelar.' } } };
+        }
+        e.status = 'canceled';
+        return { status: 200, corpo: { [id]: { canceled: true } } };
+      }
+      case 'orders': {
+        const id = caminho.split('/').at(-1)!;
+        const e = this.etiquetas.get(id);
+        if (!e) return naoAchou;
+        const quando = '2026-12-21 10:00:00';
+        const passou = (...estados: EtiquetaFalsa['status'][]) =>
+          estados.includes(e.status) ? quando : null;
+        return {
+          status: 200,
+          corpo: {
+            id,
+            protocol: e.protocol,
+            status: e.status === 'generated' ? 'released' : e.status,
+            tracking: e.tracking,
+            paid_at: passou('paid', 'generated', 'posted'),
+            generated_at: passou('generated', 'posted'),
+            posted_at: passou('posted'),
+            canceled_at: passou('canceled'),
+            to: e.corpo.to,
+          },
+        };
+      }
+    }
   }
 
   private async token(corpo: Record<string, unknown>): Promise<{ status: number; corpo: unknown }> {
@@ -217,4 +362,11 @@ export class MelhorEnvioFalso {
       },
     };
   }
+}
+
+function rotaDe(caminho: string): RotaEtiqueta | null {
+  if (caminho === '/api/v2/me/cart') return 'cart';
+  if (caminho.startsWith('/api/v2/me/orders/')) return 'orders';
+  const rota = /^\/api\/v2\/me\/shipment\/(checkout|generate|print|cancel)$/.exec(caminho)?.[1];
+  return (rota as RotaEtiqueta | undefined) ?? null;
 }

@@ -38,6 +38,9 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * ver o estado delas. Só o dono: define para onde vai o dinheiro da loja (decisão 0008).
  * `pagamentos.estornar`: devolver ao comprador o dinheiro de um pagamento divergente (etapa 5,
  * fatia 5a). Só o dono, pelo mesmo motivo: mexe no dinheiro da loja.
+ * `envios.gerir`: comprar, imprimir e cancelar a etiqueta de envio de um pedido (etapa 5, fatia 8d).
+ * Dono e gerente: gasta o saldo da carteira da loja no provedor de frete, mas é rotina da expedição.
+ * O operador só vê o envio no detalhe do pedido (`pedidos.ler`).
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -49,6 +52,7 @@ export const permissoesLojista = [
   'pedidos.ler',
   'integracoes.gerir',
   'pagamentos.estornar',
+  'envios.gerir',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -81,6 +85,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'pedidos.ler',
     'integracoes.gerir',
     'pagamentos.estornar',
+    'envios.gerir',
   ],
   gerente: [
     'loja.ler',
@@ -90,6 +95,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'estoque.ajustar',
     'aparencia.editar',
     'pedidos.ler',
+    'envios.gerir',
   ],
   operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar', 'pedidos.ler'],
   somente_leitura: ['loja.ler', 'catalogo.ler', 'pedidos.ler'],

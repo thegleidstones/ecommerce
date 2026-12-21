@@ -29,6 +29,7 @@ import { REDIS } from '../../src/infra/redis/redis.module.js';
 import { FabricasFrete } from '../../src/modules/frete/fabricas-frete.js';
 import { FabricaFreteMelhorEnvio } from '../../src/modules/frete/melhor-envio/fabrica-frete-melhor-envio.js';
 import { RenovacaoFreteService } from '../../src/modules/frete/renovacao-frete.service.js';
+import { EnviosService } from '../../src/modules/frete/envios.service.js';
 import { TarefasRenovacao } from '../../src/modules/frete/tarefas-renovacao.js';
 import { AusenciaIntegracao } from '../../src/modules/integracoes/ausencia-integracao.js';
 import { decifrarCredenciais } from '../../src/modules/integracoes/credenciais.js';
@@ -687,6 +688,7 @@ describe('Melhor Envio: renovação dos tokens', () => {
       contexto,
       app.get(VarredorPedidos, { strict: false }),
       replica(),
+      app.get(EnviosService, { strict: false }),
     );
     await tarefas.varrer(new Date('2026-12-21T06:00:00Z'));
     const job = jobs.find((j) => j.opts.jobId === `renovar_${loja.id}_${id}_2026-12-21`)!;

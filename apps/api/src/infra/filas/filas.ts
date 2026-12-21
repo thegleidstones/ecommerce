@@ -105,6 +105,14 @@ export const NOME_FILA_RENOVACAO_FRETE = 'renovacao-frete';
 
 export const TAREFA_VARRER_RENOVACAO = 'varrer-renovacao';
 export const TAREFA_RENOVAR_INTEGRACAO = 'renovar-integracao';
+/**
+ * Etiqueta (etapa 5, fatia 8d): mesma fila, outro scheduler (`every`). A varredura enfileira um job
+ * por envio em compra ou cancelamento sem conclusão há 15 min.
+ */
+export const TAREFA_VARRER_ENVIOS = 'varrer-envios';
+export const TAREFA_RECONSULTAR_ENVIO = 'reconsultar-envio';
+
+export const dadosJobReconsultarEnvioSchema = z.object({ tenantId: z.uuid(), envioId: z.uuid() });
 
 export const dadosJobRenovarIntegracaoSchema = z.object({
   tenantId: z.uuid(),

@@ -58,6 +58,22 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Cotação) e no plano `d
 | Foto do frete | `pedidos.frete` (jsonb): provedor, serviço, nome, transportadora, prazo, contingência e volumes. Tipo interno da API, fora do contrato. | A etiqueta (8d) precisa dos volumes cotados. |
 | Loja | A escolha fica no cookie `__Host-checkout-frete` (só o id); trocar o CEP apaga a escolha. Lista em `radio` com formulário próprio, sem JS. | Como o CEP: nada na URL. |
 
+## Fatia 8d-a: etiqueta na API
+Detalhes em `docs/integracoes/melhor-envio.md` (seção Etiqueta) e no plano `docs/planos/etapa-5-fatia-8d-etiqueta.md`. A tela fica na 8d-b.
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Permissão | `envios.gerir` para dono e gerente; o operador só vê o envio no detalhe (`pedidos.ler`). | Gasta o saldo da carteira, mas é rotina da expedição. Decidido com o usuário em 21/12/2026. |
+| Etiquetas | Uma por volume (tabela `envio_etiquetas`), um envio vigente por pedido (índice único parcial fora os cancelados), sem DELETE. | Correios, J&T e Loggi não aceitam vários volumes num item. Dois cliques não compram duas vezes. |
+| Documento | Chave da NF-e (44 dígitos, dígito verificador conferido) ou declaração de conteúdo; o código não decide qual vale. | Regra fiscal fica com o contador (abaixo). |
+| Compra e cancelamento | No worker, por eventos do outbox com a marca do pedido; consulta o estado real antes de cada passo; trava por envio no Redis. Varredura a cada 5 min com `envios_a_reconsultar` (só loja e id). | Toda chamada a terceiro roda em fila, é idempotente e confirma o estado no provedor. |
+| Falha | Consulta a etiqueta em curso antes de marcar `falhou` com o código; as pagas continuam pagas e a nova tentativa reaproveita toda etiqueta já no provedor (carrinho ou paga). Só sem nenhuma o envio é trocado por um novo. Volume cancelado fora da plataforma: a nova tentativa é recusada e o lojista cancela o envio. | Nunca comprar duas vezes; deixar o lojista trocar documento e serviço quando nada pode ter sido pago. |
+| Concorrência na compra | Trava renovada antes de cada passo pago, com a conferência do envio na mesma marca; id do carrinho gravado só se vazio. | A trava fixa de 2 min podia vencer com muitos volumes e o provedor lento, e dois processos pagariam a mesma etiqueta. |
+| Pagamento com pendência | Estornado ou com contestação aberta: 409 `pendencia_pagamento` (divergentes não contam). | O dinheiro pode voltar ao comprador. |
+| Cancelamento a partir de `falhou` | Permitido quando há etiqueta no provedor (carrinho ou paga). | Senão o saldo de uma compra parcial ficaria preso. |
+| Serviço diferente da foto | Com `servicoId` diferente do escolhido no checkout, a API cota de novo e usa o pedido. | O lojista pode mudar de ideia; o preço é o da cotação nova. |
+| Impressão | URL pedida na hora, do host do ambiente, nunca guardada; teto por loja. | A URL abre a etiqueta com dados pessoais. |
+
 ## Revisão de segurança da 8c (21/12/2026)
 Nada crítico nem alto. Corrigidos os dois médios (recusa definitiva do provedor caía na contingência e podia ser provocada pelo comprador; sem teto por loja, quem variasse CEP e carrinho esgotava a cota do Melhor Envio da loja e abria o disjuntor para todos) e os baixos (remoção do cookie `__Host-` sem `Secure`; ids estranhos e listas sem teto nos volumes; limites de texto e valor na opção de frete, com aviso de frete zerado; teste do disjuntor entre lojas; aviso de variação sem medida uma vez a cada 15 min). A verificação achou também que o serviço de cotação subia no worker sem os tetos: ele passou a existir só na API (módulo da vitrine).
 

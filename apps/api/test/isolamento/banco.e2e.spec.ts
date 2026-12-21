@@ -75,6 +75,9 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   integracoes_loja: { app: ['SELECT', 'INSERT'] },
   // Dados de envio (etapa 5, decisão 0009): só o app, sem DELETE, UPDATE só de coluna.
   frete_loja: { app: ['SELECT', 'INSERT'] },
+  // Etiqueta (etapa 5, fatia 8d): só o app, sem DELETE, UPDATE só de coluna.
+  envios: { app: ['SELECT', 'INSERT'] },
+  envio_etiquetas: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -102,6 +105,8 @@ const TABELAS_CATALOGO = [
   'cobrancas_falsas',
   'integracoes_loja',
   'frete_loja',
+  'envios',
+  'envio_etiquetas',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -227,6 +232,8 @@ describe('isolamento: estrutura do banco', () => {
   it('privilégios de coluna: o varredor só lê ids, status e prazos de pedidos e pagamentos', async () => {
     const esperado: Record<string, string[]> = {
       // Nunca as credenciais, nem cifradas.
+      // Etiqueta (fatia 8d): nunca documento, chave da NF-e ou volumes.
+      envios: ['cancelamento_solicitado_em', 'estado', 'id', 'solicitado_em', 'tenant_id'],
       integracoes_loja: ['credencial_expira_em', 'erro_codigo', 'id', 'tenant_id'],
       pedidos: ['encerrado_em', 'expira_em', 'id', 'status', 'tenant_id'],
       pagamentos: [
@@ -303,6 +310,9 @@ describe('isolamento: estrutura do banco', () => {
         'remetente_nome',
         'remetente_telefone',
       ],
+      // Serviço, volumes e documento não mudam depois de criados (a troca cria um envio novo).
+      envios: ['cancelamento_solicitado_em', 'erro_codigo', 'estado', 'solicitado_em'],
+      envio_etiquetas: ['estado', 'id_externo', 'protocolo', 'rastreio'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
       const { rows } = await poolApp.query<{ coluna: string }>(
@@ -385,6 +395,7 @@ describe('isolamento: estrutura do banco', () => {
       'cobrancas_a_reconsultar:app',
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
+      'envios_a_reconsultar:app',
       'estornos_a_reconsultar:app',
       'f_unaccent:app',
       'integracoes_a_renovar:app',
@@ -878,6 +889,95 @@ describe('isolamento: dados de envio da loja', () => {
     ]) {
       expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(VIOLA_CHECK);
     }
+  });
+});
+
+describe('isolamento: etiquetas de envio entre as lojas A e B (papel app)', () => {
+  /** Pedido pago mínimo da loja com um envio e uma etiqueta; devolve os ids. */
+  async function envioDaLoja(tenantId: string): Promise<{ envio: string; etiqueta: string }> {
+    return naLoja(poolApp, tenantId, async (c) => {
+      const numero = Math.floor(Math.random() * 1_000_000_000) + 1;
+      const { rows: pedido } = await c.query<{ id: string }>(
+        `insert into pedidos (tenant_id, numero, status, metodo_pagamento, subtotal_centavos,
+           frete_centavos, total_centavos, cliente_email, cliente_nome, cliente_cpf, cliente_telefone,
+           endereco_entrega, chave_idempotencia, hash_corpo, carrinho_resumo, expira_em, pago_em)
+         values ($1, $2, 'pago', 'pix', 100, 0, 100, 'a@b.c', 'Ana', '52998224725', '11987654321',
+           '{}', gen_random_uuid(), repeat('a', 64), repeat('b', 64), now(), now())
+         returning id`,
+        [tenantId, numero],
+      );
+      const { rows: envio } = await c.query<{ id: string }>(
+        `insert into envios (tenant_id, pedido_id, provedor, servico_id, nome, volumes,
+           documento_tipo, solicitado_em)
+         values ($1, $2, 'melhor_envio', '1', 'PAC', '[]', 'declaracao', now()) returning id`,
+        [tenantId, pedido[0]!.id],
+      );
+      const { rows: etiqueta } = await c.query<{ id: string }>(
+        `insert into envio_etiquetas (tenant_id, envio_id, volume) values ($1, $2, 0) returning id`,
+        [tenantId, envio[0]!.id],
+      );
+      return { envio: envio[0]!.id, etiqueta: etiqueta[0]!.id };
+    });
+  }
+
+  it('com a loja A, ler e alterar o envio e a etiqueta da B afeta zero linhas', async () => {
+    const b = await envioDaLoja(B);
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      envio: (await c.query('select 1 from envios where id = $1', [b.envio])).rowCount,
+      etiqueta: (await c.query('select 1 from envio_etiquetas where id = $1', [b.etiqueta]))
+        .rowCount,
+      alterado: (await c.query("update envios set estado = 'falhou' where id = $1", [b.envio]))
+        .rowCount,
+      alterada: (
+        await c.query("update envio_etiquetas set rastreio = 'x' where id = $1", [b.etiqueta])
+      ).rowCount,
+    }));
+    expect(resultado).toEqual({ envio: 0, etiqueta: 0, alterado: 0, alterada: 0 });
+  });
+
+  it('com a loja A, gravar na B, trocar loja, pedido ou volume, ou apagar é rejeitado', async () => {
+    const a = await envioDaLoja(A);
+    const b = await envioDaLoja(B);
+    expect(
+      await codigoDoErro(
+        naLoja(poolApp, A, (c) =>
+          c.query('insert into envio_etiquetas (tenant_id, envio_id, volume) values ($1, $2, 1)', [
+            B,
+            b.envio,
+          ]),
+        ),
+      ),
+    ).toBe(SEM_PERMISSAO);
+    for (const sql of [
+      `update envios set tenant_id = '${B}' where id = '${a.envio}'`,
+      `update envios set pedido_id = gen_random_uuid() where id = '${a.envio}'`,
+      `update envio_etiquetas set volume = 3 where id = '${a.etiqueta}'`,
+      'delete from envios',
+      'delete from envio_etiquetas',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('um envio vigente por pedido; chave da NF-e coerente com o documento', async () => {
+    const a = await envioDaLoja(A);
+    const pedido = (
+      await naLoja(poolApp, A, (c) =>
+        c.query<{ pedido_id: string }>('select pedido_id from envios where id = $1', [a.envio]),
+      )
+    ).rows[0]!.pedido_id;
+    const inserir = (extra: string) =>
+      naLoja(poolApp, A, (c) =>
+        c.query(
+          `insert into envios (tenant_id, pedido_id, provedor, servico_id, nome, volumes,
+             documento_tipo, nfe_chave, solicitado_em)
+           values ($1, $2, 'melhor_envio', '1', 'PAC', '[]', ${extra}, now())`,
+          [A, pedido],
+        ),
+      );
+    expect(await codigoDoErro(inserir("'declaracao', null"))).toBe('23505');
+    expect(await codigoDoErro(inserir("'nfe', null"))).toBe('23514');
+    expect(await codigoDoErro(inserir(`'declaracao', '${'1'.repeat(44)}'`))).toBe('23514');
   });
 });
 

@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import {
+  type CompraEnvioEntrada,
+  type EnvioPainel,
   enderecoEntregaSchema,
   estadoContestacaoSchema,
   estadoEstornoSchema,
@@ -13,14 +15,33 @@ import {
   type ListarPedidosConsulta,
   type PagamentoPainel,
   type PedidoDetalhePainel,
+  lojistaPode,
 } from '@ecommerce/contratos';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
-import { pagamentos, pedidoItens, pedidos } from '../../infra/banco/schema/index.js';
+import { pagamentos, pedidoItens, pedidos, variacoes } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { CotacaoFreteService, FreteIndisponivelError } from '../frete/cotacao-frete.service.js';
+import { conflitoEnvio } from '../frete/envios.js';
+import { EnviosService } from '../frete/envios.service.js';
+import { ErroProvedorFrete, type OpcaoCotada } from '../frete/provedor-frete.js';
 import { EstornoPagamentoService } from '../pagamentos/estorno-pagamento.service.js';
 
 const instante = (valor: Date | string) => new Date(valor).toISOString();
+
+/**
+ * Tetos por loja na janela dos limites (15 min): a cotação nova e a URL de impressão chamam o
+ * provedor de frete na hora, com a cota da loja.
+ */
+const MAX_OPCOES_ENVIO_POR_LOJA = 120;
+const MAX_IMPRESSOES_POR_LOJA = 300;
+
+const freteIndisponivel = () =>
+  new ServiceUnavailableException({
+    mensagem: 'O provedor de frete não respondeu. Tente de novo em instantes.',
+    motivo: 'frete_indisponivel',
+  });
 
 /**
  * Pagamentos com dinheiro a devolver (etapa 5, fatia 5a): divergente sem estorno concluído. O mesmo
@@ -92,10 +113,15 @@ interface LinhaPagamento {
  */
 @Injectable()
 export class PedidosPainelService {
+  private readonly logger = new Logger(PedidosPainelService.name);
+
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly estornos: EstornoPagamentoService,
+    private readonly envios: EnviosService,
+    private readonly cotacoes: CotacaoFreteService,
+    private readonly limites: LimitesService,
   ) {}
 
   async listar(consulta: ListarPedidosConsulta): Promise<ListaPedidosPainelResposta> {
@@ -216,11 +242,20 @@ export class PedidosPainelService {
         .from(pagamentos)
         .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.pedidoId, id)))
         .orderBy(desc(pagamentos.createdAt));
-      return { pedido, itens, cobrancas };
+      const envio = await this.envios.doPedido(tx, tenantId, id);
+      const pendencia = await this.envios.pendenciaPagamento(tx, tenantId, id);
+      return { pedido, itens, cobrancas, envio, pendencia };
     });
     if (!detalhe) throw new NotFoundException();
-    const { pedido, itens, cobrancas } = detalhe;
+    const { pedido, itens, cobrancas, envio, pendencia } = detalhe;
     const pagamentosPainel = await this.paraPagamentosPainel(tenantId, cobrancas);
+    const ator = this.contexto.atual()?.ator;
+    const podeGerirEnvio =
+      ator?.tipo === 'lojista' &&
+      lojistaPode(ator.papel, 'envios.gerir') &&
+      pedido.status === 'pago' &&
+      !pendencia &&
+      Boolean((await this.envios.operacoes(tenantId))?.etiquetas);
 
     return {
       id: pedido.id,
@@ -258,7 +293,108 @@ export class PedidosPainelService {
       enderecoEntrega: enderecoEntregaSchema.parse(pedido.enderecoEntrega),
       expiraEm: pedido.expiraEm.toISOString(),
       encerradoEm: pedido.encerradoEm?.toISOString() ?? null,
+      envio,
+      podeGerirEnvio,
     };
+  }
+
+  /**
+   * Cotação nova com os itens do pedido (etapa 5, fatia 8d), para escolher o serviço da etiqueta.
+   * Teto por loja (429); 409 `frete_indisponivel` sem frete ativo; 503 com o provedor fora do ar.
+   */
+  async opcoesEnvio(pedidoId: string): Promise<OpcaoCotada[]> {
+    return this.cotarComTeto(pedidoId);
+  }
+
+  /** Pede a compra das etiquetas (202) e devolve o envio `solicitado`. */
+  async comprarEnvio(pedidoId: string, entrada: CompraEnvioEntrada): Promise<EnvioPainel> {
+    // A cotação nova da compra conta no mesmo teto das opções (serviço inexistente não grava nada).
+    await this.envios.solicitar(pedidoId, entrada, () => this.cotarComTeto(pedidoId));
+    return this.envioAtual(pedidoId);
+  }
+
+  /** Pede o cancelamento das etiquetas (202) e devolve o envio `cancelamento_solicitado`. */
+  async cancelarEnvio(pedidoId: string): Promise<EnvioPainel> {
+    await this.envios.cancelar(pedidoId);
+    return this.envioAtual(pedidoId);
+  }
+
+  /** URL de impressão pedida na hora (não guardada). Teto por loja; provedor fora: 503. */
+  async imprimirEnvio(pedidoId: string): Promise<{ url: string }> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    await this.limites
+      .daLoja(tenantId)
+      .porValor('envio-impressao', tenantId, MAX_IMPRESSOES_POR_LOJA);
+    try {
+      return { url: await this.envios.urlImpressao(pedidoId) };
+    } catch (erro) {
+      if (!(erro instanceof ErroProvedorFrete)) throw erro;
+      this.logger.warn({ codigo: erro.codigo }, 'impressão da etiqueta falhou');
+      throw freteIndisponivel();
+    }
+  }
+
+  private async envioAtual(pedidoId: string): Promise<EnvioPainel> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const envio = await this.banco.transacao((tx) => this.envios.doPedido(tx, tenantId, pedidoId));
+    if (!envio) throw new NotFoundException();
+    return envio;
+  }
+
+  /**
+   * Cotação com os itens do pedido (medidas relidas das variações) para o CEP de entrega. Só as
+   * opções reais: a contingência não gera etiqueta.
+   */
+  private async cotarComTeto(pedidoId: string): Promise<OpcaoCotada[]> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    await this.limites
+      .daLoja(tenantId)
+      .porValor('envio-opcoes', tenantId, MAX_OPCOES_ENVIO_POR_LOJA);
+    return this.cotarParaPedido(pedidoId);
+  }
+
+  private async cotarParaPedido(pedidoId: string): Promise<OpcaoCotada[]> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const [pedido] = await this.banco.transacao((tx) =>
+      tx
+        .select({ endereco: pedidos.enderecoEntrega })
+        .from(pedidos)
+        .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId))),
+    );
+    if (!pedido) throw new NotFoundException();
+    const cep = enderecoEntregaSchema.parse(pedido.endereco).cep;
+    let cotacao;
+    try {
+      cotacao = await this.cotacoes.cotar(cep, (tx) =>
+        tx
+          .select({
+            variacaoId: pedidoItens.variacaoId,
+            quantidade: pedidoItens.quantidade,
+            precoUnitarioCentavos: pedidoItens.precoUnitarioCentavos,
+            pesoG: variacoes.pesoG,
+            alturaMm: variacoes.alturaMm,
+            larguraMm: variacoes.larguraMm,
+            comprimentoMm: variacoes.comprimentoMm,
+          })
+          .from(pedidoItens)
+          .innerJoin(
+            variacoes,
+            and(
+              eq(variacoes.tenantId, pedidoItens.tenantId),
+              eq(variacoes.id, pedidoItens.variacaoId),
+            ),
+          )
+          .where(and(eq(pedidoItens.tenantId, tenantId), eq(pedidoItens.pedidoId, pedidoId))),
+      );
+    } catch (erro) {
+      if (!(erro instanceof FreteIndisponivelError)) throw erro;
+      throw freteIndisponivel();
+    }
+    if (!cotacao) throw conflitoEnvio('frete_indisponivel');
+    const reais = cotacao.opcoes.filter((o) => !o.contingencia);
+    // Só a contingência: o provedor está fora do ar.
+    if (cotacao.opcoes.length > 0 && reais.length === 0) throw freteIndisponivel();
+    return reais.map(({ contingencia: _, ...opcao }) => opcao);
   }
 
   /**

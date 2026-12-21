@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { VolumeFrete } from '../frete-do-pedido.js';
 import {
   ErroProvedorFrete,
+  type OperacoesEtiqueta,
   type OpcaoCotada,
   type PedidoCotacao,
   type ProvedorFrete,
@@ -12,6 +13,7 @@ import type {
   CredenciaisMelhorEnvio,
   LogMelhorEnvio,
 } from './cliente-melhor-envio.js';
+import { EtiquetasMelhorEnvio } from './etiquetas-melhor-envio.js';
 
 const CAMINHO_COTACAO = '/api/v2/me/shipment/calculate';
 
@@ -84,17 +86,20 @@ function centavos(reais: string): number {
 const cm = (mm: number) => Math.ceil(mm / 10);
 
 /**
- * Adaptador do Melhor Envio com os tokens de uma loja: teste de conexão (fatia 8a) e cotação
- * (fatia 8c; docs/integracoes/melhor-envio.md).
+ * Adaptador do Melhor Envio com os tokens de uma loja: teste de conexão (fatia 8a), cotação
+ * (fatia 8c) e etiquetas (fatia 8d; docs/integracoes/melhor-envio.md).
  */
 export class ProvedorFreteMelhorEnvio implements ProvedorFrete {
   readonly nome = 'melhor_envio';
+  readonly etiquetas: OperacoesEtiqueta;
 
   constructor(
     private readonly cliente: ClienteMelhorEnvio,
     private readonly credenciais: CredenciaisMelhorEnvio,
     private readonly log: LogMelhorEnvio,
-  ) {}
+  ) {
+    this.etiquetas = new EtiquetasMelhorEnvio(cliente, credenciais, log);
+  }
 
   /**
    * Uma cotação: usa a permissão de que a loja precisa e não traz dado pessoal (ao contrário de

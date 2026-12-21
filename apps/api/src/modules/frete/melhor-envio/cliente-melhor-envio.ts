@@ -62,6 +62,9 @@ export const TIMEOUT_RENOVACAO_MS = 20_000;
 /** Maior corpo de resposta aceito (uma cotação tem dezenas de KB). */
 export const TETO_RESPOSTA_MELHOR_ENVIO = 256 * 1024;
 
+/** Nome da plataforma no User-Agent e no campo `platform` das etiquetas. */
+export const AGENTE = 'ecommerce-plataforma';
+
 /** Código de erro que pode ir ao log (só identificador; nunca a descrição). */
 const CODIGO = /^[a-z0-9_]{1,64}$/;
 
@@ -96,20 +99,49 @@ export class ClienteMelhorEnvio {
     this.fetch = opcoes.fetch ?? fetch;
   }
 
-  /** POST numa rota da API, com o token da loja. */
+  /** Origem (esquema, host e porta) do ambiente: a URL de impressão tem de ser dela. */
+  get origem(): string {
+    return new URL(this.opcoes.urlBase).origin;
+  }
+
+  /**
+   * POST numa rota da API, com o token da loja. `recusa` traduz um 4xx (fora 401, 403 e 429) num
+   * erro próprio da rota (ex.: saldo insuficiente); null cai no `requisicao_recusada`. Ela recebe o
+   * corpo do provedor só para decidir: nada dele vai para o erro ou o log.
+   */
   async post<T>(
     accessToken: string,
     caminho: string,
     corpo: unknown,
     schema: z.ZodType<T>,
+    recusa?: (status: number, texto: string) => ErroProvedorFrete | null,
   ): Promise<T> {
-    const { status, texto } = await this.enviar(caminho, corpo, {
+    const resposta = await this.enviar('POST', caminho, corpo, {
       authorization: `Bearer ${accessToken}`,
     });
+    return this.daLoja(caminho, resposta, schema, recusa);
+  }
+
+  /** GET numa rota da API, com o token da loja. */
+  async get<T>(accessToken: string, caminho: string, schema: z.ZodType<T>): Promise<T> {
+    const resposta = await this.enviar('GET', caminho, undefined, {
+      authorization: `Bearer ${accessToken}`,
+    });
+    return this.daLoja(caminho, resposta, schema);
+  }
+
+  private daLoja<T>(
+    caminho: string,
+    { status, texto }: { status: number; texto: string },
+    schema: z.ZodType<T>,
+    recusa?: (status: number, texto: string) => ErroProvedorFrete | null,
+  ): T {
     if (status < 200 || status >= 300) {
       this.recusa(caminho, status, null);
       if (status === 401 || status === 403) throw erro.credenciais();
-      if (status >= 400 && status < 500 && status !== 429) throw erro.recusada();
+      if (status >= 400 && status < 500 && status !== 429) {
+        throw recusa?.(status, texto) ?? erro.recusada();
+      }
       throw this.erroTransitorio(status);
     }
     return this.ler(caminho, texto, schema);
@@ -141,6 +173,7 @@ export class ClienteMelhorEnvio {
     // Antes da chamada: o vencimento nunca fica depois do real.
     const agora = Date.now();
     const { status, texto } = await this.enviar(
+      'POST',
       caminho,
       {
         ...concessao,
@@ -168,6 +201,7 @@ export class ClienteMelhorEnvio {
   }
 
   private async enviar(
+    metodo: 'GET' | 'POST',
     caminho: string,
     corpo: unknown,
     cabecalhos: Record<string, string> = {},
@@ -177,14 +211,14 @@ export class ClienteMelhorEnvio {
     let texto: string | null;
     try {
       const resposta = await this.fetch(`${this.opcoes.urlBase}${caminho}`, {
-        method: 'POST',
+        method: metodo,
         headers: {
           ...cabecalhos,
           accept: 'application/json',
-          'content-type': 'application/json',
-          'user-agent': `ecommerce-plataforma/${this.opcoes.versao} (${this.opcoes.contato})`,
+          ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}),
+          'user-agent': `${AGENTE}/${this.opcoes.versao} (${this.opcoes.contato})`,
         },
-        body: JSON.stringify(corpo),
+        ...(metodo === 'POST' ? { body: JSON.stringify(corpo) } : {}),
         signal: AbortSignal.timeout(timeoutMs),
         redirect: 'error',
       });
