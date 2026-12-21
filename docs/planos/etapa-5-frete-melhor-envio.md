@@ -60,6 +60,8 @@ Cada fatia ganha o detalhamento em `docs/planos/etapa-5-fatia-8x-*.md` ao começ
 **Variáveis:** `MELHOR_ENVIO_URL_*`, `_CLIENT_ID_*` e `_CLIENT_SECRET_*` (sandbox e produção), `_CONTATO`, `_TIMEOUT_MS` (3000) e `PAINEL_URL_PUBLICA`. Só https em produção. Sandbox não vale em produção.
 
 ## Fatia 8b: painel
+Plano detalhado: [`etapa-5-fatia-8b-painel-frete.md`](etapa-5-fatia-8b-painel-frete.md).
+
 - `integracoes.tsx` ganha a seção Frete, reaproveitando os cartões. "Conectar" leva ao Melhor Envio.
 - Página de retorno do OAuth: tira `code` e `state` da URL logo ao abrir (`history.replaceState`).
 - Formulário "Dados de envio": remetente e contingência.

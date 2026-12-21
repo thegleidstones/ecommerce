@@ -345,13 +345,21 @@ describe('Melhor Envio: autorização (OAuth)', () => {
     ]);
   });
 
-  it('conecta e testa, mas ainda não ativa: 409 cotacao_indisponivel', async () => {
+  it('ativar: primeiro o teste, depois o remetente; com os dois, ainda 409 cotacao_indisponivel', async () => {
     const loja = await novaLoja();
+    const motivo = async () => {
+      const resposta = await pedir('POST', `${ME}/ativar`, loja);
+      expect(resposta.statusCode).toBe(409);
+      return integracaoConflitoSchema.parse(resposta.json()).motivo;
+    };
     await conectar(loja);
+    expect(await motivo()).toBe('conexao_nao_testada');
     await testar(loja);
-    const resposta = await pedir('POST', `${ME}/ativar`, loja);
-    expect(resposta.statusCode).toBe(409);
-    expect(integracaoConflitoSchema.parse(resposta.json()).motivo).toBe('cotacao_indisponivel');
+    expect(await motivo()).toBe('remetente_incompleto');
+    expect((await pedir('PUT', '/painel/frete', loja, { payload: DADOS_ENVIO })).statusCode).toBe(
+      200,
+    );
+    expect(await motivo()).toBe('cotacao_indisponivel');
     expect((await linhaDe(loja)).ativa).toBe(false);
   });
 
@@ -432,12 +440,96 @@ describe('Melhor Envio: autorização (OAuth)', () => {
       ['POST', `${ME}/testar`, undefined],
       ['POST', `${ME}/ativar`, undefined],
       ['POST', `${ME}/desativar`, undefined],
+      ['POST', `${ME}/desconectar`, undefined],
       ['GET', '/painel/frete', undefined],
       ['PUT', '/painel/frete', DADOS_ENVIO],
     ] as const) {
       const resposta = await pedir(metodo, url, loja, { como: loja.gerente, payload });
       expect(resposta.statusCode, `${metodo} ${url}`).toBe(403);
     }
+  });
+});
+
+describe('Melhor Envio: desconectar', () => {
+  it('apaga credencial e vencimento, sai da renovação, audita sem segredo e é idempotente', async () => {
+    const loja = await novaLoja();
+    const { id } = await conectar(loja);
+    await testar(loja);
+    await vencerEm(loja, 1);
+    const varredor = app.get(VarredorPedidos, { strict: false });
+    const alvo = { tenantId: loja.id, integracaoId: id };
+    expect(await varredor.integracoesARenovar(1000)).toContainEqual(alvo);
+
+    const resposta = await pedir('POST', `${ME}/desconectar`, loja);
+    expect(resposta.statusCode, resposta.body).toBe(200);
+    expect(resposta.headers['cache-control']).toBe('no-store');
+    expect(integracaoFreteRespostaSchema.parse(resposta.json())).toMatchObject({
+      configurada: false,
+      ativa: false,
+      statusConexao: 'nao_testada',
+      erroCodigo: null,
+      testadaEm: null,
+      credencialDica: null,
+    });
+    const [linha] = await consultar<Record<string, unknown>>(
+      loja.id,
+      "select * from integracoes_loja where provedor = 'melhor_envio'",
+    );
+    expect(linha).toMatchObject({
+      id,
+      credenciais_cifradas: null,
+      credencial_expira_em: null,
+      credencial_dica: null,
+      ativa: false,
+    });
+    expect(await varredor.integracoesARenovar(1000)).not.toContainEqual(alvo);
+    expect(await renovar(loja, id)).toBe('dispensada');
+
+    // Repetir não muda nada nem audita de novo.
+    const repetida = await pedir('POST', `${ME}/desconectar`, loja);
+    expect(repetida.statusCode).toBe(200);
+    expect(repetida.json()).toEqual(resposta.json());
+    const auditoria = await consultar<{ dados: unknown }>(
+      loja.id,
+      "select dados from auditoria_loja where acao = 'integracao.desconectada'",
+    );
+    expect(auditoria.map((a) => a.dados)).toEqual([
+      { categoria: 'frete', provedor: 'melhor_envio' },
+    ]);
+
+    // Sem credencial não há o que testar; conectar de novo volta ao normal.
+    expect((await pedir('POST', `${ME}/testar`, loja)).statusCode).toBe(404);
+    const lista = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, loja)).json());
+    expect(lista.integracoes).toMatchObject([{ provedor: 'melhor_envio', configurada: false }]);
+    expect((await conectar(loja)).id).toBe(id);
+    expect(await testar(loja)).toBe('ok');
+  });
+
+  it('sem integração: 404; na loja A não muda a B', async () => {
+    const [a, b] = [await novaLoja(), await novaLoja()];
+    expect((await pedir('POST', `${ME}/desconectar`, a)).statusCode).toBe(404);
+    await conectar(a);
+    await conectar(b);
+    const antes = await linhaDe(b);
+    expect((await pedir('POST', `${ME}/desconectar`, a)).statusCode).toBe(200);
+    expect(await linhaDe(b)).toEqual(antes);
+    // O dono da B não age na A.
+    expect((await pedir('POST', `${ME}/desconectar`, a, { como: b.dono })).statusCode).toBe(403);
+  });
+
+  it('desconectar durante a renovação: o resultado dela é descartado, sem token gravado', async () => {
+    const loja = await novaLoja();
+    const { id } = await conectar(loja);
+    await vencerEm(loja, 1);
+    provedor.antesDoToken = async () => {
+      provedor.antesDoToken = null;
+      expect((await pedir('POST', `${ME}/desconectar`, loja)).statusCode).toBe(200);
+    };
+    expect(await renovar(loja, id)).toBe('substituida');
+    expect(await linhaDe(loja)).toMatchObject({
+      credenciais_cifradas: null,
+      credencial_expira_em: null,
+    });
   });
 });
 
@@ -699,6 +791,7 @@ describe('frete: isolamento, dados de envio e checkout', () => {
     }
   });
 
+  // O falso não exige remetente: esta loja não tem dados de envio.
   it('o falso conecta e ativa pela API; sem frete ativo a cotação responde 409 frete_indisponivel', async () => {
     const loja = await novaLoja();
     const variacaoId = await novaVariacao(loja);

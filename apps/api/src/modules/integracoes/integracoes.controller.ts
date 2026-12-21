@@ -128,6 +128,18 @@ export class IntegracoesController {
     return this.integracoes.testar('frete', provedor);
   }
 
+  /**
+   * Apaga os tokens guardados e desativa (fatia 8b). Só o Melhor Envio: o falso não tem credencial.
+   * Não revoga a autorização na conta do lojista no Melhor Envio.
+   */
+  @Post('frete/melhor_envio/desconectar')
+  @AcessoLojista('integracoes.gerir')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  desconectarFrete(): Promise<IntegracaoResposta> {
+    return this.integracoes.desconectar('frete', 'melhor_envio');
+  }
+
   @Post('frete/:provedor/ativar')
   @AcessoLojista('integracoes.gerir')
   @HttpCode(200)

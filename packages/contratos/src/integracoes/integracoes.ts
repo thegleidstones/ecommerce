@@ -161,6 +161,8 @@ export const integracaoConflitoSchema = z.object({
   motivo: z.enum([
     /** Ativar exige o último teste de conexão com sucesso. */
     'conexao_nao_testada',
+    /** Ativar um provedor de frete que gera etiqueta exige os dados de envio (remetente). */
+    'remetente_incompleto',
     /** Outra ativação da mesma categoria terminou antes. */
     'em_andamento',
     /** O provedor de frete já conecta e testa, mas a cotação dele só chega na fatia 8c. */

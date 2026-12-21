@@ -17,6 +17,7 @@ export class FreteFixoFalso implements ProvedorFrete, FabricaProvedorFrete {
   readonly nome = 'falso' as const;
   readonly semCredenciais = true;
   readonly cotacaoDisponivel = true;
+  readonly exigeRemetente = false;
   readonly disponivel: boolean;
 
   constructor(

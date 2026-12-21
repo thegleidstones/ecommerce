@@ -1,16 +1,17 @@
 # Melhor Envio (frete)
 
-Adaptador de `ProvedorFrete` para o Melhor Envio (`apps/api/src/modules/frete/melhor-envio/`). A etapa 5, fatia 8a, entregou a conexão da conta do lojista (OAuth), o teste de conexão e a renovação dos tokens. Cotação real, etiqueta e rastreio ficam nas fatias 8c a 8e. Decisões em `docs/decisoes/0009-frete.md`. Documentação oficial: docs.melhorenvio.com.br, lida em 21/12/2026.
+Adaptador de `ProvedorFrete` para o Melhor Envio (`apps/api/src/modules/frete/melhor-envio/`). A etapa 5, fatia 8a, entregou a conexão da conta do lojista (OAuth), o teste de conexão e a renovação dos tokens; a 8b, as telas no painel e a ação de desconectar. Cotação real, etiqueta e rastreio ficam nas fatias 8c a 8e. Decisões em `docs/decisoes/0009-frete.md`. Documentação oficial: docs.melhorenvio.com.br, lida em 21/12/2026.
 
 **Nada aqui foi conferido contra o Melhor Envio real.** Os testes usam um servidor falso (`apps/api/test/apoio/melhor-envio-falso.ts`). As dúvidas estão em "A conferir no sandbox".
 
 ## Como funciona
 1. O dono pede a autorização (`POST /painel/integracoes/frete/melhor_envio/autorizar`, com o ambiente). A API devolve a página do Melhor Envio.
 2. Ele entra na própria conta e autoriza o aplicativo da plataforma.
-3. O Melhor Envio volta para `${PAINEL_URL}/integracoes/melhor-envio/retorno` com `code` e `state`. A página é da fatia 8b.
+3. O Melhor Envio volta para `${PAINEL_URL}/integracoes/melhor-envio/retorno` com `code` e `state` (ou `error`, se o lojista recusar). A página tira os valores da URL antes de carregar a sessão e não manda referrer.
 4. O painel manda os dois para `POST .../melhor_envio/concluir`. A API confere o `state`, troca o código pelos tokens e os guarda cifrados. A integração fica `nao_testada` e inativa.
 5. O dono testa a conexão. O teste é uma cotação com o pacote de exemplo da documentação, sem dado pessoal.
-6. Ativar responde 409 `cotacao_indisponivel` até a fatia 8c.
+6. Ativar exige o teste `ok` e os dados de envio (409 `remetente_incompleto`); mesmo com os dois, responde 409 `cotacao_indisponivel` até a fatia 8c.
+7. Desconectar (`POST .../melhor_envio/desconectar`) apaga os tokens e o vencimento guardados aqui e desativa. **Não revoga a autorização na conta do lojista no Melhor Envio.**
 
 | O que a API usa | Rota do Melhor Envio |
 |---|---|
@@ -62,4 +63,6 @@ Em produção o sandbox não vale, salvo com `PERMITIR_ADAPTADORES_FALSOS=sim` (
 - **Formato do `/oauth/token`:** a referência mostra JSON, mas a introdução diz que as rotas de OAuth são exceção ao cabeçalho JSON. A API manda JSON.
 - **Rotação do `refresh_token`:** se ele muda a cada renovação e a resposta se perde (queda ou tempo esgotado), o token guardado já não vale e o lojista precisa conectar de novo.
 - **Códigos de recusa:** o que vem com o código vencido e com o `refresh_token` revogado ou vencido.
+- **Recusa pelo lojista:** o que volta na URL de retorno quando ele não autoriza (a página trata qualquer `error` como recusa).
+- **Revogar:** se há como a plataforma revogar a autorização do lado deles ao desconectar.
 - **Teste de conexão:** se a cotação de exemplo responde 200 numa conta nova.

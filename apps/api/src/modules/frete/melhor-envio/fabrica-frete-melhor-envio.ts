@@ -68,6 +68,7 @@ export class FabricaFreteMelhorEnvio implements FabricaProvedorFrete {
   readonly nome = 'melhor_envio' as const;
   readonly semCredenciais = false;
   readonly cotacaoDisponivel = false;
+  readonly exigeRemetente = true;
   readonly disponivel: boolean;
   private readonly acessos: Readonly<Record<AmbienteIntegracao, AcessoMelhorEnvio | null>>;
   private readonly urls: Readonly<Record<AmbienteIntegracao, string>>;

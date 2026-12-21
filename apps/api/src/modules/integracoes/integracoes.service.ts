@@ -25,7 +25,7 @@ import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { violouUnicidade } from '../../infra/banco/erros.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
-import { integracoesLoja } from '../../infra/banco/schema/index.js';
+import { freteLoja, integracoesLoja } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
 import { FabricasFrete } from '../frete/fabricas-frete.js';
@@ -46,6 +46,7 @@ const validarConexao = {
 
 const MENSAGENS: Record<IntegracaoConflito['motivo'], string> = {
   conexao_nao_testada: 'Teste a conexão com sucesso antes de ativar.',
+  remetente_incompleto: 'Preencha os dados de envio da loja antes de ativar.',
   cotacao_indisponivel: 'Este provedor de frete ainda não pode ser ativado.',
   reautorizar: 'A autorização não vale mais. Conecte de novo.',
   em_andamento: 'Outra alteração desta integração terminou antes. Recarregue a página.',
@@ -202,7 +203,13 @@ export class IntegracoesService {
     await this.limites.testeDeIntegracao(tenantId, categoria, provedor);
     return this.banco.transacao(async (tx) => {
       const atual = await this.travar(tx, { tenantId, categoria, provedor });
-      if (!atual) throw naoEncontrada();
+      // Sem credencial (desconectada) num provedor que a exige: não há o que testar.
+      if (
+        !atual ||
+        (!atual.credenciaisCifradas && !this.registros[categoria].semCredenciais(provedor))
+      ) {
+        throw naoEncontrada();
+      }
       // O token de acesso pode valer mais uns dias: um teste `ok` esconderia o aviso do lojista.
       if (atual.erroCodigo === 'reautorizar') throw conflito('reautorizar');
       const [linha] = await tx
@@ -251,12 +258,18 @@ export class IntegracoesService {
         const alvo = linhas.find((linha) => linha.provedor === provedor);
         // Provedor que não vale neste ambiente (o falso em produção): como se não existisse.
         if (!alvo || !this.registros[categoria].fabrica(provedor)) throw naoEncontrada();
-        // O checkout pararia: o adaptador ainda não cota (até a fatia 8c).
-        if (categoria === 'frete' && !this.fabricasFrete.fabrica(provedor)?.cotacaoDisponivel) {
-          throw conflito('cotacao_indisponivel');
-        }
         if (alvo.ativa) return this.paraResposta(alvo);
+        // Nesta ordem: o lojista resolve um passo de cada vez (testar, preencher, esperar a 8c).
         if (alvo.statusConexao !== 'ok') throw conflito('conexao_nao_testada');
+        if (categoria === 'frete') {
+          const fabrica = this.fabricasFrete.fabrica(provedor);
+          // O PUT /painel/frete só grava o remetente completo: basta a linha existir.
+          if (fabrica?.exigeRemetente && !(await this.temRemetente(tx, tenantId))) {
+            throw conflito('remetente_incompleto');
+          }
+          // O checkout pararia: o adaptador ainda não cota (até a fatia 8c).
+          if (!fabrica?.cotacaoDisponivel) throw conflito('cotacao_indisponivel');
+        }
 
         const anteriores = await tx
           .update(integracoesLoja)
@@ -338,6 +351,48 @@ export class IntegracoesService {
       await this.auditar(tx, tenantId, 'integracao.desativada', linha!);
       return this.paraResposta(linha!);
     });
+  }
+
+  /**
+   * Desconecta (etapa 5, fatia 8b): apaga os tokens, o vencimento e a dica, e desativa. A linha fica
+   * (a tabela não permite DELETE) e volta a "não conectada". Não depende da fábrica: funciona mesmo
+   * com o provedor indisponível neste ambiente. Idempotente. Não revoga nada no provedor.
+   */
+  async desconectar(categoria: CategoriaIntegracao, provedor: string): Promise<IntegracaoResposta> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    return this.banco.transacao(async (tx) => {
+      const atual = await this.travar(tx, { tenantId, categoria, provedor });
+      if (!atual) throw naoEncontrada();
+      if (!atual.credenciaisCifradas && !atual.credencialExpiraEm && !atual.ativa) {
+        return this.paraResposta(atual);
+      }
+      // Uma renovação em andamento não grava depois disto: ela só escreve se a credencial é a lida.
+      const [linha] = await tx
+        .update(integracoesLoja)
+        .set({
+          credenciaisCifradas: null,
+          credencialExpiraEm: null,
+          credencialDica: null,
+          ativa: false,
+          statusConexao: 'nao_testada',
+          erroCodigo: null,
+          testadaEm: null,
+        })
+        .where(and(eq(integracoesLoja.tenantId, tenantId), eq(integracoesLoja.id, atual.id)))
+        .returning();
+      await this.auditar(tx, tenantId, 'integracao.desconectada', linha!, {
+        ...(atual.ativa ? { status_anterior: 'ativa' } : {}),
+      });
+      return this.paraResposta(linha!);
+    });
+  }
+
+  private async temRemetente(tx: Transacao, tenantId: string): Promise<boolean> {
+    const [linha] = await tx
+      .select({ tenantId: freteLoja.tenantId })
+      .from(freteLoja)
+      .where(eq(freteLoja.tenantId, tenantId));
+    return linha !== undefined;
   }
 
   private async travar(

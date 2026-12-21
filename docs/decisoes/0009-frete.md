@@ -1,6 +1,6 @@
 # 0009: Frete por loja (Melhor Envio)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 5, fatia 8a feita em 21/12/2026). Plano: `docs/planos/etapa-5-frete-melhor-envio.md` e `docs/planos/etapa-5-fatia-8a-base-frete.md`. Integração: `docs/integracoes/melhor-envio.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 5, fatias 8a e 8b feitas em 21/12/2026). Plano: `docs/planos/etapa-5-frete-melhor-envio.md`, `docs/planos/etapa-5-fatia-8a-base-frete.md` e `docs/planos/etapa-5-fatia-8b-painel-frete.md`. Integração: `docs/integracoes/melhor-envio.md`.
 
 O frete passa a ser uma integração por loja, na mesma tabela e com as mesmas regras da decisão 0008. O provedor global da etapa 4 (`PROVEDOR_FRETE`) deixa de existir.
 
@@ -27,16 +27,35 @@ O frete passa a ser uma integração por loja, na mesma tabela e com as mesmas r
 | Permissão | `integracoes.gerir`, só o dono, também para ler os dados de envio. | Têm documento e definem valor cobrado do comprador. |
 | Auditoria e log | `integracao.renovada`, `integracao.renovacao_recusada` e `frete.dados_alterados` (só os nomes dos campos). O `redact` cobre tokens, `code`, `state`, segredos do aplicativo e `remetente`. O `code` de um erro (`err.code`) continua visível. | Nenhum segredo nem dado pessoal fora do cofre e da tabela. |
 
-## Riscos aceitos
+## Fatia 8b: frete no painel
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Desconectar | `POST /painel/integracoes/frete/melhor_envio/desconectar`: mantém a linha e zera credencial, vencimento, dica, teste e `ativa`; audita `integracao.desconectada`. Idempotente; 404 sem linha; não depende da fábrica. A tela mostra "Não conectada" (`configurada: false`). Testar sem credencial responde 404. | A tabela não permite DELETE, e os tokens guardados permitiam comprar etiqueta mesmo desativada. |
+| Alcance de desconectar | Só o Melhor Envio. | O falso não tem credencial. No Asaas, apagar o token quebraria o webhook de cobranças antigas. |
+| Renovação durante desconectar | Descartada (`substituida`): a gravação só acontece se a credencial ainda é a lida. | Já garantido pela 8a. |
+| Lojas suspensas | A renovação **continua**. Reavaliar com a rota de suspensão do Master, que ainda não existe. | A suspensão é reversível; parar faria a autorização vencer. |
+| Ativar | Nesta ordem: `conexao_nao_testada`, `remetente_incompleto` (fábrica com `exigeRemetente`, conferido pela linha em `frete_loja` na mesma transação), `cotacao_indisponivel`. O falso não exige remetente. | O lojista resolve um passo de cada vez. O PUT dos dados de envio só grava o remetente completo. |
+| Tela | Seção Frete em Integrações, com estado por categoria e provedor (o falso existe nas duas); aviso "Sua loja não calcula o frete" sem frete ativo; formulário "Dados de envio". O cartão do Melhor Envio explica que a ativação chega na 8c, no lugar do botão. | Um botão que sempre responde 409 confunde. |
+| Página de retorno | `/integracoes/melhor-envio/retorno`, fora do grupo `(painel)`: lê `code`, `state` e `error` e limpa a URL antes de carregar a sessão; `referrer: no-referrer`; chama o concluir uma vez só (o StrictMode roda os efeitos duas vezes). O valor de `error` nunca é exibido. | Dentro do grupo, os valores ficariam na URL até a sessão responder. |
+
 - **Resposta perdida na renovação:** se o Melhor Envio troca o `refresh_token` a cada uso e a resposta se perde, o lojista precisa conectar de novo. A margem de 10 dias não evita isso; o que reduz o risco é o tempo próprio da renovação (20 s) e a gravação repetida até 3 vezes. A conferir no sandbox.
-- **Lojas locais fora da semente** ficam sem checkout até conectarem um frete, o que até a fatia 8b só dá para fazer pela API.
+- **Lojas locais fora da semente** ficam sem checkout até conectarem e ativarem um frete (desde a 8b, pelo painel; só o falso até a 8c).
+- **Desconectar não revoga no Melhor Envio:** apaga os tokens aqui. A tela não promete mais que isso. A conferir no sandbox se há como revogar do lado deles.
 - **Credencial ilegível ou ambiente sem aplicativo no worker:** só aviso no log, sem marcar a loja (a causa mais provável é a configuração do servidor). O dono só vê `reautorizar` 15 dias depois do vencimento.
 
 ## Pendências
-- **Desconectar (fatia 8b):** hoje `desativar` mantém os tokens guardados e renovados, e eles permitem comprar etiqueta. Criar a ação que apaga credenciais e vencimento, com auditoria, e avaliar se a varredura deve pular lojas suspensas.
+- ~~**Desconectar (fatia 8b)**~~: feito na 8b (ver acima). A varredura continua renovando lojas suspensas; reavaliar com a suspensão do Master.
 
 ## Revisão de segurança (21/12/2026)
 Nada crítico nem alto. Corrigidos o médio (tempo e gravação da renovação) e três baixos (testar apagava o aviso `reautorizar`; integração sem solução ficava para sempre na varredura; colunas do remetente fora do `redact`). O quarto baixo é a pendência "Desconectar".
+
+## Revisão de segurança da 8b (21/12/2026)
+Nada crítico, alto nem médio. Dos seis baixos, corrigido o texto de desconectar (agora diz que nada muda na conta do Melhor Envio). Os demais ficam aceitos ou como pendência:
+- **URL de autorização:** o painel segue a URL que a API monta a partir da configuração, aceitando `http` (o servidor falso local usa). Pendência: exigir `https` e o domínio do Melhor Envio fora do desenvolvimento.
+- **Autorização em andamento ao desconectar:** um `state` emitido antes de desconectar ainda conclui nos 10 minutos seguintes. Aceito: é o mesmo dono, na mesma loja, e a conexão volta não testada e inativa.
+- **`code` e `state` nos logs de acesso de quem hospedar o painel:** pendência para quando a hospedagem for decidida: não registrar a query de `/integracoes/melhor-envio/retorno` e mandar `Referrer-Policy: no-referrer` também por cabeçalho.
+- **Testar desconectada gasta o teto de testes antes do 404:** aceito; não chama terceiro.
 
 ## Dúvidas para o contador e o jurídico
 O código não decide nenhuma destas:

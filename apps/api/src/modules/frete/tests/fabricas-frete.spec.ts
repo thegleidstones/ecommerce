@@ -97,6 +97,7 @@ describe('FabricasFrete e ResolvedorProvedorFrete', () => {
     disponivel: true,
     semCredenciais: false,
     cotacaoDisponivel,
+    exigeRemetente: false,
     ambientePermitido: (ambiente) => ambiente === 'sandbox',
     montar: () => adaptador,
   });
