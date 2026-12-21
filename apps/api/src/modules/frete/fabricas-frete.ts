@@ -14,7 +14,7 @@ export interface FabricaProvedorFrete extends FabricaIntegracao {
   readonly disponivel: boolean;
   /** O provedor não exige credencial (o falso). */
   readonly semCredenciais: boolean;
-  /** O adaptador já cota: sem isso a integração conecta e testa, mas não ativa (até a fatia 8c). */
+  /** O adaptador cota: sem isso a integração conecta e testa, mas não ativa. */
   readonly cotacaoDisponivel: boolean;
   /** Ativar exige os dados de envio (remetente): o provedor cota a partir dele e gera etiqueta. */
   readonly exigeRemetente: boolean;

@@ -4,11 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { cepSchema, chaveIdempotenciaSchema, checkoutEntradaSchema } from '@ecommerce/contratos';
 import { redirect } from 'next/navigation';
 import { exigirLoja, finalizarCompra, type RespostaComprador } from '../../../lib/api-vitrine';
-import { cepDoCheckout, gravarCepDoCheckout } from '../../../lib/cep-checkout';
+import {
+  cepDoCheckout,
+  freteDoCheckout,
+  gravarCepDoCheckout,
+  gravarFreteDoCheckout,
+} from '../../../lib/cep-checkout';
 import { tokenDoCarrinho } from '../../../lib/carrinho';
 import {
   CAMPOS_CHECKOUT,
   campoDoErro,
+  idOpcaoFreteValido,
   interpretarCheckout,
   MENSAGENS_CAMPO,
   type CampoCheckout,
@@ -19,7 +25,7 @@ import { registrar } from '../../../lib/log';
 /*
  * Server Actions do checkout (etapa 4b, fatia 3b). Funcionam sem JavaScript (o desafio anti-robô,
  * quando ligado, exige). A loja vem do Host e
- * o carrinho, do cookie: nada do formulário decide a loja, o carrinho, o CEP ou o preço. O total
+ * o carrinho, do cookie: nada do formulário decide a loja, o carrinho, o CEP, o frete ou o preço. O total
  * enviado só serve para a API conferir (409 total_alterado).
  */
 
@@ -33,6 +39,16 @@ export async function definirCepAcao(formulario: FormData): Promise<void> {
   const cep = cepSchema.safeParse(texto(formulario, 'cep'));
   if (!cep.success) redirect('/checkout?erro=cep');
   await gravarCepDoCheckout(cep.data);
+  redirect('/checkout');
+}
+
+/**
+ * Escolha do frete (etapa 5, fatia 8c): grava só o id e volta ao checkout, que recalcula o total.
+ * Id mal formado volta sem gravar; id fora da cotação a página ignora e a API recusa.
+ */
+export async function escolherFreteAcao(formulario: FormData): Promise<void> {
+  const id = idOpcaoFreteValido(texto(formulario, 'opcaoFrete'));
+  if (id) await gravarFreteDoCheckout(id);
   redirect('/checkout');
 }
 
@@ -58,7 +74,7 @@ export async function finalizarCompraAcao(
   const contexto = await exigirLoja();
   const token = await tokenDoCarrinho();
   if (!token) redirect('/carrinho');
-  const cep = await cepDoCheckout();
+  const [cep, opcaoFreteId] = await Promise.all([cepDoCheckout(), freteDoCheckout()]);
   if (!cep) return { ...estado, aviso: 'sem_cep' };
 
   const entrada = checkoutEntradaSchema.safeParse({
@@ -81,6 +97,8 @@ export async function finalizarCompraAcao(
     totalEsperadoCentavos: estado.totalCentavos,
     // Token do desafio anti-robô. Sem ele, quem decide é a API (400 se o desafio estiver ligado).
     verificacaoHumana: texto(formulario, 'verificacaoHumana') || undefined,
+    // Sem escolha, a API usa a mais barata (a mesma que a página marca).
+    ...(opcaoFreteId ? { opcaoFreteId } : {}),
   });
   if (!entrada.success) {
     const erros: EstadoCheckout['erros'] = {};

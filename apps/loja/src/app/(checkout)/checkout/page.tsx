@@ -4,11 +4,11 @@ import { Botao, Campo, formatarCentavos } from '@ecommerce/ui';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { cotarFrete, exigirLoja, lerCarrinho, lerPagamento } from '../../../lib/api-vitrine';
-import { cepDoCheckout } from '../../../lib/cep-checkout';
+import { cepDoCheckout, freteDoCheckout } from '../../../lib/cep-checkout';
 import { tokenDoCarrinho } from '../../../lib/carrinho';
-import { AVISOS_CHECKOUT, estadoInicial } from '../../../lib/checkout';
+import { AVISOS_CHECKOUT, estadoInicial, opcaoMarcada } from '../../../lib/checkout';
 import { registrar } from '../../../lib/log';
-import { definirCepAcao } from './acoes';
+import { definirCepAcao, escolherFreteAcao } from './acoes';
 import { FormularioCompra } from './formulario-compra';
 
 export const metadata: Metadata = { title: 'Finalizar compra', robots: { index: false } };
@@ -23,6 +23,7 @@ const ROTULOS_PAGAMENTO: Record<MetodoPagamento, string> = {
 };
 
 const formatarCep = (cep: string) => `${cep.slice(0, 5)}-${cep.slice(5)}`;
+const prazo = (dias: number) => (dias === 1 ? 'até 1 dia útil' : `até ${dias} dias úteis`);
 
 /**
  * Checkout rápido, sem conta (privado, sem cache: `private, no-store` no proxy.ts). Os itens e os
@@ -38,7 +39,7 @@ export default async function Checkout({ searchParams }: Props) {
   // O pedido nunca sai sem parte dos itens: o comprador ajusta no carrinho antes.
   if (carrinho.itens.some((item) => !item.disponivel)) redirect('/carrinho?erro=sem_saldo');
 
-  const cep = await cepDoCheckout();
+  const [cep, escolhida] = await Promise.all([cepDoCheckout(), freteDoCheckout()]);
   // Independentes: em paralelo. Falha ao ler as formas de pagamento mostra o aviso de pagamento
   // indisponível, não a página de erro (nada fica em cache: a próxima visita tenta de novo).
   const [cotacao, { metodos, verificacao }] = await Promise.all([
@@ -48,7 +49,10 @@ export default async function Checkout({ searchParams }: Props) {
       return { metodos: [], verificacao: null };
     }),
   ]);
-  const opcao = cotacao?.opcoes[0] ?? null;
+  // A da escolha, se ainda estiver na cotação; senão a mais barata (a mesma que a API usa).
+  const opcoes = cotacao?.opcoes ?? [];
+  const opcao = opcaoMarcada(opcoes, escolhida);
+  const escolhaSumiu = escolhida !== null && opcoes.length > 0 && opcao?.id !== escolhida;
   const total = opcao ? carrinho.subtotalCentavos + opcao.valorCentavos : null;
   const erroCep = (await searchParams).erro === 'cep';
   const opcoesPagamento = metodos.map((valor) => ({ valor, rotulo: ROTULOS_PAGAMENTO[valor] }));
@@ -78,7 +82,7 @@ export default async function Checkout({ searchParams }: Props) {
           <dt>Frete</dt>
           <dd>
             {opcao
-              ? `${formatarCentavos(opcao.valorCentavos)} (${opcao.nome}, até ${opcao.prazoDias} dias úteis)`
+              ? `${formatarCentavos(opcao.valorCentavos)} (${opcao.nome}, ${prazo(opcao.prazoDias)})`
               : 'Informe o CEP'}
           </dd>
           {total !== null ? (
@@ -112,10 +116,47 @@ export default async function Checkout({ searchParams }: Props) {
           </Botao>
         </form>
 
-        {cep && !opcao ? (
+        {cep && !cotacao ? (
           <p className="checkout__alerta" role="alert">
-            Não foi possível calcular o frete agora. Tente de novo em instantes.
+            {AVISOS_CHECKOUT.frete_fora_do_ar}
           </p>
+        ) : null}
+        {cotacao && opcoes.length === 0 ? (
+          <p className="checkout__alerta" role="alert">
+            {AVISOS_CHECKOUT.sem_entrega}
+          </p>
+        ) : null}
+
+        {opcao ? (
+          // Formulário próprio: funciona sem JS e recarrega a página com o total da opção.
+          <form action={escolherFreteAcao} className="checkout__cep">
+            <fieldset className="checkout__grupo">
+              <legend>Entrega</legend>
+              {escolhaSumiu ? (
+                <p className="checkout__alerta" role="alert">
+                  {AVISOS_CHECKOUT.frete_alterado}
+                </p>
+              ) : null}
+              {opcoes.map((o) => (
+                <label key={o.id} className="checkout__opcao">
+                  <input
+                    type="radio"
+                    name="opcaoFrete"
+                    value={o.id}
+                    defaultChecked={o.id === opcao.id}
+                  />
+                  <span>
+                    {o.nome}
+                    {o.transportadora ? ` (${o.transportadora})` : ''}, {prazo(o.prazoDias)}:{' '}
+                    <strong>{formatarCentavos(o.valorCentavos)}</strong>
+                  </span>
+                </label>
+              ))}
+              <Botao type="submit" variante="secundario">
+                Usar esta entrega
+              </Botao>
+            </fieldset>
+          </form>
         ) : null}
 
         {metodos.length === 0 ? (

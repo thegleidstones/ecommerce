@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkoutConflitoSchema, checkoutEntradaSchema } from './checkout.js';
+import {
+  checkoutConflitoSchema,
+  checkoutEntradaSchema,
+  cotacaoFreteRespostaSchema,
+  opcaoFreteSchema,
+} from './checkout.js';
 import {
   metodosPagamentoIntegracaoSchema,
   VALIDADE_RESERVA_MIN,
@@ -82,6 +87,35 @@ describe('contrato do checkout', () => {
       }).success,
     ).toBe(true);
     expect(checkoutConflitoSchema.safeParse({ motivo: 'metodo_indisponivel' }).success).toBe(true);
+    for (const motivo of ['frete_indisponivel', 'frete_alterado', 'sem_entrega']) {
+      expect(checkoutConflitoSchema.safeParse({ motivo }).success, motivo).toBe(true);
+    }
+  });
+
+  it('opção de frete: opcional, texto de 1 a 64 caracteres', () => {
+    const com = (opcaoFreteId: unknown) =>
+      checkoutEntradaSchema.safeParse({ ...valido, opcaoFreteId }).success;
+    expect(com('1')).toBe(true);
+    expect(com('contingencia')).toBe(true);
+    expect(com('x'.repeat(64))).toBe(true);
+    expect(com('')).toBe(false);
+    expect(com('x'.repeat(65))).toBe(false);
+    expect(com(1)).toBe(false);
+  });
+
+  it('cotação: lista pode vir vazia; opção com transportadora ou null', () => {
+    expect(cotacaoFreteRespostaSchema.safeParse({ opcoes: [] }).success).toBe(true);
+    const opcao = {
+      id: '1',
+      nome: 'PAC',
+      transportadora: 'Correios',
+      prazoDias: 5,
+      valorCentavos: 2000,
+    };
+    expect(opcaoFreteSchema.safeParse(opcao).success).toBe(true);
+    expect(opcaoFreteSchema.safeParse({ ...opcao, transportadora: null }).success).toBe(true);
+    expect(opcaoFreteSchema.safeParse({ ...opcao, transportadora: undefined }).success).toBe(false);
+    expect(opcaoFreteSchema.safeParse({ ...opcao, id: 'x'.repeat(65) }).success).toBe(false);
   });
 
   it('não aceita preço, itens ou campos extras no corpo', () => {

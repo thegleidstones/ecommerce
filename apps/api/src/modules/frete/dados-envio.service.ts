@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { FreteLoja, FreteLojaResposta } from '@ecommerce/contratos';
+import type { ContingenciaFrete, FreteLoja, FreteLojaResposta } from '@ecommerce/contratos';
 import { eq } from 'drizzle-orm';
 import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
@@ -36,7 +36,7 @@ export class DadosEnvioService {
   }
 
   /** Grava o conjunto inteiro. Sem mudança: devolve o estado, sem escrever. */
-  async salvar({ remetente, contingencia }: FreteLoja): Promise<FreteLojaResposta> {
+  async salvar({ remetente, contingencia, postagemDias }: FreteLoja): Promise<FreteLojaResposta> {
     const tenantId = this.contexto.tenantIdObrigatorio();
     const valores = {
       remetenteNome: remetente.nome,
@@ -47,6 +47,7 @@ export class DadosEnvioService {
       endereco: remetente.endereco,
       contingenciaCentavos: contingencia?.valorCentavos ?? null,
       contingenciaPrazoDias: contingencia?.prazoDias ?? null,
+      postagemDias,
     };
     return this.banco.transacao(async (tx) => {
       const atual = await this.buscar(tx, tenantId, true);
@@ -63,6 +64,7 @@ export class DadosEnvioService {
         ...(mudou('contingenciaCentavos') || mudou('contingenciaPrazoDias')
           ? ['contingencia']
           : []),
+        ...(mudou('postagemDias') ? ['postagem_dias'] : []),
       ];
       if (atual && campos.length === 0) return paraResposta(atual);
       const [linha] = await tx
@@ -91,7 +93,7 @@ export class DadosEnvioService {
 }
 
 function paraResposta(linha: LinhaFrete | undefined): FreteLojaResposta {
-  if (!linha) return { remetente: null, contingencia: null };
+  if (!linha) return { remetente: null, contingencia: null, postagemDias: 0 };
   return {
     remetente: {
       nome: linha.remetenteNome,
@@ -105,5 +107,38 @@ function paraResposta(linha: LinhaFrete | undefined): FreteLojaResposta {
       linha.contingenciaCentavos === null || linha.contingenciaPrazoDias === null
         ? null
         : { valorCentavos: linha.contingenciaCentavos, prazoDias: linha.contingenciaPrazoDias },
+    postagemDias: linha.postagemDias,
+  };
+}
+
+/** O que a cotação do frete usa dos dados de envio (fatia 8c). */
+export interface DadosEnvioCotacao {
+  origemCep: string | null;
+  contingencia: ContingenciaFrete | null;
+  postagemDias: number;
+}
+
+/** Lê, na transação da loja (RLS), só o que a cotação usa: nada do remetente além do CEP. */
+export async function dadosEnvioParaCotacao(
+  tx: Transacao,
+  tenantId: string,
+): Promise<DadosEnvioCotacao> {
+  const [linha] = await tx
+    .select({
+      endereco: freteLoja.endereco,
+      contingenciaCentavos: freteLoja.contingenciaCentavos,
+      contingenciaPrazoDias: freteLoja.contingenciaPrazoDias,
+      postagemDias: freteLoja.postagemDias,
+    })
+    .from(freteLoja)
+    .where(eq(freteLoja.tenantId, tenantId));
+  if (!linha) return { origemCep: null, contingencia: null, postagemDias: 0 };
+  return {
+    origemCep: linha.endereco.cep,
+    contingencia:
+      linha.contingenciaCentavos === null || linha.contingenciaPrazoDias === null
+        ? null
+        : { valorCentavos: linha.contingenciaCentavos, prazoDias: linha.contingenciaPrazoDias },
+    postagemDias: linha.postagemDias,
   };
 }

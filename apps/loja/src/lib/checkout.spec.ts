@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { campoDoErro, estadoInicial, interpretarCheckout } from './checkout';
+import {
+  campoDoErro,
+  estadoInicial,
+  idOpcaoFreteValido,
+  interpretarCheckout,
+  opcaoMarcada,
+} from './checkout';
 
 const PEDIDO_ID = '7d3c5a8e-1b2f-4c6d-9e0a-1f2b3c4d5e6f';
 const VARIACAO_ID = '0b8f6c1e-3c1a-4c7e-9a52-1f0e2d3c4b5a';
@@ -162,5 +168,43 @@ describe('estado do formulário', () => {
     expect(campoDoErro(['endereco', 'uf'])).toBe('uf');
     expect(campoDoErro(['totalEsperadoCentavos'])).toBeNull();
     expect(campoDoErro([])).toBeNull();
+  });
+});
+
+describe('frete no checkout (fatia 8c)', () => {
+  it('frete_alterado pede nova escolha com outra chave; sem_entrega avisa; 503 de frete mantém a chave', () => {
+    expect(interpretarCheckout(409, { motivo: 'frete_alterado' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'frete_alterado',
+      novaChave: true,
+    });
+    expect(interpretarCheckout(409, { motivo: 'sem_entrega' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'sem_entrega',
+      novaChave: false,
+    });
+    expect(interpretarCheckout(503, { motivo: 'frete_indisponivel' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'frete_fora_do_ar',
+      novaChave: false,
+    });
+    expect(interpretarCheckout(503, {})).toMatchObject({ aviso: 'falha', novaChave: false });
+  });
+
+  it('id da escolha: letras, números, _ e -, até 64', () => {
+    expect(idOpcaoFreteValido('1')).toBe('1');
+    expect(idOpcaoFreteValido('contingencia')).toBe('contingencia');
+    expect(idOpcaoFreteValido('x'.repeat(64))).toBe('x'.repeat(64));
+    for (const ruim of ['', 'x'.repeat(65), 'a b', 'a;b', '../x', undefined, 1]) {
+      expect(idOpcaoFreteValido(ruim)).toBeNull();
+    }
+  });
+
+  it('marca a escolhida se ainda estiver na cotação; senão a primeira', () => {
+    const opcoes = [{ id: '3' }, { id: '1' }];
+    expect(opcaoMarcada(opcoes, '1')).toEqual({ id: '1' });
+    expect(opcaoMarcada(opcoes, '9')).toEqual({ id: '3' });
+    expect(opcaoMarcada(opcoes, null)).toEqual({ id: '3' });
+    expect(opcaoMarcada([], '1')).toBeNull();
   });
 });

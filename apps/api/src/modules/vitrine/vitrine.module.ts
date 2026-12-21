@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CatalogoModule } from '../catalogo/catalogo.module.js';
+import { CotacaoFreteService } from '../frete/cotacao-frete.service.js';
 import { FreteModule } from '../frete/frete.module.js';
 import { PagamentosModule } from '../pagamentos/pagamentos.module.js';
 import { PedidosModule } from '../pedidos/pedidos.module.js';
@@ -29,6 +30,8 @@ import { VitrineService } from './vitrine.service.js';
     VitrineCatalogoService,
     CarrinhoService,
     CheckoutService,
+    // Cotação do frete (fatia 8c): só na API, com os tetos da vitrine.
+    CotacaoFreteService,
   ],
   exports: [ResolucaoLojaService],
 })

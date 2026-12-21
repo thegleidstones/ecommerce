@@ -297,6 +297,7 @@ describe('isolamento: estrutura do banco', () => {
         'contingencia_prazo_dias',
         'endereco',
         'inscricao_estadual',
+        'postagem_dias',
         'remetente_documento',
         'remetente_email',
         'remetente_nome',
@@ -862,12 +863,14 @@ describe('isolamento: dados de envio da loja', () => {
     }
   });
 
-  it('contingência é valor e prazo, ou nada; o provedor tem que ser da categoria', async () => {
+  it('contingência é valor e prazo, ou nada; postagem de 0 a 30 dias; o provedor tem que ser da categoria', async () => {
     await naLoja(poolApp, A, (c) => c.query(INSERIR, [A]));
     const VIOLA_CHECK = '23514';
     for (const sql of [
       'update frete_loja set contingencia_centavos = 100',
       'update frete_loja set contingencia_centavos = -1, contingencia_prazo_dias = 1',
+      'update frete_loja set postagem_dias = 31',
+      'update frete_loja set postagem_dias = -1',
       `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)
        values ('${A}', 'frete', 'asaas', 'sandbox')`,
       `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)

@@ -13,6 +13,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { EnderecoEntrega } from '@ecommerce/contratos';
+import type { FreteDoPedido } from '../../../modules/frete/frete-do-pedido.js';
 import { variacoes } from './catalogo.js';
 import { marcasDeTempo } from './colunas.js';
 import { tenants } from './tenants.js';
@@ -61,6 +62,11 @@ export const pedidos = pgTable(
     clienteTelefone: text('cliente_telefone').notNull(),
     /** Validado pelo enderecoEntregaSchema ao gravar e ao ler. */
     enderecoEntrega: jsonb('endereco_entrega').$type<EnderecoEntrega>().notNull(),
+    /**
+     * Foto do frete escolhido (etapa 5, fatia 8c), validada pelo freteDoPedidoSchema ao gravar.
+     * Nula nos pedidos anteriores.
+     */
+    frete: jsonb('frete').$type<FreteDoPedido>(),
     chaveIdempotencia: uuid('chave_idempotencia').notNull(),
     /** HMAC do corpo normalizado e do carrinho: mesma chave com outro conteúdo é 422. */
     hashCorpo: text('hash_corpo').notNull(),

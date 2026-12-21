@@ -117,7 +117,7 @@ describe('FabricasFrete e ResolvedorProvedorFrete', () => {
 
   it('a integração ativa da loja, se o adaptador cota', async () => {
     const ativa = integracao({ provedor: 'melhor_envio' });
-    expect(await resolver(ativa)).toBe(adaptador);
+    expect(await resolver(ativa)).toEqual({ adaptador, integracaoId: ativa.id });
     expect(await resolver(ativa, [fabrica(false)])).toBeNull();
   });
 

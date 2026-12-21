@@ -67,6 +67,11 @@ export const checkoutEntradaSchema = z.strictObject({
    * corpo usado pela idempotência, para a repetição com a mesma chave não virar 422.
    */
   verificacaoHumana: z.string().min(1).max(2048).optional(),
+  /**
+   * Opção de frete escolhida (id da cotação; etapa 5, fatia 8c). Sem ela vale a mais barata. O
+   * valor nunca vem daqui: a API cota de novo. Fora da cotação atual: 409 `frete_alterado`.
+   */
+  opcaoFreteId: z.string().min(1).max(64).optional(),
 });
 export type CheckoutEntrada = z.infer<typeof checkoutEntradaSchema>;
 
@@ -74,15 +79,30 @@ export type CheckoutEntrada = z.infer<typeof checkoutEntradaSchema>;
 export const cotacaoFreteEntradaSchema = z.strictObject({ cep: cepSchema });
 export type CotacaoFreteEntrada = z.infer<typeof cotacaoFreteEntradaSchema>;
 
+/** Id da opção de frete de contingência (o provedor fora do ar; valor e prazo da loja). */
+export const ID_FRETE_CONTINGENCIA = 'contingencia';
+
+/**
+ * Uma opção de frete. `prazoDias` já soma os dias para postar da loja. `transportadora`: null na
+ * contingência e no frete de teste.
+ */
+/** Maior frete aceito de um provedor (R$ 100 mil): acima disso, a opção é descartada. */
+export const MAX_VALOR_FRETE_CENTAVOS = 10_000_000;
+
 export const opcaoFreteSchema = z.object({
-  id: z.string(),
-  nome: z.string(),
-  prazoDias: z.int().min(0),
-  valorCentavos: z.int().min(0),
+  id: z.string().min(1).max(64),
+  nome: z.string().max(200),
+  transportadora: z.string().max(200).nullable(),
+  prazoDias: z.int().min(0).max(400),
+  valorCentavos: z.int().min(0).max(MAX_VALOR_FRETE_CENTAVOS),
 });
 export type OpcaoFrete = z.infer<typeof opcaoFreteSchema>;
 
-export const cotacaoFreteRespostaSchema = z.object({ opcoes: z.array(opcaoFreteSchema).min(1) });
+/**
+ * Opções ordenadas por valor (empate: menor prazo). Vazia: nenhuma transportadora atende o CEP. O
+ * provedor fora do ar sem contingência na loja: 503 `{ motivo: 'frete_indisponivel' }`.
+ */
+export const cotacaoFreteRespostaSchema = z.object({ opcoes: z.array(opcaoFreteSchema) });
 export type CotacaoFreteResposta = z.infer<typeof cotacaoFreteRespostaSchema>;
 
 /** Corpo dos 409 do checkout (e da cotação do frete). Nada é criado. */
@@ -104,7 +124,14 @@ export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
   z.object({ motivo: z.literal('metodo_indisponivel') }),
   /** A loja não tem integração de pagamento ativa (etapa 5; decisão 0008). */
   z.object({ motivo: z.literal('pagamento_indisponivel') }),
-  /** A loja não tem integração de frete ativa (etapa 5, fatia 8a; decisão 0009). */
+  /**
+   * A loja não tem integração de frete ativa (etapa 5, fatia 8a; decisão 0009). Com status 503, o
+   * mesmo motivo: o provedor está fora do ar e a loja não tem frete de contingência (fatia 8c).
+   */
   z.object({ motivo: z.literal('frete_indisponivel') }),
+  /** A opção de frete escolhida não está mais na cotação (fatia 8c): a página cota de novo. */
+  z.object({ motivo: z.literal('frete_alterado') }),
+  /** Nenhuma transportadora entrega no CEP (fatia 8c). */
+  z.object({ motivo: z.literal('sem_entrega') }),
 ]);
 export type CheckoutConflito = z.infer<typeof checkoutConflitoSchema>;

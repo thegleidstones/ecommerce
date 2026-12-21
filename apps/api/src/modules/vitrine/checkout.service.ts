@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type {
@@ -30,8 +31,11 @@ import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import type { ProvedorFrete } from '../frete/provedor-frete.js';
-import { ResolvedorProvedorFrete } from '../frete/resolvedor-provedor-frete.js';
+import {
+  type CotacaoFrete,
+  CotacaoFreteService,
+  FreteIndisponivelError,
+} from '../frete/cotacao-frete.service.js';
 import { ProvedorPagamentoFalso } from '../pagamentos/provedor-pagamento-falso.js';
 import { ResolvedorProvedorPagamento } from '../pagamentos/resolvedor-provedor-pagamento.js';
 import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
@@ -75,6 +79,8 @@ const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
   metodo_indisponivel: 'Esta loja não aceita esta forma de pagamento no momento.',
   pagamento_indisponivel: 'Esta loja não está recebendo pagamentos no momento.',
   frete_indisponivel: 'Esta loja não está fazendo entregas no momento.',
+  frete_alterado: 'As opções de entrega mudaram. Escolha a entrega de novo.',
+  sem_entrega: 'Não entregamos neste CEP.',
 };
 
 const conflito = (dados: CheckoutConflito) =>
@@ -92,7 +98,7 @@ export class CheckoutService {
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(VERIFICADOR_HUMANO) private readonly verificador: VerificadorHumano,
     private readonly provedores: ResolvedorProvedorPagamento,
-    private readonly fretes: ResolvedorProvedorFrete,
+    private readonly fretes: CotacaoFreteService,
     private readonly falso: ProvedorPagamentoFalso,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
@@ -128,8 +134,16 @@ export class CheckoutService {
     await this.tetos().porValor('vitrine-frete-carrinho', valido, MAX_COTACOES_POR_IP);
     const linhas = await this.carrinho.linhas(valido);
     if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
-    const frete = await this.freteDaLoja();
-    return { opcoes: await frete.cotar(cep, linhas) };
+    const { opcoes } = await this.cotar(cep, linhas);
+    return {
+      opcoes: opcoes.map(({ id, nome, transportadora, prazoDias, valorCentavos }) => ({
+        id,
+        nome,
+        transportadora,
+        prazoDias,
+        valorCentavos,
+      })),
+    };
   }
 
   /**
@@ -163,7 +177,7 @@ export class CheckoutService {
     if (!metodos.includes(entrada.metodoPagamento)) {
       throw conflito({ motivo: 'metodo_indisponivel' });
     }
-    const frete = await this.freteDaLoja();
+    if (!(await this.fretes.temFreteAtivo())) throw conflito({ motivo: 'frete_indisponivel' });
     await tetos.porValor('vitrine-checkout-carrinho', valido, MAX_POR_CARRINHO);
     // O teto do CPF só conta pedidos criados: tentativas com o CPF de outra pessoa não a
     // bloqueiam.
@@ -203,7 +217,6 @@ export class CheckoutService {
           hashCorpo,
           carrinhoResumo,
           entrada,
-          frete,
         });
       } catch (erro) {
         // Outra requisição com a mesma chave pode ter criado o pedido (trava vencida, chave única
@@ -289,10 +302,9 @@ export class CheckoutService {
       hashCorpo: string;
       carrinhoResumo: string;
       entrada: CheckoutEntrada;
-      frete: ProvedorFrete;
     },
   ): Promise<{ pedido: PedidoResposta; linhas: LinhaCarrinho[] }> {
-    const { entrada, frete, ...marcas } = dados;
+    const { entrada, ...marcas } = dados;
     const linhas: LinhaCarrinho[] = await this.carrinho.linhas(token);
     if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
 
@@ -311,13 +323,21 @@ export class CheckoutService {
       throw conflito({ motivo: 'ja_finalizado', pedidoId: ultimo.pedidoId });
     }
 
-    const [opcao] = await frete.cotar(entrada.endereco.cep, linhas);
+    // Fora da transação (chamada a terceiro); normalmente sai do cache da cotação da página. O
+    // valor é sempre o da cotação, nunca o do cliente.
+    const cotacao = await this.cotar(entrada.endereco.cep, linhas);
 
     const pedido = await this.banco.transacao(async (tx) => {
       const itens = await this.carrinho.itensParaCheckout(tx, linhas);
       const emFalta = itens.filter((i) => !i.disponivel).map((i) => i.variacaoId);
       // Nunca cria um pedido sem parte dos itens.
       if (emFalta.length > 0) throw conflito({ motivo: 'sem_saldo', variacaoIds: emFalta });
+      // Depois do saldo: carrinho todo indisponível é sem_saldo, não sem_entrega.
+      if (cotacao.opcoes.length === 0) throw conflito({ motivo: 'sem_entrega' });
+      const opcao = entrada.opcaoFreteId
+        ? cotacao.opcoes.find((o) => o.id === entrada.opcaoFreteId)
+        : cotacao.opcoes[0];
+      if (!opcao) throw conflito({ motivo: 'frete_alterado' });
       const disponiveis = itens.filter(
         (i): i is Extract<ItemCheckout, { disponivel: true }> => i.disponivel,
       );
@@ -334,6 +354,15 @@ export class CheckoutService {
         cliente: entrada.cliente,
         endereco: entrada.endereco,
         freteCentavos: opcao.valorCentavos,
+        frete: {
+          provedor: cotacao.provedor,
+          servicoId: opcao.id,
+          nome: opcao.nome,
+          transportadora: opcao.transportadora,
+          prazoDias: opcao.prazoDias,
+          contingencia: opcao.contingencia,
+          volumes: opcao.volumes,
+        },
         itens: disponiveis.map(({ disponivel: _, ...item }) => item),
       });
     });
@@ -351,11 +380,24 @@ export class CheckoutService {
     return { pedido: existente.pedido, repetido: true };
   }
 
-  /** O provedor de frete ativo da loja; 409 frete_indisponivel sem ele (decisão 0009). */
-  private async freteDaLoja(): Promise<ProvedorFrete> {
-    const frete = await this.fretes.daLoja(this.contexto.tenantIdObrigatorio());
-    if (!frete) throw conflito({ motivo: 'frete_indisponivel' });
-    return frete;
+  /**
+   * Cotação do frete do carrinho (fatia 8c): 409 frete_indisponivel sem frete ativo (decisão 0009);
+   * 503 frete_indisponivel com o provedor fora do ar e sem contingência.
+   */
+  private async cotar(cep: string, linhas: LinhaCarrinho[]): Promise<CotacaoFrete> {
+    let cotacao: CotacaoFrete | null;
+    try {
+      cotacao = await this.fretes.cotar(cep, (tx) => this.carrinho.itensParaFrete(tx, linhas));
+    } catch (erro) {
+      if (!(erro instanceof FreteIndisponivelError)) throw erro;
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        message: 'Não foi possível calcular o frete agora. Tente de novo em instantes.',
+        motivo: 'frete_indisponivel',
+      } satisfies CheckoutConflito & Record<string, unknown>);
+    }
+    if (!cotacao) throw conflito({ motivo: 'frete_indisponivel' });
+    return cotacao;
   }
 
   private exigirToken(token: string | null): string {

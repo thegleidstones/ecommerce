@@ -26,6 +26,7 @@ const SALVOS: FreteLojaResposta = {
     },
   },
   contingencia: { valorCentavos: 2500, prazoDias: 10 },
+  postagemDias: 2,
 };
 
 describe('dados de envio: chamadas', () => {
@@ -41,7 +42,7 @@ describe('dados de envio: chamadas', () => {
     });
     const api = criarClienteApi({ baseUrl: 'https://api.exemplo.test', buscar });
     expect(await lerDadosEnvio(api)).toEqual(SALVOS);
-    const corpo = { remetente: SALVOS.remetente!, contingencia: null };
+    const corpo = { remetente: SALVOS.remetente!, contingencia: null, postagemDias: 0 };
     await salvarDadosEnvio(api, corpo);
     expect(chamadas).toEqual([
       { metodo: 'GET', caminho: '/painel/frete', corpo: undefined },
@@ -52,11 +53,22 @@ describe('dados de envio: chamadas', () => {
 
 describe('dados de envio: formulário', () => {
   it('vazio quando a loja ainda não preencheu, sem contingência', () => {
-    const valores = valoresDoFormulario({ remetente: null, contingencia: null });
+    const valores = valoresDoFormulario({ remetente: null, contingencia: null, postagemDias: 0 });
     expect(valores.remetente.nome).toBe('');
     expect(valores.remetente.endereco.uf).toBe('');
     expect(valores.usarContingencia).toBe(false);
     expect(valores.contingencia).toEqual({ valorCentavos: null, prazoDias: null });
+    expect(valores.postagemDias).toBe(0);
+  });
+
+  it('dias para postar: de 0 a 30, inteiro', () => {
+    const com = (postagemDias: number) =>
+      formularioDadosEnvioSchema.safeParse({ ...valoresDoFormulario(SALVOS), postagemDias });
+    expect(com(0).success).toBe(true);
+    expect(com(30).data?.postagemDias).toBe(30);
+    for (const ruim of [31, -1, 1.5, Number.NaN]) {
+      expect(com(ruim).error?.issues.map((i) => i.path.join('.'))).toEqual(['postagemDias']);
+    }
   });
 
   it('ida e volta: o que está salvo vira o mesmo corpo do PUT', () => {
@@ -106,7 +118,7 @@ describe('dados de envio: formulário', () => {
   });
 
   it('os erros do remetente apontam o campo do formulário', () => {
-    const valores = valoresDoFormulario({ remetente: null, contingencia: null });
+    const valores = valoresDoFormulario({ remetente: null, contingencia: null, postagemDias: 0 });
     const caminhos = formularioDadosEnvioSchema
       .safeParse(valores)
       .error?.issues.map((i) => i.path.join('.'));

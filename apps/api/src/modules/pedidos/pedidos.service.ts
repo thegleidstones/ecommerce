@@ -23,6 +23,7 @@ import {
   pedidosNumeracao,
 } from '../../infra/banco/schema/index.js';
 import { EstoqueService } from '../catalogo/estoque.service.js';
+import { type FreteDoPedido, freteDoPedidoSchema } from '../frete/frete-do-pedido.js';
 import { efeitoNasReservas, transicaoPermitida } from './transicoes-pedido.js';
 
 type LinhaPedido = typeof pedidos.$inferSelect;
@@ -47,6 +48,8 @@ export interface NovoPedido {
   hashCorpo: string;
   carrinhoResumo: string;
   freteCentavos: number;
+  /** Foto do frete escolhido (fatia 8c). Sem ela, null (testes e pedidos antigos). */
+  frete?: FreteDoPedido | null;
   itens: ItemNovoPedido[];
 }
 
@@ -116,6 +119,7 @@ export class PedidosService {
         clienteCpf: dados.cliente.cpf,
         clienteTelefone: dados.cliente.telefone,
         enderecoEntrega: enderecoEntregaSchema.parse(dados.endereco),
+        frete: dados.frete ? freteDoPedidoSchema.parse(dados.frete) : null,
         chaveIdempotencia: dados.chaveIdempotencia,
         hashCorpo: dados.hashCorpo,
         carrinhoResumo: dados.carrinhoResumo,

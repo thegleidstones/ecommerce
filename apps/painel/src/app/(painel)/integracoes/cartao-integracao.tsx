@@ -91,11 +91,7 @@ export function CartaoIntegracao({
   aoSalvarMetodos,
 }: PropsCartao) {
   const situacao = situacaoIntegracao(integracao, testando);
-  // Sem ativação ainda (Melhor Envio até a 8c), "pronta para ativar" prometeria o que não há.
-  const selo =
-    situacao === 'pronta' && descricao?.ativacaoIndisponivel
-      ? { rotulo: 'Conexão ok', classe: 'etiqueta' }
-      : SELO_SITUACAO[situacao];
+  const selo = SELO_SITUACAO[situacao];
   const nome = nomeProvedor(categoria, provedor);
   const chave = chaveIntegracao(categoria, provedor);
   const idTitulo = `integracao-${categoria}-${provedor}`;
@@ -214,7 +210,7 @@ export function CartaoIntegracao({
               {testando ? 'Testando…' : 'Testar conexão'}
             </Botao>
           ) : null}
-          {descricao && situacao === 'pronta' && !descricao.ativacaoIndisponivel ? (
+          {descricao && situacao === 'pronta' ? (
             <Botao
               variante="primario"
               ocupado={ocupadoCom('ativar')}
@@ -253,9 +249,7 @@ export function CartaoIntegracao({
               Falta preencher os <a href="#titulo-dados-envio">dados de envio</a> da loja.
             </p>
           ) : null}
-          {descricao.ativacaoIndisponivel ? (
-            <p className="dica">{descricao.ativacaoIndisponivel}</p>
-          ) : outraAtiva ? (
+          {outraAtiva ? (
             <p className="dica">
               Ativar substitui {nomeProvedor(categoria, outraAtiva)}, o provedor ativo hoje.
             </p>

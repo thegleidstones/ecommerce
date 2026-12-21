@@ -28,6 +28,7 @@ import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
+import type { ItemCotacao } from '../frete/provedor-frete.js';
 import { ipDesconhecido, redeDoIp } from './rede-ip.js';
 
 const VALIDADE_MS = VALIDADE_CARRINHO_S * 1000;
@@ -149,6 +150,10 @@ interface LinhaVariacao {
   imagem_ordem: number | null;
   imagem_texto: string | null;
   imagem_valor_id: string | null;
+  peso_g: number | null;
+  altura_mm: number | null;
+  largura_mm: number | null;
+  comprimento_mm: number | null;
   [coluna: string]: unknown;
 }
 
@@ -386,6 +391,35 @@ export class CarrinhoService {
     });
   }
 
+  /**
+   * Itens para a cotação do frete (fatia 8c), na transação da loja: só os vendáveis, com medidas e
+   * o preço efetivo (valor declarado).
+   */
+  async itensParaFrete(tx: Transacao, linhas: LinhaCarrinho[]): Promise<ItemCotacao[]> {
+    const variacoes = await this.consultarVariacoes(
+      tx,
+      linhas.map((l) => l.variacaoId),
+    );
+    return linhas.flatMap(({ variacaoId, quantidade }) => {
+      const v = variacoes.get(variacaoId);
+      if (!v?.vendavel) return [];
+      return [
+        {
+          variacaoId,
+          quantidade,
+          pesoG: v.peso_g,
+          alturaMm: v.altura_mm,
+          larguraMm: v.largura_mm,
+          comprimentoMm: v.comprimento_mm,
+          precoUnitarioCentavos: precoEfetivo({
+            precoCentavos: v.preco_centavos,
+            precoPromocionalCentavos: v.preco_promocional_centavos,
+          }),
+        },
+      ];
+    });
+  }
+
   /** Depois do pedido criado. */
   async removerCompradas(token: string, linhas: LinhaCarrinho[]): Promise<void> {
     await this.redis.eval(
@@ -416,6 +450,7 @@ export class CarrinhoService {
                (v.ativa and v.excluido_em is null and p.status = 'ativo'
                  and p.excluido_em is null) as vendavel,
                coalesce(s.disponivel, 0)::int as disponivel,
+               v.peso_g, v.altura_mm, v.largura_mm, v.comprimento_mm,
                coalesce((
                  select json_agg(json_build_object('opcaoId', o.id, 'opcao', o.nome,
                                                    'valorId', ov.id, 'valor', ov.valor)

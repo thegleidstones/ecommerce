@@ -49,11 +49,32 @@ export const AVISOS_CHECKOUT = {
   pagamento_indisponivel:
     'Esta loja não está recebendo pagamentos no momento. Tente de novo mais tarde.',
   frete_indisponivel: 'Esta loja não está fazendo entregas no momento. Tente de novo mais tarde.',
+  frete_fora_do_ar: 'Não foi possível calcular o frete agora. Tente de novo em instantes.',
+  frete_alterado: 'As opções de entrega mudaram. Escolha a entrega de novo antes de finalizar.',
+  sem_entrega: 'Não entregamos neste CEP.',
   invalido: 'Confira os campos destacados.',
   sem_cep: 'Informe o CEP para calcular o frete antes de finalizar.',
   falha: 'Não foi possível finalizar agora. Tente de novo em instantes.',
 } as const;
 export type AvisoCheckout = keyof typeof AVISOS_CHECKOUT;
+
+const ID_OPCAO_FRETE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Id de opção de frete bem formado (cookie ou formulário da escolha), ou null. */
+export function idOpcaoFreteValido(valor: unknown): string | null {
+  return typeof valor === 'string' && ID_OPCAO_FRETE.test(valor) ? valor : null;
+}
+
+/**
+ * Opção que a página marca e cobra: a do cookie, se ainda estiver na cotação; senão a primeira (a
+ * mais barata, a mesma que a API usa sem escolha).
+ */
+export function opcaoMarcada<T extends { id: string }>(
+  opcoes: readonly T[],
+  escolhida: string | null,
+): T | null {
+  return opcoes.find((o) => o.id === escolhida) ?? opcoes[0] ?? null;
+}
 
 /** Estado do formulário de compra (useActionState). Volta igual ao enviado quando há erro. */
 export interface EstadoCheckout {
@@ -131,7 +152,19 @@ export function interpretarCheckout(status: number, corpo: unknown): DestinoChec
         return aviso('pagamento_indisponivel');
       case 'frete_indisponivel':
         return aviso('frete_indisponivel');
+      // A escolha muda o corpo: a próxima tentativa vai com outra chave.
+      case 'frete_alterado':
+        return aviso('frete_alterado', true);
+      case 'sem_entrega':
+        return aviso('sem_entrega');
     }
+  }
+  // Provedor de frete fora do ar e a loja sem contingência: nada foi criado, a mesma chave serve.
+  if (
+    status === 503 &&
+    checkoutConflitoSchema.safeParse(corpo).data?.motivo === 'frete_indisponivel'
+  ) {
+    return aviso('frete_fora_do_ar');
   }
   if (status === 429) return aviso('limite');
   if (status === 422) return aviso('chave_usada', true);

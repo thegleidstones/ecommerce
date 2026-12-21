@@ -67,11 +67,12 @@ export interface AcessoMelhorEnvio {
 export class FabricaFreteMelhorEnvio implements FabricaProvedorFrete {
   readonly nome = 'melhor_envio' as const;
   readonly semCredenciais = false;
-  readonly cotacaoDisponivel = false;
+  readonly cotacaoDisponivel = true;
   readonly exigeRemetente = true;
   readonly disponivel: boolean;
   private readonly acessos: Readonly<Record<AmbienteIntegracao, AcessoMelhorEnvio | null>>;
   private readonly urls: Readonly<Record<AmbienteIntegracao, string>>;
+  private readonly log = new Logger(ProvedorFreteMelhorEnvio.name);
 
   constructor(@Inject(CONFIGURACAO) config: ConfiguracaoMelhorEnvio) {
     const semBarra = (url: string) => url.replace(/\/+$/, '');
@@ -147,6 +148,8 @@ export class FabricaFreteMelhorEnvio implements FabricaProvedorFrete {
     const credenciais = credenciaisMelhorEnvioSchema.safeParse(integracao.credenciais);
     const acesso = this.acessos[integracao.ambiente];
     if (!credenciais.success || !acesso) throw new CredenciaisIlegiveisError();
-    return new ProvedorFreteMelhorEnvio(acesso.cliente, credenciais.data);
+    return new ProvedorFreteMelhorEnvio(acesso.cliente, credenciais.data, {
+      warn: (dados, mensagem) => this.log.warn(dados, mensagem),
+    });
   }
 }

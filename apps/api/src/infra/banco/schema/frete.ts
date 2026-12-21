@@ -23,6 +23,8 @@ export const freteLoja = pgTable(
     endereco: jsonb('endereco').$type<EnderecoEntrega>().notNull(),
     contingenciaCentavos: integer('contingencia_centavos'),
     contingenciaPrazoDias: integer('contingencia_prazo_dias'),
+    /** Dias para postar, somados ao prazo de toda opção de frete (fatia 8c). */
+    postagemDias: integer('postagem_dias').notNull().default(0),
     ...marcasDeTempo,
   },
   (t) => [
@@ -34,5 +36,6 @@ export const freteLoja = pgTable(
       'frete_loja_contingencia_valida',
       sql`${t.contingenciaCentavos} >= 0 and ${t.contingenciaPrazoDias} >= 0`,
     ),
+    check('frete_loja_postagem_dias', sql`${t.postagemDias} between 0 and 30`),
   ],
 );

@@ -15,7 +15,7 @@ O único frete que existe é o falso (`fixo-falso`, valor único), e a produçã
 |---|---|---|
 | **8a** | Base na API: categoria `frete`, dados de envio da loja, OAuth e renovação | Aplicativo no sandbox (só para o teste manual) |
 | **8b** | Painel: conectar o Melhor Envio e preencher os dados de envio | 8a |
-| **8c** | Cotação real na API e escolha no checkout. **Libera a produção** | 8a, 8b |
+| **8c** | Cotação real na API e escolha no checkout. **Libera a produção** (feita em 21/12/2026; próxima: 8d) | 8a, 8b |
 | **8d** | Etiqueta: comprar, gerar, imprimir e cancelar (API e painel) | 8c |
 | **8e** | Rastreio: webhook, reconsulta e exibição ao comprador | 8d |
 
@@ -68,6 +68,7 @@ Plano detalhado: [`etapa-5-fatia-8b-painel-frete.md`](etapa-5-fatia-8b-painel-fr
 - Ativar o Melhor Envio exige teste `ok` **e** remetente preenchido (409 `remetente_incompleto`).
 
 ## Fatia 8c: cotação e checkout
+Plano detalhado: [`etapa-5-fatia-8c-cotacao-frete.md`](etapa-5-fatia-8c-cotacao-frete.md). Feita em 21/12/2026.
 
 **API**
 - `ProvedorFrete.cotar` passa a receber origem, destino e itens com peso, medidas e preço, relidos do banco sob RLS. Conversão: mm → cm para cima, g → kg.

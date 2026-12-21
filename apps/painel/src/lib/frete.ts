@@ -5,14 +5,15 @@ import {
   type FreteLoja,
   type FreteLojaResposta,
   freteLojaRespostaSchema,
+  postagemDiasSchema,
   remetenteFreteSchema,
 } from '@ecommerce/contratos';
 import { z } from 'zod';
 import type { ClienteApi } from './api';
 
 /*
- * Frete no painel (etapa 5, fatia 8b; decisão 0009): dados de envio da loja (remetente e
- * contingência) e a leitura do retorno da autorização do Melhor Envio.
+ * Frete no painel (etapa 5, fatia 8b; decisão 0009): dados de envio da loja (remetente,
+ * contingência e dias para postar) e a leitura do retorno da autorização do Melhor Envio.
  */
 
 // ------------------------------------------------------------------- dados de envio
@@ -55,16 +56,19 @@ export const formularioDadosEnvioSchema = z
       remetente: remetenteFormulario,
       usarContingencia: z.literal(true),
       contingencia: contingenciaFreteSchema,
+      postagemDias: postagemDiasSchema,
     }),
     z.object({
       remetente: remetenteFormulario,
       usarContingencia: z.literal(false),
       contingencia: z.unknown(),
+      postagemDias: postagemDiasSchema,
     }),
   ])
   .transform((valores): FreteLoja => ({
     remetente: valores.remetente,
     contingencia: valores.usarContingencia ? valores.contingencia : null,
+    postagemDias: valores.postagemDias,
   }));
 
 /** Valores do formulário enquanto a pessoa digita. */
@@ -88,6 +92,8 @@ export interface EntradaDadosEnvio {
   usarContingencia: boolean;
   /** Centavos; `null` é vazio. */
   contingencia: { valorCentavos: number | null; prazoDias: number | null };
+  /** Dias para postar (fatia 8c); `NaN` é vazio. */
+  postagemDias: number;
 }
 
 /** Valores iniciais a partir do que está salvo (vazio se a loja ainda não preencheu). */
@@ -115,6 +121,7 @@ export function valoresDoFormulario(salvos: FreteLojaResposta): EntradaDadosEnvi
       valorCentavos: salvos.contingencia?.valorCentavos ?? null,
       prazoDias: salvos.contingencia?.prazoDias ?? null,
     },
+    postagemDias: salvos.postagemDias,
   };
 }
 

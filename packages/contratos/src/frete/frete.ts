@@ -30,10 +30,14 @@ export const contingenciaFreteSchema = z.strictObject({
 });
 export type ContingenciaFrete = z.infer<typeof contingenciaFreteSchema>;
 
+/** Dias que a loja leva para postar: somados ao prazo de toda opção de frete (fatia 8c). */
+export const postagemDiasSchema = z.int().min(0).max(30);
+
 /** PUT /painel/frete. `contingencia: null`: sem valor, o checkout pede nova tentativa. */
 export const freteLojaSchema = z.strictObject({
   remetente: remetenteFreteSchema,
   contingencia: contingenciaFreteSchema.nullable(),
+  postagemDias: postagemDiasSchema,
 });
 export type FreteLoja = z.infer<typeof freteLojaSchema>;
 
@@ -41,5 +45,6 @@ export type FreteLoja = z.infer<typeof freteLojaSchema>;
 export const freteLojaRespostaSchema = z.object({
   remetente: remetenteFreteSchema.nullable(),
   contingencia: contingenciaFreteSchema.nullable(),
+  postagemDias: postagemDiasSchema,
 });
 export type FreteLojaResposta = z.infer<typeof freteLojaRespostaSchema>;

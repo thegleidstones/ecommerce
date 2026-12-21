@@ -44,7 +44,7 @@ export function DadosEnvio({
       <h2 id="titulo-dados-envio">Dados de envio</h2>
       <p className="dica">
         De onde saem os pacotes: o endereço é a origem do cálculo do frete e o remetente das
-        etiquetas.
+        etiquetas. Também o prazo para postar e o frete cobrado se o provedor não responder.
       </p>
       {carga.tipo === 'carregando' ? <Carregando /> : null}
       {carga.tipo === 'erro' ? (
@@ -211,6 +211,28 @@ function FormularioDadosEnvio({
             )}
           </Campo>
         </div>
+      </fieldset>
+
+      <fieldset className="grupo">
+        <legend>Prazo de postagem</legend>
+        <Campo
+          id="envio-postagem"
+          rotulo="Dias para postar"
+          erro={erros.postagemDias?.message}
+          dica="Dias úteis entre a compra e a entrega do pacote à transportadora. Somados ao prazo de toda opção de frete mostrada ao cliente."
+        >
+          {(a) => (
+            <input
+              {...a}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={30}
+              step={1}
+              {...register('postagemDias', { valueAsNumber: true })}
+            />
+          )}
+        </Campo>
       </fieldset>
 
       <fieldset className="grupo">

@@ -63,6 +63,7 @@ const DADOS_ENVIO = {
     },
   },
   contingencia: { valorCentavos: 2500, prazoDias: 10 },
+  postagemDias: 1,
 };
 
 interface LojaTeste {
@@ -345,7 +346,7 @@ describe('Melhor Envio: autorização (OAuth)', () => {
     ]);
   });
 
-  it('ativar: primeiro o teste, depois o remetente; com os dois, ainda 409 cotacao_indisponivel', async () => {
+  it('ativar: primeiro o teste, depois o remetente; com os dois, ativa (fatia 8c)', async () => {
     const loja = await novaLoja();
     const motivo = async () => {
       const resposta = await pedir('POST', `${ME}/ativar`, loja);
@@ -359,8 +360,9 @@ describe('Melhor Envio: autorização (OAuth)', () => {
     expect((await pedir('PUT', '/painel/frete', loja, { payload: DADOS_ENVIO })).statusCode).toBe(
       200,
     );
-    expect(await motivo()).toBe('cotacao_indisponivel');
-    expect((await linhaDe(loja)).ativa).toBe(false);
+    const ativada = await pedir('POST', `${ME}/ativar`, loja);
+    expect(ativada.statusCode, ativada.body).toBe(200);
+    expect((await linhaDe(loja)).ativa).toBe(true);
   });
 
   it('state de outra loja, de outro usuário, repetido ou vencido: 400, sem chamar o provedor', async () => {
@@ -742,6 +744,7 @@ describe('frete: isolamento, dados de envio e checkout', () => {
     expect(freteLojaRespostaSchema.parse(daB.json())).toEqual({
       remetente: null,
       contingencia: null,
+      postagemDias: 0,
     });
     // O dono da B não é membro da A.
     for (const url of [BASE, '/painel/frete']) {
@@ -765,6 +768,7 @@ describe('frete: isolamento, dados de envio e checkout', () => {
       payload: {
         remetente: { ...remetente, endereco: { ...remetente.endereco, numero: '2000' } },
         contingencia: null,
+        postagemDias: 1,
       },
     });
     expect(freteLojaRespostaSchema.parse(mudou.json())).toMatchObject({
@@ -776,7 +780,17 @@ describe('frete: isolamento, dados de envio e checkout', () => {
       "select dados from auditoria_loja where acao = 'frete.dados_alterados' order by criado_em, id",
     );
     expect(auditoria.map((a) => a.dados)).toEqual([
-      { campos: ['nome', 'documento', 'telefone', 'email', 'endereco', 'contingencia'] },
+      {
+        campos: [
+          'nome',
+          'documento',
+          'telefone',
+          'email',
+          'endereco',
+          'contingencia',
+          'postagem_dias',
+        ],
+      },
       { campos: ['endereco', 'contingencia'] },
     ]);
 
@@ -785,6 +799,7 @@ describe('frete: isolamento, dados de envio e checkout', () => {
       { ...DADOS_ENVIO, contingencia: { valorCentavos: -1, prazoDias: 1 } },
       { ...DADOS_ENVIO, remetente: { ...remetente, documento: '123' } },
       { ...DADOS_ENVIO, extra: 1 },
+      { ...DADOS_ENVIO, postagemDias: 31 },
     ]) {
       const resposta = await pedir('PUT', '/painel/frete', loja, { payload });
       expect(resposta.statusCode, JSON.stringify(payload)).toBe(400);

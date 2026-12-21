@@ -40,9 +40,26 @@ O frete passa a ser uma integração por loja, na mesma tabela e com as mesmas r
 | Página de retorno | `/integracoes/melhor-envio/retorno`, fora do grupo `(painel)`: lê `code`, `state` e `error` e limpa a URL antes de carregar a sessão; `referrer: no-referrer`; chama o concluir uma vez só (o StrictMode roda os efeitos duas vezes). O valor de `error` nunca é exibido. | Dentro do grupo, os valores ficariam na URL até a sessão responder. |
 
 - **Resposta perdida na renovação:** se o Melhor Envio troca o `refresh_token` a cada uso e a resposta se perde, o lojista precisa conectar de novo. A margem de 10 dias não evita isso; o que reduz o risco é o tempo próprio da renovação (20 s) e a gravação repetida até 3 vezes. A conferir no sandbox.
-- **Lojas locais fora da semente** ficam sem checkout até conectarem e ativarem um frete (desde a 8b, pelo painel; só o falso até a 8c).
+- **Lojas locais fora da semente** ficam sem checkout até conectarem e ativarem um frete pelo painel (falso ou, desde a 8c, Melhor Envio).
 - **Desconectar não revoga no Melhor Envio:** apaga os tokens aqui. A tela não promete mais que isso. A conferir no sandbox se há como revogar do lado deles.
 - **Credencial ilegível ou ambiente sem aplicativo no worker:** só aviso no log, sem marcar a loja (a causa mais provável é a configuração do servidor). O dono só vê `reautorizar` 15 dias depois do vencimento.
+
+## Fatia 8c: cotação e escolha do frete
+Detalhes em `docs/integracoes/melhor-envio.md` (seção Cotação) e no plano `docs/planos/etapa-5-fatia-8c-cotacao-frete.md`.
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Ativar o Melhor Envio | Liberado (`cotacaoDisponivel = true`). O motivo `cotacao_indisponivel` fica no contrato, sem uso. | A cotação existe. |
+| Valor declarado (seguro) | O preço efetivo do item, relido do banco, por unidade. | Decidido com o usuário em 21/12/2026. |
+| Dias para postar | Campo novo `postagem_dias` (0 a 30, padrão 0) nos dados de envio, somado ao prazo de toda opção (Melhor Envio, contingência e falso). | O prazo da transportadora começa na postagem, não na compra. Decidido com o usuário. |
+| Serviços oferecidos | Todos os que o Melhor Envio devolve sem `error`, por preço (empate: menor prazo). Filtrar fica para depois. | Decidido com o usuário. |
+| Cache e disjuntor | Cotação igual vale 10 min; depois de falha que pode passar, 30 s sem chamar o provedor. Ambos por loja no Redis. | O checkout repete a cotação da página sem nova chamada, e um provedor fora do ar não segura cada página por segundos. |
+| Escolha no checkout | `opcaoFreteId` opcional; sem ele, a mais barata. O valor é sempre o da cotação da API. 409 `frete_alterado` (id fora da lista) e `sem_entrega` (lista vazia); 503 `frete_indisponivel` com o provedor fora e sem contingência. | O cliente nunca define preço. |
+| Foto do frete | `pedidos.frete` (jsonb): provedor, serviço, nome, transportadora, prazo, contingência e volumes. Tipo interno da API, fora do contrato. | A etiqueta (8d) precisa dos volumes cotados. |
+| Loja | A escolha fica no cookie `__Host-checkout-frete` (só o id); trocar o CEP apaga a escolha. Lista em `radio` com formulário próprio, sem JS. | Como o CEP: nada na URL. |
+
+## Revisão de segurança da 8c (21/12/2026)
+Nada crítico nem alto. Corrigidos os dois médios (recusa definitiva do provedor caía na contingência e podia ser provocada pelo comprador; sem teto por loja, quem variasse CEP e carrinho esgotava a cota do Melhor Envio da loja e abria o disjuntor para todos) e os baixos (remoção do cookie `__Host-` sem `Secure`; ids estranhos e listas sem teto nos volumes; limites de texto e valor na opção de frete, com aviso de frete zerado; teste do disjuntor entre lojas; aviso de variação sem medida uma vez a cada 15 min). A verificação achou também que o serviço de cotação subia no worker sem os tetos: ele passou a existir só na API (módulo da vitrine).
 
 ## Pendências
 - ~~**Desconectar (fatia 8b)**~~: feito na 8b (ver acima). A varredura continua renovando lojas suspensas; reavaliar com a suspensão do Master.

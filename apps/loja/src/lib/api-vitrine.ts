@@ -344,7 +344,10 @@ export function removerDoCarrinho(
   );
 }
 
-/** Cotação do frete do carrinho para um CEP (8 dígitos). null: carrinho vazio, limite ou recusa. */
+/**
+ * Cotação do frete do carrinho para um CEP (8 dígitos). null: carrinho vazio, limite, recusa ou
+ * provedor fora do ar sem contingência (503). Lista vazia: nenhuma transportadora atende o CEP.
+ */
 export async function cotarFrete(
   contexto: ContextoLoja,
   token: string,
@@ -358,7 +361,7 @@ export async function cotarFrete(
     { cep },
   );
   if (status === 200) return cotacaoFreteRespostaSchema.parse(corpo);
-  if (STATUS_ESPERADOS_CARRINHO.includes(status)) return null;
+  if (STATUS_ESPERADOS_CARRINHO.includes(status) || status === 503) return null;
   throw new ErroVitrine(status, `API da vitrine respondeu ${status}.`);
 }
 

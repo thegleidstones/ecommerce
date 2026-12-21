@@ -190,8 +190,6 @@ export interface DescricaoProvedor {
   ambientes: readonly AmbienteIntegracao[];
   /** Conecta pela autorização na conta do provedor (OAuth), não por formulário. */
   porAutorizacao?: true;
-  /** Conecta e testa, mas ainda não ativa: o texto explica no lugar do botão "Ativar". */
-  ativacaoIndisponivel?: string;
   /** Aviso ao lado da caixa do cartão (o que a conta no provedor precisa ter). */
   avisoCartao?: string;
 }
@@ -239,9 +237,6 @@ export const DESCRICOES_PROVEDOR: {
       campos: [],
       ambientes: ['sandbox', 'producao'],
       porAutorizacao: true,
-      // Até a fatia 8c (cotação): a API responde 409 cotacao_indisponivel.
-      ativacaoIndisponivel:
-        'A ativação do Melhor Envio chega junto com o cálculo do frete no checkout. Por enquanto, deixe a conexão testada e os dados de envio preenchidos.',
     },
   },
 };

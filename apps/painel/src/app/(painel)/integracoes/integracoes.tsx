@@ -175,13 +175,11 @@ function TelaIntegracoes() {
       });
       return;
     }
-    const semAtivar = descricaoProvedor(categoria, integracao.provedor)?.ativacaoIndisponivel;
     setResultado({
       tipo: 'sucesso',
-      mensagem:
-        integracao.ativa || semAtivar
-          ? `Conexão com ${nome} confirmada.`
-          : `Conexão com ${nome} confirmada. ${TEXTOS[categoria].ativeParaUsar}`,
+      mensagem: integracao.ativa
+        ? `Conexão com ${nome} confirmada.`
+        : `Conexão com ${nome} confirmada. ${TEXTOS[categoria].ativeParaUsar}`,
     });
   }
 

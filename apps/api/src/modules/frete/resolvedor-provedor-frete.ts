@@ -4,6 +4,12 @@ import { IntegracoesLeitura } from '../integracoes/integracoes.leitura.js';
 import { FabricasFrete } from './fabricas-frete.js';
 import type { ProvedorFrete } from './provedor-frete.js';
 
+/** O adaptador e a integração de onde ele saiu (a chave do cache da cotação leva o id). */
+export interface FreteAtivo {
+  adaptador: ProvedorFrete;
+  integracaoId: string;
+}
+
 /**
  * Provedor de frete ativo de cada loja (decisão 0009), no lugar do provedor global da etapa 4. null
  * quando a loja não tem integração ativa que cote neste ambiente, ou a credencial está ilegível: o
@@ -19,7 +25,7 @@ export class ResolvedorProvedorFrete {
     private readonly fabricas: FabricasFrete,
   ) {}
 
-  async daLoja(tenantId: string): Promise<ProvedorFrete | null> {
+  async daLoja(tenantId: string): Promise<FreteAtivo | null> {
     try {
       const integracao = await this.leitura.ativa(tenantId, 'frete');
       if (!integracao) return null;
@@ -32,7 +38,7 @@ export class ResolvedorProvedorFrete {
           'integração de frete com provedor indisponível neste ambiente',
         );
       }
-      return adaptador;
+      return adaptador ? { adaptador, integracaoId: integracao.id } : null;
     } catch (erro) {
       if (!(erro instanceof CredenciaisIlegiveisError)) throw erro;
       this.logger.warn('credencial da integração de frete ilegível');
