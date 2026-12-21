@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { configuracao, origemImagens } from './lib/configuracao';
-import { cachePrivado, gerarNonce, montarCsp } from './lib/csp';
+import { cachePrivado, gerarNonce, montarCsp, permiteDesafio } from './lib/csp';
 
 /**
  * Antes de cada página: nonce novo e CSP estrita (decisão 0005). O nonce torna toda página
@@ -17,6 +17,7 @@ export function proxy(requisicao: NextRequest) {
     nonce,
     origemImagens: origemImagens(configuracao().IMAGENS_URL_PUBLICA),
     desenvolvimento: process.env.NODE_ENV === 'development',
+    desafio: permiteDesafio(requisicao.nextUrl.pathname),
   });
 
   // Sobrescreve qualquer x-nonce que viesse do cliente.

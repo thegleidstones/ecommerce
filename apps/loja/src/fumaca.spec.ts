@@ -251,6 +251,13 @@ describe.skipIf(!base)('loja em execução (réplicas atrás do proxy)', () => {
     expect(inicio.status).toBe(200);
     expect(inicio.cabecalhos['cache-control']).toBe('private, no-store');
     conferirCspEstrita(inicio.cabecalhos);
+    // O iframe do desafio anti-robô só existe no checkout.
+    const cspDe = (cabecalhos: Resposta['cabecalhos']) =>
+      String(cabecalhos['content-security-policy']);
+    expect(cspDe(inicio.cabecalhos)).toContain('frame-src https://challenges.cloudflare.com;');
+    const noCarrinho = await obter('aurora', '/carrinho', { cabecalhos: { cookie: carrinho } });
+    expect(cspDe(noCarrinho.cabecalhos)).not.toContain('frame-src');
+    expect(noCarrinho.corpo).toContain('href="/checkout"');
     // Layout mínimo: sem o menu de categorias da vitrine.
     expect(inicio.corpo).not.toContain('cabecalho__nav');
 

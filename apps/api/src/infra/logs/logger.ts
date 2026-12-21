@@ -82,6 +82,10 @@ export function criarLogger(
         '*.MIGRATOR_DB_PASSWORD',
         '*.ARMAZENAMENTO_CHAVE_ACESSO',
         '*.ARMAZENAMENTO_CHAVE_SECRETA',
+        'TURNSTILE_CHAVE_SECRETA',
+        '*.TURNSTILE_CHAVE_SECRETA',
+        // Opções do adaptador e corpo do siteverify (chave secreta e token).
+        ...['chaveSecreta', 'secret', 'response'].flatMap((campo) => [campo, `*.${campo}`]),
         // Cabeçalhos do envio de imagem. A URL assinada (campo `url`, nome genérico demais para
         // ocultar sem esconder `req.url`) nunca é registrada: não logar a resposta do envio.
         'cabecalhos',

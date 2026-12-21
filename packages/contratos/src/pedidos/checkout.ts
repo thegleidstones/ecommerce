@@ -63,7 +63,7 @@ export const checkoutEntradaSchema = z.strictObject({
   metodoPagamento: metodoPagamentoSchema,
   totalEsperadoCentavos: z.int().min(0),
   /**
-   * Token do desafio anti-robô (Turnstile, quando entrar). Vale uma vez só: fica fora do resumo do
+   * Token do desafio anti-robô (Turnstile). Opcional aqui: quem exige é o verificador da API. Vale uma vez só: fica fora do resumo do
    * corpo usado pela idempotência, para a repetição com a mesma chave não virar 422.
    */
   verificacaoHumana: z.string().min(1).max(2048).optional(),

@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { UFS, type MetodoPagamento } from '@ecommerce/contratos';
+import { UFS, type MetodoPagamento, type PagamentoVitrineResposta } from '@ecommerce/contratos';
 import { Botao, Campo, formatarCentavos } from '@ecommerce/ui';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { cotarFrete, exigirLoja, lerCarrinho, lerMetodosPagamento } from '../../../lib/api-vitrine';
+import { cotarFrete, exigirLoja, lerCarrinho, lerPagamento } from '../../../lib/api-vitrine';
 import { cepDoCheckout } from '../../../lib/cep-checkout';
 import { tokenDoCarrinho } from '../../../lib/carrinho';
 import { AVISOS_CHECKOUT, estadoInicial } from '../../../lib/checkout';
@@ -42,11 +41,11 @@ export default async function Checkout({ searchParams }: Props) {
   const cep = await cepDoCheckout();
   // Independentes: em paralelo. Falha ao ler as formas de pagamento mostra o aviso de pagamento
   // indisponível, não a página de erro (nada fica em cache: a próxima visita tenta de novo).
-  const [cotacao, metodos] = await Promise.all([
+  const [cotacao, { metodos, verificacao }] = await Promise.all([
     cep ? cotarFrete(contexto, token, cep) : null,
-    lerMetodosPagamento(contexto).catch((): MetodoPagamento[] => {
+    lerPagamento(contexto).catch((): PagamentoVitrineResposta => {
       registrar('warn', 'formas de pagamento indisponíveis no checkout');
-      return [];
+      return { metodos: [], verificacao: null };
     }),
   ]);
   const opcao = cotacao?.opcoes[0] ?? null;
@@ -92,7 +91,8 @@ export default async function Checkout({ searchParams }: Props) {
           ) : null}
         </dl>
         <p>
-          <Link href="/carrinho">Alterar o carrinho</Link>
+          {/* <a>: sair do checkout troca de documento e descarrega o script do desafio anti-robô. */}
+          <a href="/carrinho">Alterar o carrinho</a>
         </p>
       </section>
 
@@ -127,6 +127,7 @@ export default async function Checkout({ searchParams }: Props) {
             inicial={estadoInicial(randomUUID(), total, metodos)}
             ufs={UFS}
             metodos={opcoesPagamento}
+            verificacao={verificacao}
           />
         ) : null}
       </section>

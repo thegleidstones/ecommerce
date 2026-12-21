@@ -77,6 +77,17 @@ describe('logger', () => {
     }
   });
 
+  it('oculta a chave secreta do Turnstile', () => {
+    const { linhas, logger } = capturar();
+    logger.info({
+      TURNSTILE_CHAVE_SECRETA: 'secreta-na-raiz',
+      config: { TURNSTILE_CHAVE_SECRETA: 'secreta-na-config' },
+      opcoes: { chaveSecreta: 'secreta-na-opcao' },
+      corpo: { secret: 'secreta-na-chamada', response: 'secreta-na-resposta' },
+    });
+    expect(JSON.stringify(linhas[0])).not.toMatch(/secreta-na-/);
+  });
+
   it('oculta os dados do cliente do pedido', () => {
     const { linhas, logger } = capturar();
     logger.info({

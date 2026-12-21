@@ -426,6 +426,14 @@ main.conteudo {
   align-items: center;
   gap: var(--ui-espaco-2);
 }
+.checkout__desafio {
+  display: grid;
+  gap: var(--ui-espaco-2);
+}
+/* Altura do desafio normal: a página não pula quando ele aparece. */
+.checkout__desafio-alvo {
+  min-height: 65px;
+}
 .checkout__alerta {
   margin: 0;
   font-weight: 600;

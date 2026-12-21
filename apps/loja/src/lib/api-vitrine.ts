@@ -7,7 +7,7 @@ import {
   pedidoRespostaSchema,
   type CheckoutEntrada,
   type CotacaoFreteResposta,
-  type MetodoPagamento,
+  type PagamentoVitrineResposta,
   type PedidoResposta,
   listaCategoriasVitrineRespostaSchema,
   listaProdutosVitrineRespostaSchema,
@@ -196,14 +196,15 @@ export async function obterProduto(
 }
 
 /**
- * Formas de pagamento que a loja aceita agora (etapa 5, fatia 4b). Direto da API, nunca em cache:
+ * Formas de pagamento que a loja aceita agora (etapa 5, fatia 4b) e o desafio anti-robô que o
+ * checkout exige (fatia 7; null: nenhum). Direto da API, nunca em cache:
  * o checkout reflete na hora o que o dono mudou no painel. Lista vazia sem integração ativa.
  * Vai assinada com o IP genérico de `lerDaApi` (`IP_LEITURA_EM_CACHE`): a API não limita esta
  * leitura por IP. Se um dia limitar, passar a usar o IP real do cliente (`chamarComprador`).
  */
-export async function lerMetodosPagamento(contexto: ContextoLoja): Promise<MetodoPagamento[]> {
+export async function lerPagamento(contexto: ContextoLoja): Promise<PagamentoVitrineResposta> {
   const dados = await lerDaApi(contexto.host, '/vitrine/pagamento');
-  return dados === null ? [] : pagamentoVitrineRespostaSchema.parse(dados).metodos;
+  return pagamentoVitrineRespostaSchema.parse(dados ?? { metodos: [] });
 }
 
 export const listarCategorias = cache(

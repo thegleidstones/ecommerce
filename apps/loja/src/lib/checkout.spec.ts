@@ -117,6 +117,14 @@ describe('interpretarCheckout: resposta da API → o que a página faz', () => {
     expect(interpretarCheckout(400, null)).toMatchObject({ aviso: 'invalido' });
   });
 
+  it('503 da verificação (Cloudflare fora do ar): pede nova tentativa com a mesma chave', () => {
+    expect(interpretarCheckout(503, { motivo: 'verificacao_indisponivel' })).toEqual({
+      tipo: 'aviso',
+      aviso: 'falha',
+      novaChave: false,
+    });
+  });
+
   it('5xx e outros: falha, mantendo a chave (repetir é seguro)', () => {
     for (const status of [500, 502, 503, 404, 401]) {
       expect(interpretarCheckout(status, null)).toEqual({

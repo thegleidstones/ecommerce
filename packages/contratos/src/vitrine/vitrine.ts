@@ -104,10 +104,22 @@ export const lojaVitrineSchema = z.object({
 export type LojaVitrine = z.infer<typeof lojaVitrineSchema>;
 
 /**
+ * Desafio anti-robô do checkout (etapa 5, fatia 7). `chaveSite` é pública (aparece na página). A API
+ * é a única fonte: a loja não tem configuração própria do desafio.
+ */
+export const verificacaoVitrineSchema = z.object({
+  provedor: z.literal('turnstile'),
+  chaveSite: z.string().regex(/^[A-Za-z0-9_-]{10,100}$/),
+});
+export type VerificacaoVitrine = z.infer<typeof verificacaoVitrineSchema>;
+
+/**
  * Formas de pagamento que a loja aceita agora (etapa 5, fatia 4b): `GET /vitrine/pagamento`, lida
  * só pela página de checkout, sem cache. Lista vazia: a loja não tem integração de pagamento ativa.
  */
 export const pagamentoVitrineRespostaSchema = z.object({
   metodos: z.array(metodoPagamentoSchema),
+  /** Desafio que o checkout exige; null: nenhum. Padrão null: API anterior à fatia 7, no deploy. */
+  verificacao: verificacaoVitrineSchema.nullable().default(null),
 });
 export type PagamentoVitrineResposta = z.infer<typeof pagamentoVitrineRespostaSchema>;

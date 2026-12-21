@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { FORMATO_CHAVE_VITRINE } from '@ecommerce/contratos';
+import { FORMATO_CHAVE_VITRINE, verificacaoVitrineSchema } from '@ecommerce/contratos';
+import {
+  chaveSecretaDeTeste,
+  chaveSiteDeTeste,
+} from '../modules/verificacao-humana/chaves-teste-turnstile.js';
 
 const listaSeparadaPorVirgula = z.string().transform((valor) =>
   valor
@@ -7,6 +11,10 @@ const listaSeparadaPorVirgula = z.string().transform((valor) =>
     .map((item) => item.trim())
     .filter(Boolean),
 );
+
+/** Variável vazia (`NOME=` no compose) vale como ausente. */
+const opcionalVazia = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((valor) => (valor === '' ? undefined : valor), schema.optional());
 
 /**
  * Proxies confiáveis para X-Forwarded-For (IP do cliente na auditoria e nos limites):
@@ -124,8 +132,20 @@ export const configuracaoSchema = z.object({
   FRETE_FIXO_CENTAVOS: z.coerce.number().int().min(0).max(1_000_000).default(2_000),
   /** Adaptador de frete. Por enquanto só o falso, que a produção recusa (ver abaixo). */
   PROVEDOR_FRETE: z.enum(['fixo-falso']).default('fixo-falso'),
-  /** Desafio anti-robô do checkout. Por enquanto só o falso (aprova tudo), que a produção recusa. */
-  VERIFICADOR_HUMANO: z.enum(['falso']).default('falso'),
+  /** Desafio anti-robô do checkout. O falso (aprova tudo) a produção recusa. */
+  VERIFICADOR_HUMANO: z.enum(['falso', 'turnstile']).default('falso'),
+  /**
+   * Turnstile da Cloudflare (etapa 5, fatia 7; docs/integracoes/turnstile.md). As duas chaves são
+   * obrigatórias na API com VERIFICADOR_HUMANO=turnstile (validarConfiguracaoDoServico); o worker
+   * não as recebe. A do site é pública. As chaves de teste da Cloudflare a produção recusa.
+   */
+  TURNSTILE_CHAVE_SITE: opcionalVazia(verificacaoVitrineSchema.shape.chaveSite),
+  TURNSTILE_CHAVE_SECRETA: opcionalVazia(z.string().trim().min(10).max(200)),
+  TURNSTILE_URL: z
+    .url({ protocol: /^https?$/ })
+    .default('https://challenges.cloudflare.com/turnstile/v0/siteverify'),
+  /** Tempo máximo da conferência. Menor que o limite da loja para a API (5 s). */
+  TURNSTILE_TIMEOUT_MS: z.coerce.number().int().min(500).max(4_000).default(3_000),
   /**
    * Endereço interno da API (rede privada; ex.: http://api:3000 no compose). Só o worker usa, para
    * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker onde os
@@ -256,6 +276,12 @@ export function validarConfiguracaoDoServico(
   const faltando: string[] = [];
   // As credenciais das integrações são decifradas na API e no worker.
   if (!config.CHAVE_SEGREDOS) faltando.push('CHAVE_SEGREDOS');
+  if (servico === 'api' && config.VERIFICADOR_HUMANO === 'turnstile') {
+    if (!config.TURNSTILE_CHAVE_SITE) faltando.push('TURNSTILE_CHAVE_SITE');
+    if (!config.TURNSTILE_CHAVE_SECRETA) faltando.push('TURNSTILE_CHAVE_SECRETA');
+    // O desafio só vale se resolvido no domínio das lojas.
+    if (!config.DOMINIO_LOJAS) faltando.push('DOMINIO_LOJAS');
+  }
   if (servico === 'worker' && adaptadoresFalsosPermitidos(config)) {
     // O worker assina e envia o webhook do pagamento falso para a API.
     if (!config.API_URL_INTERNA) faltando.push('API_URL_INTERNA');
@@ -300,6 +326,27 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
           path: ['VERIFICADOR_HUMANO'],
           message: 'adaptador de teste em produção',
         });
+      }
+      // As chaves de teste do Turnstile aprovam qualquer um: valem tanto quanto o falso.
+      if (config.VERIFICADOR_HUMANO === 'turnstile') {
+        if (config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
+          for (const [nome, deTeste] of [
+            ['TURNSTILE_CHAVE_SITE', chaveSiteDeTeste],
+            ['TURNSTILE_CHAVE_SECRETA', chaveSecretaDeTeste],
+          ] as const) {
+            const valor = config[nome];
+            if (valor && deTeste(valor)) {
+              ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de teste em produção' });
+            }
+          }
+        }
+        if (!config.TURNSTILE_URL.startsWith('https://')) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['TURNSTILE_URL'],
+            message: 'use https em produção',
+          });
+        }
       }
       // A chave de API do lojista vai no cabeçalho: nunca em texto aberto.
       for (const nome of ['ASAAS_URL_SANDBOX', 'ASAAS_URL_PRODUCAO'] as const) {

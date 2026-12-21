@@ -1,25 +1,31 @@
 'use client';
 
 import { Botao, Campo, formatarCentavos } from '@ecommerce/ui';
-import { useActionState } from 'react';
+import type { VerificacaoVitrine } from '@ecommerce/contratos';
+import { useActionState, useState } from 'react';
 import { AVISOS_CHECKOUT, type EstadoCheckout } from '../../../lib/checkout';
 import { finalizarCompraAcao } from './acoes';
+import { DesafioHumano } from './desafio-humano';
 
 interface Props {
   inicial: EstadoCheckout;
   ufs: readonly string[];
   metodos: readonly { valor: string; rotulo: string }[];
+  /** Desafio anti-robô exigido pela API; null: nenhum. */
+  verificacao: VerificacaoVitrine | null;
 }
 
 /**
- * Formulário de compra. Progressivo: sem JavaScript, o navegador envia o formulário e o servidor
+ * Formulário de compra. Progressivo (menos com o desafio anti-robô ligado, que exige JavaScript):
+ * sem JavaScript, o navegador envia o formulário e o servidor
  * responde a página com o novo estado (os campos voltam preenchidos). Nada de segredo aqui. A
  * chave de idempotência é um UUID que o servidor sugere ao renderizar, mas volta pelo navegador:
  * a API não confia nela sozinha (o hash do corpo inclui o carrinho; outra chave só cria outra
  * tentativa, sujeita aos mesmos tetos).
  */
-export function FormularioCompra({ inicial, ufs, metodos }: Props) {
+export function FormularioCompra({ inicial, ufs, metodos, verificacao }: Props) {
   const [estado, acao, pendente] = useActionState(finalizarCompraAcao, inicial);
+  const [desafioPronto, setDesafioPronto] = useState(false);
   const { valores, erros } = estado;
   const aviso = estado.aviso ? AVISOS_CHECKOUT[estado.aviso] : null;
 
@@ -164,9 +170,11 @@ export function FormularioCompra({ inicial, ufs, metodos }: Props) {
         ) : null}
       </fieldset>
 
-      {/* Lugar do Turnstile (desafio anti-robô), quando ele entrar; a API já tem o verificador. */}
+      {verificacao ? (
+        <DesafioHumano chaveSite={verificacao.chaveSite} aoMudar={setDesafioPronto} />
+      ) : null}
 
-      <Botao type="submit" largo disabled={pendente}>
+      <Botao type="submit" largo disabled={pendente || (verificacao !== null && !desafioPronto)}>
         {pendente
           ? 'Finalizando...'
           : `Finalizar pedido (${formatarCentavos(estado.totalCentavos)})`}

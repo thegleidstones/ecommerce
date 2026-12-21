@@ -102,9 +102,28 @@ Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:v
 | Reconsulta | `reconsultarCobranca(pagamento)`: só pagamento `pendente` com id externo do provedor ativo, na loja do job; chama `confirmarCobranca`. | Resolve o médio "webhook que nunca chega" da revisão 4b. |
 | Banco local existente | O `01-papeis.sh` só roda na primeira subida do volume. Num banco local criado antes, como superusuário: `CREATE ROLE varredor_pedidos NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB; GRANT varredor_pedidos TO migrador; GRANT USAGE ON SCHEMA public TO varredor_pedidos; ALTER DEFAULT PRIVILEGES FOR ROLE varredor_pedidos REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` e depois `db:migrate`. | Mesmo caso do `login_lojista` (decisão 0003). |
 
+### Fatia 7 da etapa 5: Turnstile no checkout (21/12/2026)
+
+Plano em `docs/planos/etapa-5-fatia-7-turnstile.md`; uso e chaves em `docs/integracoes/turnstile.md`.
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Conferência síncrona | `VerificadorHumanoTurnstile` chama o `siteverify` dentro do pedido do comprador, com timeout de 3 s e uma tentativa. **Exceção registrada** à regra "terceiros em fila". | A resposta decide se o pedido existe: não há o que enfileirar. |
+| Cloudflare fora do ar | O checkout **recusa** (503 `verificacao_indisponivel`), sem pedido nem reserva, e a loja pede nova tentativa com a mesma chave (decidido com o usuário em 21/12/2026). Chave secreta recusada e código de erro desconhecido caem no mesmo caso. | Liberar na queda abriria a porta que o desafio fecha. |
+| O que é aceito | `success`, `action = checkout` e `hostname` igual a `DOMINIO_LOJAS` ou subdomínio dele. Token ausente é recusado sem chamada. | Um token obtido em outra página ou site não compra. |
+| Chaves | Só a API as exige (o worker não recebe o segredo). A chave do site chega à loja por `verificacao` em `GET /vitrine/pagamento`. As chaves de teste são recusadas em produção sem `PERMITIR_ADAPTADORES_FALSOS=sim`. | Uma fonte só; menos lugares com o segredo. |
+| IP do comprador | **Não** é enviado (`remoteip` é opcional), e saiu da interface `VerificadorHumano`. | Menos dado pessoal a terceiro (LGPD). |
+| CSP | `frame-src https://challenges.cloudflare.com` só em `/checkout`; `script-src` não muda (o `api.js` entra por script com nonce, e vale o `strict-dynamic`). O carrinho leva ao checkout com `<a>`. | Na navegação interna do Next vale a CSP da página anterior, que bloquearia o iframe. |
+| JavaScript | Com o desafio ligado, finalizar a compra exige JavaScript (aviso em `<noscript>`). Com o falso, segue sem. | O Turnstile não funciona sem JavaScript. |
+
+Revisão de segurança (`seguranca-revisor`, 21/12/2026): nada crítico, alto ou médio. Dos baixos, corrigidos: aviso no log ao subir em produção com chave de teste, `redact` das opções do adaptador e do corpo do `siteverify`, e `<a>` para voltar do checkout ao carrinho (descarrega o script). Os outros três estão em "Riscos aceitos".
+
 ## Riscos aceitos
 
-- **Reserva até o fim do prazo (resolvido em parte na fatia 5):** as reservas expiram (Pix 30 min), mas dentro do prazo quem troca de IP, carrinho e CPF ainda prende o estoque de uma loja. O checkout **não abre ao público** (3b em produção) antes do Turnstile. Um teto de pedidos por loja fica para decidir com o teste de carga.
+- **Desafio de outra loja (etapa 5, fatia 7):** um token resolvido no checkout de uma loja da plataforma vale em outra. Ele continua valendo uma vez e não expõe dado; exigir o host exato da loja é a saída, se houver abuso.
+- **Script da Cloudflare no checkout (etapa 5, fatia 7):** o `api.js` roda na página que coleta CPF e endereço, não só no iframe. É inerente ao Turnstile (o provedor atualiza o script, então não cabe hash de integridade). Reavaliar se houver cartão digitado na própria página.
+- **Queda da Cloudflare gasta os tetos (etapa 5, fatia 7):** cada 503 conta nos 10 envios por IP e por carrinho em 15 min; quem insiste pode receber 429 logo depois da volta.
+- **Reserva até o fim do prazo (resolvido em parte na fatia 5):** as reservas expiram (Pix 30 min), mas dentro do prazo quem troca de IP, carrinho e CPF ainda prende o estoque de uma loja. O checkout **não abre ao público** sem o Turnstile ligado (feito na etapa 5, fatia 7), que encarece o abuso, mas não o impede a quem resolve desafios. Um teto de pedidos por loja fica para decidir com o teste de carga.
 - A varredura pega até `EXPIRACAO_LOTE` pedidos e cobranças por intervalo (até 12 mil pedidos por hora no padrão), em rodízio entre lojas. Acima disso a fila de vencidos cresce e a reserva dura mais que o prazo. Na reconsulta, os jobs já feitos na janela ocupam vaga no lote: com mais cobranças pendentes que o lote em 2 h, as mais antigas ficam sem reconsulta (saída: `reconsultado_em` em `pagamentos`). Medir no teste de carga.
 - Pagamento tardio sem saldo só vira `pagamento.divergente` (estorno manual); o comprador vê o pedido expirado e não é avisado até a conciliação e o e-mail transacional.
 - O teto por CPF confere antes e conta depois do pedido: compras em paralelo com o mesmo CPF em carrinhos diferentes podem passar um pouco de 5.
@@ -118,8 +137,8 @@ Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:v
 
 ## Pendências
 
-- **Turnstile real** (antes de abrir o checkout ao público): adaptador que confere o token na API da Cloudflare, o widget na página (exige liberar `challenges.cloudflare.com` em `script-src` e `frame-src` só no grupo `(checkout)`, decisão a registrar) e a troca de `PERMITIR_ADAPTADORES_FALSOS` por uma liberação por adaptador. A conferência do token é síncrona por natureza (não dá para enfileirar): registrar como exceção à regra de terceiros em fila, com tempo limite curto. O adaptador real **recusa token ausente** (`null`), com teste: hoje o campo é opcional só por causa do falso. Ele envia o IP do comprador à Cloudflare (`remoteip`): tratamento por terceiro a registrar com o jurídico (LGPD).
-- **Antes do pagamento real — abuso de reserva:** com várias redes /64 e CPFs gerados, um robô prende o estoque pelo prazo do pagamento. Decidir entre desafio anti-robô (Turnstile, previsto na 3b), teto de reservas ativas por loja e rede, ou reserva curta até o Pix ser gerado.
+- ~~**Turnstile real** (antes de abrir o checkout ao público)~~: **feito** na etapa 5, fatia 7. Falta criar o widget no domínio de produção e conferir lá. A liberação dos falsos por adaptador perde o sentido com o frete real (próxima etapa). Pendências em `docs/integracoes/turnstile.md`: domínio próprio do lojista e aviso de privacidade (o navegador do comprador fala com a Cloudflare).
+- **Abuso de reserva:** o desafio anti-robô entrou na etapa 5, fatia 7. Um teto de reservas ativas por loja e rede fica para decidir com o teste de carga.
 - **Adaptador real de pagamento:** expor no health check (ou métrica) quando o adaptador é falso; webhook do provedor real com a assinatura dele (o BR Code já é validado desde a fatia 4b) e o cabeçalho dessa assinatura no `redact` do logger, com teste. Estorno dos pagamentos com `pagamento.divergente` (hoje manual) e a tela que os lista.
 - **Cartão com o gateway real:** tokenização pelo script do provedor (muda a CSP do grupo `(checkout)`, decisão a registrar), nova tentativa de cobrança depois de recusa (chave `cobranca-<n>`) e fim do 409 `metodo_indisponivel`.
 - **Página do pedido sem dado pessoal:** enquanto o acesso for só pelo token do carrinho (cookie de 7 dias), `/pedido/[id]` não mostra e-mail, CPF, telefone nem endereço (num aparelho compartilhado, a próxima pessoa abre pelo histórico). O código Pix entrou na fatia 4a por não ser dado do comprador; endereço ou outros dados na página exigem antes um segundo fator (link por e-mail) ou cookie de pedido curto.

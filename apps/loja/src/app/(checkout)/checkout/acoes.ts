@@ -17,7 +17,8 @@ import {
 import { registrar } from '../../../lib/log';
 
 /*
- * Server Actions do checkout (etapa 4b, fatia 3b). Funcionam sem JavaScript. A loja vem do Host e
+ * Server Actions do checkout (etapa 4b, fatia 3b). Funcionam sem JavaScript (o desafio anti-robô,
+ * quando ligado, exige). A loja vem do Host e
  * o carrinho, do cookie: nada do formulário decide a loja, o carrinho, o CEP ou o preço. O total
  * enviado só serve para a API conferir (409 total_alterado).
  */
@@ -78,7 +79,8 @@ export async function finalizarCompraAcao(
     },
     metodoPagamento: valores.metodoPagamento,
     totalEsperadoCentavos: estado.totalCentavos,
-    // Lugar do Turnstile: o token do desafio entra aqui (verificacaoHumana) quando ele chegar.
+    // Token do desafio anti-robô. Sem ele, quem decide é a API (400 se o desafio estiver ligado).
+    verificacaoHumana: texto(formulario, 'verificacaoHumana') || undefined,
   });
   if (!entrada.success) {
     const erros: EstadoCheckout['erros'] = {};

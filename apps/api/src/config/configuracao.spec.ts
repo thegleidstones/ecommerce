@@ -102,6 +102,40 @@ describe('carregarConfiguracao: adaptadores falsos', () => {
     );
   });
 
+  it('com o Turnstile, a produção recusa as chaves de teste (sem a liberação) e http', () => {
+    const SECRETA = '1x0000000000000000000000000000000AA';
+    const erroCom = (extra: Record<string, string>) => {
+      try {
+        carregarConfiguracao({
+          ...BASE,
+          NODE_ENV: 'production',
+          VERIFICADOR_HUMANO: 'turnstile',
+          ...extra,
+        });
+        return '';
+      } catch (erro) {
+        return (erro as Error).message;
+      }
+    };
+    const deTeste = {
+      TURNSTILE_CHAVE_SITE: '1x00000000000000000000AA',
+      TURNSTILE_CHAVE_SECRETA: SECRETA,
+    };
+    const recusado = erroCom({ ...deTeste, TURNSTILE_URL: 'http://falso/siteverify' });
+    expect(recusado).toContain('TURNSTILE_CHAVE_SITE: chave de teste em produção');
+    expect(recusado).toContain('TURNSTILE_CHAVE_SECRETA: chave de teste em produção');
+    expect(recusado).toContain('TURNSTILE_URL: use https em produção');
+    expect(recusado).not.toContain('VERIFICADOR_HUMANO');
+    expect(recusado).not.toContain(SECRETA);
+    expect(erroCom({ ...deTeste, PERMITIR_ADAPTADORES_FALSOS: 'sim' })).not.toContain('TURNSTILE');
+    expect(
+      erroCom({
+        TURNSTILE_CHAVE_SITE: '0x4AAAAAAAreal',
+        TURNSTILE_CHAVE_SECRETA: '0x4AAAAAAAreal-secreta',
+      }),
+    ).not.toContain('TURNSTILE');
+  });
+
   it('adaptadores falsos (o pagamento falso das integrações) só fora de produção ou com a liberação', () => {
     expect(
       adaptadoresFalsosPermitidos({ NODE_ENV: 'development', PERMITIR_ADAPTADORES_FALSOS: 'nao' }),
@@ -192,6 +226,27 @@ describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
 
   it('a API não precisa de API_URL_INTERNA', () => {
     expect(() => validarConfiguracaoDoServico(dev(), 'api')).not.toThrow();
+  });
+
+  it('com o Turnstile, só a API exige as chaves e o domínio das lojas (vazio vale ausente)', () => {
+    const semChaves = dev({
+      VERIFICADOR_HUMANO: 'turnstile',
+      TURNSTILE_CHAVE_SITE: '',
+      TURNSTILE_CHAVE_SECRETA: '',
+      CHAVE_HMAC: CHAVE_HMAC_EXEMPLO,
+      API_URL_INTERNA: 'http://api:3000',
+    });
+    expect(() => validarConfiguracaoDoServico(semChaves, 'api')).toThrow(
+      /TURNSTILE_CHAVE_SITE: .*TURNSTILE_CHAVE_SECRETA: .*DOMINIO_LOJAS: obrigatória no api/,
+    );
+    expect(() => validarConfiguracaoDoServico(semChaves, 'worker')).not.toThrow();
+    const completa = dev({
+      VERIFICADOR_HUMANO: 'turnstile',
+      TURNSTILE_CHAVE_SITE: '1x00000000000000000000AA',
+      TURNSTILE_CHAVE_SECRETA: '1x0000000000000000000000000000000AA',
+      DOMINIO_LOJAS: 'lojas.teste',
+    });
+    expect(() => validarConfiguracaoDoServico(completa, 'api')).not.toThrow();
   });
 
   it('API_URL_INTERNA só aceita http(s)', () => {

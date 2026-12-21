@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { lerComTeto } from '../../../infra/http/ler-com-teto.js';
 import { ErroProvedorPagamento } from '../provedor-pagamento.js';
 
 /** Registro mínimo de log: o Logger do Nest serve. */
@@ -121,7 +122,7 @@ export class ClienteAsaas {
         signal: AbortSignal.timeout(this.opcoes.timeoutMs),
         redirect: 'error',
       });
-      texto = await lerComTeto(resposta);
+      texto = await lerComTeto(resposta, TETO_RESPOSTA_ASAAS);
     } catch (falha) {
       // Timeout, rede ou redirecionamento. Nunca o erro original (pode trazer a URL com CPF).
       const motivo = falha instanceof Error && falha.name === 'TimeoutError' ? 'timeout' : 'rede';
@@ -177,27 +178,6 @@ export class ClienteAsaas {
 
 /** Maior corpo de resposta aceito do Asaas (as respostas usadas têm poucos KB). */
 export const TETO_RESPOSTA_ASAAS = 256 * 1024;
-
-/** Corpo como texto, ou null se passar do teto (lido em partes; o resto é descartado). */
-async function lerComTeto(resposta: Response): Promise<string | null> {
-  const declarado = Number(resposta.headers.get('content-length'));
-  if (Number.isFinite(declarado) && declarado > TETO_RESPOSTA_ASAAS) {
-    await resposta.body?.cancel();
-    return null;
-  }
-  if (!resposta.body) return '';
-  const partes: Uint8Array[] = [];
-  let total = 0;
-  for await (const parte of resposta.body as AsyncIterable<Uint8Array>) {
-    total += parte.byteLength;
-    if (total > TETO_RESPOSTA_ASAAS) {
-      await resposta.body.cancel().catch(() => undefined);
-      return null;
-    }
-    partes.push(parte);
-  }
-  return Buffer.concat(partes).toString('utf8');
-}
 
 /** Primeiro `errors[].code` do corpo de erro do Asaas, se for um identificador seguro. */
 function codigoDoAsaas(texto: string): string | null {

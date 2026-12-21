@@ -112,11 +112,12 @@ export class CheckoutService {
 
   /**
    * Formas de pagamento que a loja aceita agora, para o checkout montar as opções (etapa 5,
-   * fatia 4b). Lista vazia sem integração ativa. Não decifra credencial nem chama o provedor.
+   * fatia 4b), e o desafio anti-robô (fatia 7). Lista vazia sem integração ativa. Não decifra
+   * credencial nem chama o provedor.
    */
   async pagamento(): Promise<PagamentoVitrineResposta> {
     const metodos = await this.provedores.metodosAtivos(this.contexto.tenantIdObrigatorio());
-    return { metodos: metodos ?? [] };
+    return { metodos: metodos ?? [], verificacao: this.verificador.desafio };
   }
 
   async cotarFrete(token: string | null, cep: string): Promise<CotacaoFreteResposta> {
@@ -166,10 +167,7 @@ export class CheckoutService {
     await tetos.conferirValor(acaoCpf, entrada.cliente.cpf, MAX_POR_CPF);
     // Depois dos tetos (não gasta chamada ao provedor com quem já passou do limite) e antes da
     // trava. A repetição de um pedido criado não chega aqui: o token vale uma vez só.
-    const humano = await this.verificador.verificar(
-      verificacaoHumana ?? null,
-      this.contexto.atual()?.ip ?? null,
-    );
+    const humano = await this.verificador.verificar(verificacaoHumana ?? null);
     if (!humano) {
       throw new BadRequestException({
         statusCode: 400,

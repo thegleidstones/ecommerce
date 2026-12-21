@@ -11,15 +11,17 @@ import {
 } from '@ecommerce/contratos';
 import { Redis } from 'ioredis';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import {
   VERIFICADOR_HUMANO,
   type VerificadorHumano,
 } from '../../src/modules/verificacao-humana/verificador-humano.js';
 import { CarrinhoService } from '../../src/modules/vitrine/carrinho.service.js';
+import { VerificadorHumanoTurnstile } from '../../src/modules/verificacao-humana/verificador-humano-turnstile.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
+import { SECRETA_FALSA, SITE_FALSA, TurnstileFalso } from '../apoio/turnstile-falso.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Checkout rápido pela API (etapa 4b, fatia 3a; decisão 0006).
@@ -310,7 +312,7 @@ describe('vitrine: frete e checkout', () => {
       );
       expect(resposta.statusCode).toBe(400);
       expect(resposta.json()).toMatchObject({ motivo: 'verificacao_humana' });
-      expect(espiao).toHaveBeenCalledWith('token-recusado', expect.any(String));
+      expect(espiao).toHaveBeenCalledWith('token-recusado');
     } finally {
       espiao.mockRestore();
     }
@@ -520,10 +522,110 @@ describe('vitrine: pedido do comprador e isolamento entre lojas', () => {
     expect(naAurora.headers['cache-control']).toBe('no-store');
     expect(pagamentoVitrineRespostaSchema.parse(naAurora.json())).toEqual({
       metodos: ['pix', 'cartao'],
+      verificacao: null,
     });
     const naBrisa = await chamar('GET', '/vitrine/pagamento', undefined, { host: BRISA });
-    expect(pagamentoVitrineRespostaSchema.parse(naBrisa.json())).toEqual({ metodos: ['pix'] });
+    expect(pagamentoVitrineRespostaSchema.parse(naBrisa.json())).toMatchObject({
+      metodos: ['pix'],
+    });
     // Sem a assinatura da loja, nada.
     expect((await app.inject({ method: 'GET', url: '/vitrine/pagamento' })).statusCode).toBe(401);
+  });
+});
+
+describe('checkout com o Turnstile (etapa 5, fatia 7)', () => {
+  let turnstile: TurnstileFalso;
+
+  beforeAll(async () => {
+    turnstile = await TurnstileFalso.iniciar();
+    // Último bloco do arquivo: troca a `app` das funções de apoio pela API com o verificador real,
+    // sem manter as duas abertas (conexões do Postgres).
+    await app.close();
+    app = await criarApp({
+      ajustar: (construtor) =>
+        construtor.overrideProvider(VERIFICADOR_HUMANO).useValue(
+          new VerificadorHumanoTurnstile({
+            url: turnstile.url,
+            chaveSite: SITE_FALSA,
+            chaveSecreta: SECRETA_FALSA,
+            dominioLojas: 'lojas.teste',
+            timeoutMs: 1_000,
+            log: { warn: () => undefined },
+          }),
+        ),
+    });
+  });
+  afterEach(() => turnstile.limpar());
+  afterAll(() => turnstile?.fechar());
+
+  const reservasDe = (variacaoId: string) =>
+    consultar('select 1 from reservas_estoque where variacao_id = $1', [variacaoId]);
+  const nadaCriado = async (variacaoId: string, token: string) => {
+    expect(await pedidosDaVariacao(variacaoId)).toEqual([]);
+    expect(await reservasDe(variacaoId)).toEqual([]);
+    expect(await itensNoCarrinho(token)).toBe(1);
+  };
+
+  it('desafio válido cria o pedido; repetir a mesma chave não chama a Cloudflare', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const chave = randomUUID();
+    const verificacaoHumana = turnstile.emitir(randomUUID());
+    const corpo = { ...corpoCheckout(PRECO + FRETE), verificacaoHumana };
+    const pedido = pedidoDe(await finalizar(corpo, { token, chave }));
+    expect(turnstile.chamadas).toEqual([{ secret: SECRETA_FALSA, response: verificacaoHumana }]);
+    expect(pedidoDe(await finalizar(corpo, { token, chave }), 200).id).toBe(pedido.id);
+    expect(turnstile.chamadas).toHaveLength(1);
+  });
+
+  it('desafio ausente, inventado, repetido ou de outra página: 400 e nada é criado', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const gasto = turnstile.emitir(randomUUID());
+    const outro = await carrinhoCom(await criarProduto(1));
+    pedidoDe(
+      await finalizar(
+        { ...corpoCheckout(PRECO + FRETE), verificacaoHumana: gasto },
+        { token: outro },
+      ),
+    );
+    const deFora = turnstile.emitir(randomUUID(), { hostname: 'exemplo.com' });
+    for (const verificacaoHumana of [undefined, 'inventado', gasto, deFora]) {
+      const resposta = await finalizar(
+        { ...corpoCheckout(PRECO + FRETE), verificacaoHumana },
+        { token },
+      );
+      expect(resposta.statusCode, resposta.body).toBe(400);
+      expect(resposta.json()).toMatchObject({ motivo: 'verificacao_humana' });
+    }
+    await nadaCriado(variacaoId, token);
+  });
+
+  it('Cloudflare fora do ar: 503 sem pedido nem reserva; depois, a mesma chave compra', async () => {
+    const variacaoId = await criarProduto(5);
+    const token = await carrinhoCom(variacaoId);
+    const chave = randomUUID();
+    const corpo = corpoCheckout(PRECO + FRETE);
+    turnstile.falharCom(503);
+    const resposta = await finalizar(
+      { ...corpo, verificacaoHumana: turnstile.emitir(randomUUID()) },
+      { token, chave },
+    );
+    expect(resposta.statusCode, resposta.body).toBe(503);
+    expect(resposta.json()).toMatchObject({ motivo: 'verificacao_indisponivel' });
+    await nadaCriado(variacaoId, token);
+
+    turnstile.limpar();
+    const verificacaoHumana = turnstile.emitir(randomUUID());
+    pedidoDe(await finalizar({ ...corpo, verificacaoHumana }, { token, chave }));
+  });
+
+  it('a loja recebe a chave do site, nunca a secreta', async () => {
+    const resposta = await chamar('GET', '/vitrine/pagamento', undefined);
+    expect(pagamentoVitrineRespostaSchema.parse(resposta.json()).verificacao).toEqual({
+      provedor: 'turnstile',
+      chaveSite: SITE_FALSA,
+    });
+    expect(resposta.body).not.toContain(SECRETA_FALSA);
   });
 });

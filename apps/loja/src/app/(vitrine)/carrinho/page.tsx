@@ -106,9 +106,11 @@ export default async function Carrinho({ searchParams }: Props) {
               <strong>{formatarCentavos(carrinho.subtotalCentavos)}</strong>
             </p>
             <p className="aviso">Frete calculado no checkout.</p>
-            <Link href="/checkout" className="ui-botao ui-botao--primario ui-botao--largo">
+            {/* <a>, não <Link>: na navegação interna valeria a CSP do carrinho, que bloqueia o
+                iframe do desafio anti-robô (frame-src só existe em /checkout). */}
+            <a href="/checkout" className="ui-botao ui-botao--primario ui-botao--largo">
               Finalizar compra
-            </Link>
+            </a>
             <Link href="/">Continuar comprando</Link>
           </div>
         </>

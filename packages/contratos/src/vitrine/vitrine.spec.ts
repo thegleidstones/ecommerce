@@ -66,11 +66,22 @@ describe('contrato da vitrine', () => {
   });
 
   it('as formas de pagamento da vitrine aceitam lista vazia e recusam forma desconhecida', () => {
-    expect(pagamentoVitrineRespostaSchema.parse({ metodos: [] })).toEqual({ metodos: [] });
+    expect(pagamentoVitrineRespostaSchema.parse({ metodos: [] }).metodos).toEqual([]);
     expect(pagamentoVitrineRespostaSchema.parse({ metodos: ['pix', 'cartao'] }).metodos).toEqual([
       'pix',
       'cartao',
     ]);
     expect(pagamentoVitrineRespostaSchema.safeParse({ metodos: ['boleto'] }).success).toBe(false);
+  });
+
+  it('o desafio anti-robô é null por padrão e só aceita o Turnstile com chave bem formada', () => {
+    const ler = (verificacao?: unknown) =>
+      pagamentoVitrineRespostaSchema.safeParse({ metodos: ['pix'], verificacao });
+    expect(ler().data?.verificacao).toBeNull();
+    expect(ler(null).data?.verificacao).toBeNull();
+    const desafio = { provedor: 'turnstile', chaveSite: '1x00000000000000000000AA' };
+    expect(ler(desafio).data?.verificacao).toEqual(desafio);
+    expect(ler({ ...desafio, provedor: 'outro' }).success).toBe(false);
+    expect(ler({ ...desafio, chaveSite: '"><script>' }).success).toBe(false);
   });
 });
