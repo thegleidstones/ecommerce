@@ -3,7 +3,7 @@
 import type {
   AmbienteIntegracao,
   ConectarIntegracaoCorpo,
-  IntegracaoResposta,
+  IntegracaoPagamentoResposta,
   ListaIntegracoesResposta,
   MetodoPagamento,
   ProvedorPagamentoNome,
@@ -21,6 +21,7 @@ import {
   CREDENCIAIS_PROVEDOR,
   desativarIntegracao,
   type DescricaoProvedor,
+  integracoesDePagamento,
   listarIntegracoes,
   mensagemConflitoIntegracao,
   mensagemErroConexao,
@@ -127,7 +128,7 @@ function TelaIntegracoes() {
   }
 
   /** Mostra o resultado do teste que terminou. */
-  function anunciarTeste(provedor: string, integracao: IntegracaoResposta) {
+  function anunciarTeste(provedor: string, integracao: IntegracaoPagamentoResposta) {
     setTeste(null);
     const nome = nomeProvedor(provedor);
     if (integracao.statusConexao === 'ok') {
@@ -152,7 +153,7 @@ function TelaIntegracoes() {
       await esperar(INTERVALO_TESTE_MS);
       if (!montada.current) return;
       const lista = await recarregar();
-      const agora = lista.integracoes.find((i) => i.provedor === provedor);
+      const agora = integracoesDePagamento(lista).find((i) => i.provedor === provedor);
       if (testeConcluido({ testadaEm: antes }, agora)) {
         anunciarTeste(provedor, agora!);
         return;
@@ -178,7 +179,7 @@ function TelaIntegracoes() {
   function atualizarTeste(pendente: TestePendente) {
     void executar(pendente.provedor, 'atualizar', async () => {
       const lista = await recarregar();
-      const agora = lista.integracoes.find((i) => i.provedor === pendente.provedor);
+      const agora = integracoesDePagamento(lista).find((i) => i.provedor === pendente.provedor);
       if (testeConcluido({ testadaEm: pendente.antes }, agora)) {
         anunciarTeste(pendente.provedor, agora!);
       } else if (!agora) {
@@ -241,15 +242,14 @@ function TelaIntegracoes() {
   if (erroCarga) return <Aviso tipo="erro">{erroCarga}</Aviso>;
   if (!dados) return <Carregando />;
 
+  const integracoes = integracoesDePagamento(dados);
   const disponiveis = new Set<string>(dados.provedoresPagamento);
   // Os disponíveis, e depois os já ligados que não valem mais (só leitura).
   const provedores: string[] = [
     ...dados.provedoresPagamento,
-    ...dados.integracoes
-      .filter((i) => i.categoria === 'pagamento' && !disponiveis.has(i.provedor))
-      .map((i) => i.provedor),
+    ...integracoes.filter((i) => !disponiveis.has(i.provedor)).map((i) => i.provedor),
   ];
-  const ativa = dados.integracoes.find((i) => i.categoria === 'pagamento' && i.ativa);
+  const ativa = integracoes.find((i) => i.ativa);
 
   return (
     <>
@@ -290,9 +290,7 @@ function TelaIntegracoes() {
         ) : (
           <ul className="cartoes integracoes-lista">
             {provedores.map((provedor) => {
-              const integracao = dados.integracoes.find(
-                (i) => i.categoria === 'pagamento' && i.provedor === provedor,
-              );
+              const integracao = integracoes.find((i) => i.provedor === provedor);
               const descricao = disponiveis.has(provedor)
                 ? CREDENCIAIS_PROVEDOR[provedor as ProvedorPagamentoNome]
                 : null;
@@ -330,7 +328,7 @@ interface PropsCartao {
   provedor: string;
   /** null: provedor que não está mais disponível (só leitura). */
   descricao: DescricaoProvedor | null;
-  integracao: IntegracaoResposta | undefined;
+  integracao: IntegracaoPagamentoResposta | undefined;
   testando: boolean;
   outraAtiva: string | null;
   ocupado: { provedor: string; acao: Acao } | null;
@@ -480,7 +478,7 @@ function CartaoIntegracao({
 interface PropsFormas {
   provedor: string;
   descricao: DescricaoProvedor;
-  integracao: IntegracaoResposta;
+  integracao: IntegracaoPagamentoResposta;
   salvando: boolean;
   travado: boolean;
   aoSalvar: (metodos: MetodoPagamento[]) => void;
@@ -556,7 +554,7 @@ function FormasPagamento({
 interface PropsFormulario {
   provedor: string;
   descricao: DescricaoProvedor;
-  integracao: IntegracaoResposta | undefined;
+  integracao: IntegracaoPagamentoResposta | undefined;
   enviando: boolean;
   travado: boolean;
   aoEnviar: (corpo: ConectarIntegracaoCorpo) => Promise<void>;

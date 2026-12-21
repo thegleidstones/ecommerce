@@ -30,7 +30,8 @@ import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import { PROVEDOR_FRETE, type ProvedorFrete } from '../frete/provedor-frete.js';
+import type { ProvedorFrete } from '../frete/provedor-frete.js';
+import { ResolvedorProvedorFrete } from '../frete/resolvedor-provedor-frete.js';
 import { ProvedorPagamentoFalso } from '../pagamentos/provedor-pagamento-falso.js';
 import { ResolvedorProvedorPagamento } from '../pagamentos/resolvedor-provedor-pagamento.js';
 import { PedidosService, SemSaldoError } from '../pedidos/pedidos.service.js';
@@ -73,6 +74,7 @@ const MENSAGENS: Record<CheckoutConflito['motivo'], string> = {
   ja_finalizado: 'Este carrinho já virou um pedido que aguarda pagamento.',
   metodo_indisponivel: 'Esta loja não aceita esta forma de pagamento no momento.',
   pagamento_indisponivel: 'Esta loja não está recebendo pagamentos no momento.',
+  frete_indisponivel: 'Esta loja não está fazendo entregas no momento.',
 };
 
 const conflito = (dados: CheckoutConflito) =>
@@ -87,10 +89,10 @@ export class CheckoutService {
 
   constructor(
     @Inject(CONFIGURACAO) config: Configuracao,
-    @Inject(PROVEDOR_FRETE) private readonly frete: ProvedorFrete,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(VERIFICADOR_HUMANO) private readonly verificador: VerificadorHumano,
     private readonly provedores: ResolvedorProvedorPagamento,
+    private readonly fretes: ResolvedorProvedorFrete,
     private readonly falso: ProvedorPagamentoFalso,
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
@@ -126,7 +128,8 @@ export class CheckoutService {
     await this.tetos().porValor('vitrine-frete-carrinho', valido, MAX_COTACOES_POR_IP);
     const linhas = await this.carrinho.linhas(valido);
     if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
-    return { opcoes: await this.frete.cotar(cep, linhas) };
+    const frete = await this.freteDaLoja();
+    return { opcoes: await frete.cotar(cep, linhas) };
   }
 
   /**
@@ -160,6 +163,7 @@ export class CheckoutService {
     if (!metodos.includes(entrada.metodoPagamento)) {
       throw conflito({ motivo: 'metodo_indisponivel' });
     }
+    const frete = await this.freteDaLoja();
     await tetos.porValor('vitrine-checkout-carrinho', valido, MAX_POR_CARRINHO);
     // O teto do CPF só conta pedidos criados: tentativas com o CPF de outra pessoa não a
     // bloqueiam.
@@ -199,6 +203,7 @@ export class CheckoutService {
           hashCorpo,
           carrinhoResumo,
           entrada,
+          frete,
         });
       } catch (erro) {
         // Outra requisição com a mesma chave pode ter criado o pedido (trava vencida, chave única
@@ -284,9 +289,10 @@ export class CheckoutService {
       hashCorpo: string;
       carrinhoResumo: string;
       entrada: CheckoutEntrada;
+      frete: ProvedorFrete;
     },
   ): Promise<{ pedido: PedidoResposta; linhas: LinhaCarrinho[] }> {
-    const { entrada, ...marcas } = dados;
+    const { entrada, frete, ...marcas } = dados;
     const linhas: LinhaCarrinho[] = await this.carrinho.linhas(token);
     if (linhas.length === 0) throw conflito({ motivo: 'carrinho_vazio' });
 
@@ -305,7 +311,7 @@ export class CheckoutService {
       throw conflito({ motivo: 'ja_finalizado', pedidoId: ultimo.pedidoId });
     }
 
-    const [opcao] = await this.frete.cotar(entrada.endereco.cep, linhas);
+    const [opcao] = await frete.cotar(entrada.endereco.cep, linhas);
 
     const pedido = await this.banco.transacao(async (tx) => {
       const itens = await this.carrinho.itensParaCheckout(tx, linhas);
@@ -343,6 +349,13 @@ export class CheckoutService {
       throw new UnprocessableEntityException('Chave de idempotência já usada com outros dados.');
     }
     return { pedido: existente.pedido, repetido: true };
+  }
+
+  /** O provedor de frete ativo da loja; 409 frete_indisponivel sem ele (decisão 0009). */
+  private async freteDaLoja(): Promise<ProvedorFrete> {
+    const frete = await this.fretes.daLoja(this.contexto.tenantIdObrigatorio());
+    if (!frete) throw conflito({ motivo: 'frete_indisponivel' });
+    return frete;
   }
 
   private exigirToken(token: string | null): string {

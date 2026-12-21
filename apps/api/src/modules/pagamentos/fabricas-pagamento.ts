@@ -1,17 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  AmbienteIntegracao,
-  MetodoPagamento,
-  ProvedorPagamentoNome,
-} from '@ecommerce/contratos';
+import type { MetodoPagamento, ProvedorPagamentoNome } from '@ecommerce/contratos';
 import type { IntegracaoParaAdaptador } from '../integracoes/integracoes.leitura.js';
+import type { FabricaIntegracao, RegistroFabricas } from '../integracoes/registro-fabricas.js';
 import type { ProvedorPagamento } from './provedor-pagamento.js';
 
 /**
  * Monta o adaptador de um provedor a partir da integração da loja (etapa 5; decisão 0008). Uma por
  * provedor, registrada por nome em FABRICAS_PAGAMENTO.
  */
-export interface FabricaProvedorPagamento {
+export interface FabricaProvedorPagamento extends FabricaIntegracao {
   readonly nome: ProvedorPagamentoNome;
   /** Pode ser usada neste ambiente (o falso só onde os adaptadores falsos valem). */
   readonly disponivel: boolean;
@@ -19,16 +16,6 @@ export interface FabricaProvedorPagamento {
   readonly semCredenciais: boolean;
   /** Formas de pagamento que o adaptador sabe cobrar (etapa 5, fatia 4a). */
   readonly metodosSuportados: readonly MetodoPagamento[];
-  /**
-   * O que guardar (cifrado) das credenciais já validadas pelo contrato, e a dica para o lojista.
-   * Sem o método: guarda como vieram, sem dica.
-   */
-  prepararCredenciais?(credenciais: Readonly<Record<string, unknown>>): CredenciaisPreparadas;
-  /**
-   * O ambiente da integração vale aqui (o sandbox do Asaas não vale em produção). Sem o método:
-   * todos os que o contrato aceita.
-   */
-  ambientePermitido?(ambiente: AmbienteIntegracao): boolean;
   /**
    * IPs de onde o provedor envia webhooks (já normalizados como os tetos: rede /64 no IPv6). Falhas
    * vindas deles contam só no teto da loja, nunca no balde global (decisão 0008, A1).
@@ -38,17 +25,11 @@ export interface FabricaProvedorPagamento {
   montar(integracao: IntegracaoParaAdaptador): ProvedorPagamento;
 }
 
-export interface CredenciaisPreparadas {
-  guardar: Readonly<Record<string, unknown>>;
-  /** Só o fim da chave (ex.: "…a1b2"), ou null. Nunca o segredo. */
-  dica: string | null;
-}
-
 export const FABRICAS_PAGAMENTO = Symbol('FABRICAS_PAGAMENTO');
 
 /** Registro das fábricas por nome. */
 @Injectable()
-export class FabricasPagamento {
+export class FabricasPagamento implements RegistroFabricas {
   private readonly porNome: ReadonlyMap<string, FabricaProvedorPagamento>;
 
   constructor(@Inject(FABRICAS_PAGAMENTO) fabricas: readonly FabricaProvedorPagamento[]) {

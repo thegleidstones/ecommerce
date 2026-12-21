@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { CategoriaIntegracao } from '@ecommerce/contratos';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
@@ -7,12 +8,14 @@ import { integracoesLoja } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
 import type { DadosJobEvento } from '../../infra/filas/filas.js';
+import { FabricasFrete } from '../frete/fabricas-frete.js';
 import { FabricasPagamento } from '../pagamentos/fabricas-pagamento.js';
-import { ErroProvedorPagamento } from '../pagamentos/provedor-pagamento.js';
 import { AusenciaIntegracao } from './ausencia-integracao.js';
 import { CredenciaisIlegiveisError } from './credenciais.js';
+import { ErroProvedorIntegracao } from './erro-provedor.js';
 import { IntegracoesLeitura } from './integracoes.leitura.js';
 import { EVENTO_TESTE_SOLICITADO } from './integracoes.service.js';
+import type { RegistroFabricas } from './registro-fabricas.js';
 
 const dadosTesteSchema = z.object({ integracaoId: z.uuid(), marca: z.string().min(1).max(64) });
 
@@ -34,14 +37,18 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
   readonly nome = 'teste-conexao';
   readonly tipos: readonly string[] = [EVENTO_TESTE_SOLICITADO];
   private readonly logger = new Logger(TesteConexaoConsumidor.name);
+  private readonly registros: Readonly<Record<CategoriaIntegracao, RegistroFabricas>>;
 
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly leitura: IntegracoesLeitura,
-    private readonly fabricas: FabricasPagamento,
+    pagamento: FabricasPagamento,
+    frete: FabricasFrete,
     private readonly ausencia: AusenciaIntegracao,
-  ) {}
+  ) {
+    this.registros = { pagamento, frete };
+  }
 
   async tratar(evento: DadosJobEvento): Promise<void> {
     await this.testar(evento);
@@ -70,9 +77,10 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
           ),
         ),
     );
-    if (!linha || linha.categoria !== 'pagamento') return 'ignorado';
+    if (!linha) return 'ignorado';
+    const categoria = linha.categoria as CategoriaIntegracao;
 
-    const codigo = await this.chamarProvedor(tenantId, linha.provedor);
+    const codigo = await this.chamarProvedor(tenantId, categoria, linha.provedor);
     const status = codigo ? 'falhou' : 'ok';
 
     const desfecho = await this.banco.transacao(async (tx): Promise<DesfechoTeste> => {
@@ -101,18 +109,24 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
       return status;
     });
     // Cobre o webhook que leu o banco antes do commit da conexão e marcou a ausência depois.
-    if (desfecho === 'ok') await this.ausencia.limpar(tenantId, linha.provedor);
+    if (desfecho === 'ok' && categoria === 'pagamento') {
+      await this.ausencia.limpar(tenantId, linha.provedor);
+    }
     return desfecho;
   }
 
   /** null se a conexão funcionou; senão, o código normalizado da falha. */
-  private async chamarProvedor(tenantId: string, provedor: string): Promise<string | null> {
+  private async chamarProvedor(
+    tenantId: string,
+    categoria: CategoriaIntegracao,
+    provedor: string,
+  ): Promise<string | null> {
     let adaptador;
     try {
-      const integracao = await this.leitura.doProvedor(tenantId, 'pagamento', provedor);
+      const integracao = await this.leitura.doProvedor(tenantId, categoria, provedor);
       if (!integracao) return 'integracao_inexistente';
       // A fábrica também recusa credencial fora do formato do provedor (como ilegível).
-      adaptador = this.fabricas.montar(integracao);
+      adaptador = this.registros[categoria].montar(integracao);
     } catch (erro) {
       if (erro instanceof CredenciaisIlegiveisError) return 'credenciais_ilegiveis';
       throw erro;
@@ -122,9 +136,9 @@ export class TesteConexaoConsumidor implements ConsumidorEvento {
       await adaptador.testarConexao();
       return null;
     } catch (erro) {
-      if (!(erro instanceof ErroProvedorPagamento)) throw erro;
+      if (!(erro instanceof ErroProvedorIntegracao)) throw erro;
       const codigo = CODIGO.test(erro.codigo) ? erro.codigo : 'erro_desconhecido';
-      this.logger.warn({ provedor, codigo }, 'teste de conexão falhou');
+      this.logger.warn({ categoria, provedor, codigo }, 'teste de conexão falhou');
       return codigo;
     }
   }

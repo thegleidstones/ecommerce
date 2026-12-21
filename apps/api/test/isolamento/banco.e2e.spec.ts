@@ -73,6 +73,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   cobrancas_falsas: { app: ['SELECT', 'INSERT'] },
   // Integrações por loja (etapa 5, decisão 0008): só o app, sem DELETE, UPDATE só de coluna.
   integracoes_loja: { app: ['SELECT', 'INSERT'] },
+  // Dados de envio (etapa 5, decisão 0009): só o app, sem DELETE, UPDATE só de coluna.
+  frete_loja: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -99,6 +101,7 @@ const TABELAS_CATALOGO = [
   'webhooks_recebidos',
   'cobrancas_falsas',
   'integracoes_loja',
+  'frete_loja',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -223,6 +226,8 @@ describe('isolamento: estrutura do banco', () => {
 
   it('privilégios de coluna: o varredor só lê ids, status e prazos de pedidos e pagamentos', async () => {
     const esperado: Record<string, string[]> = {
+      // Nunca as credenciais, nem cifradas.
+      integracoes_loja: ['credencial_expira_em', 'erro_codigo', 'id', 'tenant_id'],
       pedidos: ['encerrado_em', 'expira_em', 'id', 'status', 'tenant_id'],
       pagamentos: [
         'created_at',
@@ -281,10 +286,21 @@ describe('isolamento: estrutura do banco', () => {
         'ativa',
         'credenciais_cifradas',
         'credencial_dica',
+        'credencial_expira_em',
         'erro_codigo',
         'metodos',
         'status_conexao',
         'testada_em',
+      ],
+      frete_loja: [
+        'contingencia_centavos',
+        'contingencia_prazo_dias',
+        'endereco',
+        'inscricao_estadual',
+        'remetente_documento',
+        'remetente_email',
+        'remetente_nome',
+        'remetente_telefone',
       ],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
@@ -370,6 +386,7 @@ describe('isolamento: estrutura do banco', () => {
       'definir_senha_por_convite:login_lojista',
       'estornos_a_reconsultar:app',
       'f_unaccent:app',
+      'integracoes_a_renovar:app',
       'loja_por_subdominio:app',
       'lojas_a_conciliar:app',
       'lojas_do_usuario:app',
@@ -818,6 +835,45 @@ describe('isolamento: integrações por loja entre as lojas A e B (papel app)', 
       'delete from integracoes_loja',
     ]) {
       expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+});
+
+describe('isolamento: dados de envio da loja', () => {
+  const INSERIR = `insert into frete_loja (tenant_id, remetente_nome, remetente_documento,
+      remetente_telefone, remetente_email, endereco)
+    values ($1, 'Remetente', '11222333000181', '11987654321', 'r@teste.local', '{}')
+    on conflict (tenant_id) do update set remetente_nome = excluded.remetente_nome`;
+
+  it('com a loja A, ler e alterar os dados da B afeta zero linhas; gravar na B é rejeitado', async () => {
+    await naLoja(poolApp, B, (c) => c.query(INSERIR, [B]));
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lida: (await c.query('select 1 from frete_loja where tenant_id = $1', [B])).rowCount,
+      alterada: (
+        await c.query("update frete_loja set remetente_nome = 'x' where tenant_id = $1", [B])
+      ).rowCount,
+    }));
+    expect(resultado).toEqual({ lida: 0, alterada: 0 });
+    expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(INSERIR, [B])))).toBe(
+      SEM_PERMISSAO,
+    );
+    for (const sql of [`update frete_loja set tenant_id = '${B}'`, 'delete from frete_loja']) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('contingência é valor e prazo, ou nada; o provedor tem que ser da categoria', async () => {
+    await naLoja(poolApp, A, (c) => c.query(INSERIR, [A]));
+    const VIOLA_CHECK = '23514';
+    for (const sql of [
+      'update frete_loja set contingencia_centavos = 100',
+      'update frete_loja set contingencia_centavos = -1, contingencia_prazo_dias = 1',
+      `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)
+       values ('${A}', 'frete', 'asaas', 'sandbox')`,
+      `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente)
+       values ('${A}', 'pagamento', 'melhor_envio', 'sandbox')`,
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(VIOLA_CHECK);
     }
   });
 });

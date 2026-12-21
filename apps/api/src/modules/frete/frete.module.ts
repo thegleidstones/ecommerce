@@ -1,29 +1,27 @@
-import { Logger, Module } from '@nestjs/common';
-import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { Module } from '@nestjs/common';
+import { IntegracoesModule } from '../integracoes/integracoes.module.js';
+import { FABRICAS_FRETE, type FabricaProvedorFrete, FabricasFrete } from './fabricas-frete.js';
 import { FreteFixoFalso } from './frete-fixo-falso.js';
-import { PROVEDOR_FRETE, type ProvedorFrete } from './provedor-frete.js';
+import { FabricaFreteMelhorEnvio } from './melhor-envio/fabrica-frete-melhor-envio.js';
+import { ResolvedorProvedorFrete } from './resolvedor-provedor-frete.js';
 
-/** Adaptador escolhido por PROVEDOR_FRETE; a configuração recusa o falso em produção. */
+/**
+ * Frete (etapa 5, fatia 8a; decisão 0009), na API e no worker. O provedor é o da integração ativa
+ * de cada loja; um provedor novo entra como mais uma fábrica em FABRICAS_FRETE.
+ */
 @Module({
+  imports: [IntegracoesModule],
   providers: [
     FreteFixoFalso,
+    FabricaFreteMelhorEnvio,
     {
-      provide: PROVEDOR_FRETE,
-      inject: [CONFIGURACAO, FreteFixoFalso],
-      useFactory: (config: Configuracao, fixoFalso: FreteFixoFalso): ProvedorFrete => {
-        switch (config.PROVEDOR_FRETE) {
-          case 'fixo-falso':
-            if (config.NODE_ENV === 'production') {
-              // Só chega aqui com PERMITIR_ADAPTADORES_FALSOS=sim (compose local de réplicas).
-              new Logger(FreteModule.name).warn(
-                'frete falso em produção (PERMITIR_ADAPTADORES_FALSOS=sim): nunca com lojas reais',
-              );
-            }
-            return fixoFalso;
-        }
-      },
+      provide: FABRICAS_FRETE,
+      inject: [FreteFixoFalso, FabricaFreteMelhorEnvio],
+      useFactory: (...fabricas: FabricaProvedorFrete[]) => fabricas,
     },
+    FabricasFrete,
+    ResolvedorProvedorFrete,
   ],
-  exports: [PROVEDOR_FRETE],
+  exports: [FabricasFrete, FabricaFreteMelhorEnvio, ResolvedorProvedorFrete],
 })
 export class FreteModule {}

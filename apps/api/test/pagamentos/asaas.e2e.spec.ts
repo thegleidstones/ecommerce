@@ -32,6 +32,7 @@ import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confir
 import { EVENTO_ESTORNO_SOLICITADO } from '../../src/modules/pagamentos/estorno-pagamento.js';
 import { EstornoPagamentoService } from '../../src/modules/pagamentos/estorno-pagamento.service.js';
 import { ExpiracaoPedidosService } from '../../src/modules/pagamentos/expiracao-pedidos.service.js';
+import { FabricasFrete } from '../../src/modules/frete/fabricas-frete.js';
 import { FabricasPagamento } from '../../src/modules/pagamentos/fabricas-pagamento.js';
 import { ErroProvedorPagamento } from '../../src/modules/pagamentos/provedor-pagamento.js';
 import { ResolvedorProvedorPagamento } from '../../src/modules/pagamentos/resolvedor-provedor-pagamento.js';
@@ -39,6 +40,7 @@ import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { AsaasFalso, eventoWebhook } from '../apoio/asaas-falso.js';
 import { naLoja } from '../apoio/banco.js';
+import { ligarFreteFalso } from '../apoio/frete.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Adaptador Asaas (etapa 5, fatias 3b e 3c) contra o servidor falso do Asaas. Lojas novas: as da
@@ -101,6 +103,7 @@ async function novaLoja(): Promise<LojaTeste> {
       dono,
     ]),
   );
+  await ligarFreteFalso(poolApp, id);
   return { id, subdominio, dono, chave: asaas.novaConta() };
 }
 
@@ -327,6 +330,7 @@ beforeAll(async () => {
     contexto,
     app.get(IntegracoesLeitura, { strict: false }),
     app.get(FabricasPagamento, { strict: false }),
+    app.get(FabricasFrete, { strict: false }),
     app.get(AusenciaIntegracao, { strict: false }),
   );
   cobranca = new CobrancaPedidoConsumidor(banco, contexto, resolvedor);
@@ -986,7 +990,8 @@ describe('Asaas: cartão pela fatura hospedada (fatia 4a)', () => {
     const daB = listaIntegracoesRespostaSchema.parse(
       (await pedir('GET', '/painel/integracoes', b)).json(),
     );
-    expect(daB.integracoes[0]!.metodos).toEqual(['pix']);
+    const pagamentoDaB = daB.integracoes.find((i) => i.categoria === 'pagamento');
+    expect(pagamentoDaB).toMatchObject({ metodos: ['pix'] });
     // Com a loja B na transação, o pagamento (e a fatura) da A não aparece.
     expect(
       await consultar(b.id, 'select url_pagamento from pagamentos where pedido_id = $1', [

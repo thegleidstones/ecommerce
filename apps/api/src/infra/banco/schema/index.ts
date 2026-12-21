@@ -14,3 +14,4 @@ export * from './aparencia.js';
 export * from './pedidos.js';
 export * from './cobrancas-falsas.js';
 export * from './integracoes.js';
+export * from './frete.js';

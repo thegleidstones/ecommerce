@@ -95,3 +95,19 @@ export const dadosJobConciliarLojaSchema = z.object({
   provedor: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
 });
 export type DadosJobConciliarLoja = z.infer<typeof dadosJobConciliarLojaSchema>;
+
+/*
+ * Fila `renovacao-frete` (etapa 5, fatia 8a): renovação diária dos tokens de frete, no padrão da
+ * conciliação (scheduler com cron e um job por integração). Mesma exceção das outras filas.
+ */
+export const FILA_RENOVACAO_FRETE = Symbol('FILA_RENOVACAO_FRETE');
+export const NOME_FILA_RENOVACAO_FRETE = 'renovacao-frete';
+
+export const TAREFA_VARRER_RENOVACAO = 'varrer-renovacao';
+export const TAREFA_RENOVAR_INTEGRACAO = 'renovar-integracao';
+
+export const dadosJobRenovarIntegracaoSchema = z.object({
+  tenantId: z.uuid(),
+  integracaoId: z.uuid(),
+});
+export type DadosJobRenovarIntegracao = z.infer<typeof dadosJobRenovarIntegracaoSchema>;

@@ -85,7 +85,7 @@ export type OpcaoFrete = z.infer<typeof opcaoFreteSchema>;
 export const cotacaoFreteRespostaSchema = z.object({ opcoes: z.array(opcaoFreteSchema).min(1) });
 export type CotacaoFreteResposta = z.infer<typeof cotacaoFreteRespostaSchema>;
 
-/** Corpo dos 409 do checkout. Nada é criado. */
+/** Corpo dos 409 do checkout (e da cotação do frete). Nada é criado. */
 export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
   z.object({ motivo: z.literal('sem_saldo'), variacaoIds: z.array(z.uuid()).min(1) }),
   z.object({ motivo: z.literal('total_alterado'), totalCentavos: z.int().min(0) }),
@@ -104,5 +104,7 @@ export const checkoutConflitoSchema = z.discriminatedUnion('motivo', [
   z.object({ motivo: z.literal('metodo_indisponivel') }),
   /** A loja não tem integração de pagamento ativa (etapa 5; decisão 0008). */
   z.object({ motivo: z.literal('pagamento_indisponivel') }),
+  /** A loja não tem integração de frete ativa (etapa 5, fatia 8a; decisão 0009). */
+  z.object({ motivo: z.literal('frete_indisponivel') }),
 ]);
 export type CheckoutConflito = z.infer<typeof checkoutConflitoSchema>;

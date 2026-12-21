@@ -7,6 +7,11 @@ export interface PedidoAExpirar {
   pedidoId: string;
 }
 
+export interface IntegracaoARenovar {
+  tenantId: string;
+  integracaoId: string;
+}
+
 export interface CobrancaAReconsultar {
   tenantId: string;
   pagamentoId: string;
@@ -57,5 +62,14 @@ export class VarredorPedidos {
       [provedor, dias, limite],
     );
     return rows.map((r) => r.tenant_id);
+  }
+
+  /** Integrações com o token vencendo em menos de 10 dias (renovação diária; etapa 5, fatia 8a). */
+  async integracoesARenovar(limite: number): Promise<IntegracaoARenovar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; integracao_id: string }>(
+      'select tenant_id, integracao_id from integracoes_a_renovar($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, integracaoId: r.integracao_id }));
   }
 }

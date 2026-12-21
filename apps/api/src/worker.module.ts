@@ -11,6 +11,8 @@ import { EventosWorkerModule } from './infra/eventos/eventos-worker.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
+import { FreteModule } from './modules/frete/frete.module.js';
+import { FreteWorkerModule } from './modules/frete/frete-worker.module.js';
 import { IntegracoesModule } from './modules/integracoes/integracoes.module.js';
 import { TesteConexaoConsumidor } from './modules/integracoes/teste-conexao.consumidor.js';
 import { CobrancaPedidoConsumidor } from './modules/pagamentos/cobranca-pedido.consumidor.js';
@@ -45,6 +47,8 @@ export class WorkerModule {
         CatalogoWorkerModule,
         // Expiração dos pedidos (fila `tarefas`, scheduler com lock) e confirmação reaproveitável.
         PagamentosWorkerModule,
+        // Renovação diária dos tokens de frete (fila `renovacao-frete`).
+        FreteWorkerModule,
         EventosWorkerModule.registrar(
           [
             InvalidacaoVitrineConsumidor,
@@ -54,7 +58,7 @@ export class WorkerModule {
             EstornoPagamentoConsumidor,
             TesteConexaoConsumidor,
           ],
-          [PagamentosModule, PagamentosWorkerModule, IntegracoesModule],
+          [PagamentosModule, PagamentosWorkerModule, FreteModule, IntegracoesModule],
         ),
       ],
       providers: [{ provide: APP_GUARD, useClass: GuardSomentePublica }],

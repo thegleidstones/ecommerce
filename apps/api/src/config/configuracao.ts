@@ -94,6 +94,15 @@ export const configuracaoSchema = z.object({
   CONCILIACAO_JANELA_DIAS: z.coerce.number().int().min(1).max(90).default(30),
   CONCILIACAO_MAX_PAGINAS: z.coerce.number().int().min(1).max(500).default(50),
   /**
+   * Renovação diária dos tokens de frete (etapa 5, fatia 8a), só no worker: "nao" só para testes e
+   * manutenção. Horário em cron, fuso de São Paulo.
+   */
+  RENOVACAO_FRETE_LIGADA: z.enum(['sim', 'nao']).default('sim'),
+  RENOVACAO_FRETE_CRON: z
+    .string()
+    .regex(/^[0-9*,/-]+( [0-9*,/-]+){4}$/, { message: 'use um cron de 5 campos' })
+    .default('0 3 * * *'),
+  /**
    * Chave do cofre de segredos (AES-256-GCM): "<versão>:<32 bytes em base64>", ex.: "v1:...".
    * Cifra o segredo do TOTP da equipe e as credenciais das integrações das lojas. Obrigatória na API
    * e no worker (que monta os adaptadores de pagamento). Troca pelo KMS quando a nuvem for decidida.
@@ -128,10 +137,25 @@ export const configuracaoSchema = z.object({
     .string()
     .regex(FORMATO_CHAVE_VITRINE, { message: 'use 32 bytes em base64' })
     .optional(),
-  /** Valor do frete fixo do adaptador falso, até o provedor real (Melhor Envio). */
+  /** Valor do frete falso, que cada loja liga em Integrações onde os falsos valem. */
   FRETE_FIXO_CENTAVOS: z.coerce.number().int().min(0).max(1_000_000).default(2_000),
-  /** Adaptador de frete. Por enquanto só o falso, que a produção recusa (ver abaixo). */
-  PROVEDOR_FRETE: z.enum(['fixo-falso']).default('fixo-falso'),
+  /**
+   * Melhor Envio (etapa 5, fatia 8a; docs/integracoes/melhor-envio.md): um aplicativo da plataforma
+   * por ambiente, que cada lojista autoriza na própria conta. Sem o id e o segredo de um ambiente,
+   * ele fica indisponível; sem nenhum, o Melhor Envio não aparece no painel. O contato (e-mail da
+   * plataforma) vai no User-Agent, exigência do provedor. As URLs são só da origem.
+   */
+  MELHOR_ENVIO_URL_SANDBOX: z
+    .url({ protocol: /^https?$/ })
+    .default('https://sandbox.melhorenvio.com.br'),
+  MELHOR_ENVIO_URL_PRODUCAO: z.url({ protocol: /^https?$/ }).default('https://melhorenvio.com.br'),
+  MELHOR_ENVIO_CLIENT_ID_SANDBOX: opcionalVazia(z.string().regex(/^\d{1,12}$/)),
+  MELHOR_ENVIO_CLIENT_SECRET_SANDBOX: opcionalVazia(z.string().trim().min(10).max(200)),
+  MELHOR_ENVIO_CLIENT_ID_PRODUCAO: opcionalVazia(z.string().regex(/^\d{1,12}$/)),
+  MELHOR_ENVIO_CLIENT_SECRET_PRODUCAO: opcionalVazia(z.string().trim().min(10).max(200)),
+  MELHOR_ENVIO_CONTATO: opcionalVazia(z.email()),
+  /** Tempo máximo de cada chamada. Menor que o limite da loja para a API (5 s). */
+  MELHOR_ENVIO_TIMEOUT_MS: z.coerce.number().int().min(500).max(4_000).default(3_000),
   /** Desafio anti-robô do checkout. O falso (aprova tudo) a produção recusa. */
   VERIFICADOR_HUMANO: z.enum(['falso', 'turnstile']).default('falso'),
   /**
@@ -187,8 +211,8 @@ export const configuracaoSchema = z.object({
     .pipe(z.array(z.union([z.ipv4(), z.ipv6()])))
     .default(['52.67.12.206', '18.230.8.159', '54.94.136.112', '54.94.183.101']),
   /**
-   * "sim" libera os adaptadores falsos com NODE_ENV=production (frete, verificação humana e o
-   * pagamento falso, que cada loja liga em Integrações). Só para o compose local de réplicas; nunca
+   * "sim" libera os adaptadores falsos com NODE_ENV=production (a verificação humana, e o pagamento
+   * e o frete falsos, que cada loja liga em Integrações). Só para o compose local de réplicas; nunca
    * num ambiente com lojas de verdade.
    */
   PERMITIR_ADAPTADORES_FALSOS: z.enum(['sim', 'nao']).default('nao'),
@@ -198,7 +222,10 @@ export const configuracaoSchema = z.object({
    * local de réplicas. Fora de produção a simulação vale sempre com o falso.
    */
   PERMITIR_SIMULAR_PAGAMENTO: z.enum(['sim', 'nao']).default('nao'),
-  /** Endereço público do painel do lojista (links de convite). */
+  /**
+   * Endereço público do painel do lojista (links de convite e retorno da autorização do Melhor
+   * Envio, que a renovação no worker também informa).
+   */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   /**
    * Endereço público das imagens derivadas (domínio próprio na frente do R2, ou o MinIO no
@@ -282,6 +309,17 @@ export function validarConfiguracaoDoServico(
     // O desafio só vale se resolvido no domínio das lojas.
     if (!config.DOMINIO_LOJAS) faltando.push('DOMINIO_LOJAS');
   }
+  // Aplicativo do Melhor Envio pela metade: melhor não subir do que sumir do painel sem aviso.
+  for (const ambiente of ['SANDBOX', 'PRODUCAO'] as const) {
+    const id = `MELHOR_ENVIO_CLIENT_ID_${ambiente}` as const;
+    const segredo = `MELHOR_ENVIO_CLIENT_SECRET_${ambiente}` as const;
+    if (config[id] && !config[segredo]) faltando.push(segredo);
+    if (config[segredo] && !config[id]) faltando.push(id);
+  }
+  if (config.MELHOR_ENVIO_CLIENT_ID_SANDBOX || config.MELHOR_ENVIO_CLIENT_ID_PRODUCAO) {
+    if (!config.MELHOR_ENVIO_CONTATO) faltando.push('MELHOR_ENVIO_CONTATO');
+    if (!config.PAINEL_URL) faltando.push('PAINEL_URL');
+  }
   if (servico === 'worker' && adaptadoresFalsosPermitidos(config)) {
     // O worker assina e envia o webhook do pagamento falso para a API.
     if (!config.API_URL_INTERNA) faltando.push('API_URL_INTERNA');
@@ -313,13 +351,6 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
           ctx.addIssue({ code: 'custom', path: [nome], message: 'obrigatória em produção' });
         }
       }
-      if (config.PROVEDOR_FRETE === 'fixo-falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['PROVEDOR_FRETE'],
-          message: 'adaptador de teste em produção',
-        });
-      }
       if (config.VERIFICADOR_HUMANO === 'falso' && config.PERMITIR_ADAPTADORES_FALSOS !== 'sim') {
         ctx.addIssue({
           code: 'custom',
@@ -348,11 +379,24 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
           });
         }
       }
-      // A chave de API do lojista vai no cabeçalho: nunca em texto aberto.
-      for (const nome of ['ASAAS_URL_SANDBOX', 'ASAAS_URL_PRODUCAO'] as const) {
+      // A credencial do lojista e o segredo do aplicativo vão na chamada: nunca em texto aberto.
+      for (const nome of [
+        'ASAAS_URL_SANDBOX',
+        'ASAAS_URL_PRODUCAO',
+        'MELHOR_ENVIO_URL_SANDBOX',
+        'MELHOR_ENVIO_URL_PRODUCAO',
+      ] as const) {
         if (!config[nome].startsWith('https://')) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'use https em produção' });
         }
+      }
+      // O código da autorização volta na URL do painel.
+      if (
+        config.MELHOR_ENVIO_CLIENT_ID_PRODUCAO &&
+        config.PAINEL_URL?.startsWith('http://') &&
+        config.PERMITIR_ADAPTADORES_FALSOS !== 'sim'
+      ) {
+        ctx.addIssue({ code: 'custom', path: ['PAINEL_URL'], message: 'use https em produção' });
       }
       // O Asaas só chama a API por um endereço público; o token do webhook vai no cabeçalho.
       if (!config.API_URL_PUBLICA) {

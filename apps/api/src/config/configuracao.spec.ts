@@ -73,19 +73,6 @@ describe('carregarConfiguracao: vitrine em produção', () => {
 });
 
 describe('carregarConfiguracao: adaptadores falsos', () => {
-  it('recusa o frete falso em produção, a não ser com a liberação explícita', () => {
-    expect(() => carregarConfiguracao({ ...BASE, NODE_ENV: 'production' })).toThrow(
-      /PROVEDOR_FRETE: adaptador de teste em produção/,
-    );
-    let mensagem = '';
-    try {
-      carregarConfiguracao({ ...BASE, NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' });
-    } catch (erro) {
-      mensagem = (erro as Error).message;
-    }
-    expect(mensagem).not.toContain('PROVEDOR_FRETE');
-  });
-
   it('recusa o verificador humano falso em produção, a não ser com a liberação explícita', () => {
     expect(() => carregarConfiguracao({ ...BASE, NODE_ENV: 'production' })).toThrow(
       /VERIFICADOR_HUMANO: adaptador de teste em produção/,
@@ -149,12 +136,6 @@ describe('carregarConfiguracao: adaptadores falsos', () => {
     expect(
       adaptadoresFalsosPermitidos({ NODE_ENV: 'production', PERMITIR_ADAPTADORES_FALSOS: 'sim' }),
     ).toBe(true);
-  });
-
-  it('fora de produção, o frete falso é o padrão', () => {
-    expect(carregarConfiguracao({ ...BASE, NODE_ENV: 'development' }).PROVEDOR_FRETE).toBe(
-      'fixo-falso',
-    );
   });
 });
 
@@ -357,6 +338,64 @@ describe('carregarConfiguracao: Asaas', () => {
     ).toBe('http://127.0.0.1:4000/v3');
     expect(() => carregarConfiguracao({ ...BASE, ASAAS_TIMEOUT_MS: '100' })).toThrow(
       /ASAAS_TIMEOUT_MS/,
+    );
+  });
+});
+
+describe('Melhor Envio (etapa 5, fatia 8a)', () => {
+  const APLICATIVO = {
+    MELHOR_ENVIO_CLIENT_ID_SANDBOX: '123',
+    MELHOR_ENVIO_CLIENT_SECRET_SANDBOX: 'segredo-do-aplicativo',
+    MELHOR_ENVIO_CONTATO: 'contato@plataforma.exemplo',
+    PAINEL_URL: 'http://painel.exemplo',
+  };
+  const validar = (extra: Record<string, string>) =>
+    validarConfiguracaoDoServico(
+      carregarConfiguracao({ ...BASE, CHAVE_SEGREDOS: CHAVE_SEGREDOS_EXEMPLO, ...extra }),
+      'api',
+    );
+
+  it('é opcional: sem aplicativo (ou com as variáveis vazias do compose) a API sobe', () => {
+    expect(() => validar({})).not.toThrow();
+    expect(() =>
+      validar({ MELHOR_ENVIO_CLIENT_ID_SANDBOX: '', MELHOR_ENVIO_CONTATO: '' }),
+    ).not.toThrow();
+    expect(() => validar(APLICATIVO)).not.toThrow();
+  });
+
+  it.each([
+    'MELHOR_ENVIO_CLIENT_ID_SANDBOX',
+    'MELHOR_ENVIO_CLIENT_SECRET_SANDBOX',
+    'MELHOR_ENVIO_CONTATO',
+    'PAINEL_URL',
+  ])('aplicativo pela metade, sem %s, não sobe', (nome) => {
+    const resto = Object.entries(APLICATIVO).filter(([chave]) => chave !== nome);
+    expect(() => validar(Object.fromEntries(resto))).toThrow(
+      new RegExp(`${nome}: obrigatória no api`),
+    );
+  });
+
+  it('em produção exige https no provedor e no painel', () => {
+    expect(() =>
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        MELHOR_ENVIO_URL_PRODUCAO: 'http://melhorenvio.exemplo',
+        MELHOR_ENVIO_CLIENT_ID_PRODUCAO: '1',
+        PAINEL_URL: 'http://painel.exemplo',
+      }),
+    ).toThrow(
+      /MELHOR_ENVIO_URL_PRODUCAO: use https em produção.*PAINEL_URL: use https em produção/,
+    );
+  });
+
+  it('renovação ligada por padrão às 3 h; cron inválido é recusado', () => {
+    expect(carregarConfiguracao({ ...BASE })).toMatchObject({
+      RENOVACAO_FRETE_LIGADA: 'sim',
+      RENOVACAO_FRETE_CRON: '0 3 * * *',
+    });
+    expect(() => carregarConfiguracao({ ...BASE, RENOVACAO_FRETE_CRON: 'sempre' })).toThrow(
+      /RENOVACAO_FRETE_CRON/,
     );
   });
 });

@@ -9,7 +9,8 @@ import {
 } from '../../../config/configuracao.js';
 import { CredenciaisIlegiveisError, dicaDaCredencial } from '../../integracoes/credenciais.js';
 import type { IntegracaoParaAdaptador } from '../../integracoes/integracoes.leitura.js';
-import type { CredenciaisPreparadas, FabricaProvedorPagamento } from '../fabricas-pagamento.js';
+import type { CredenciaisPreparadas } from '../../integracoes/registro-fabricas.js';
+import type { FabricaProvedorPagamento } from '../fabricas-pagamento.js';
 import type { ProvedorPagamento } from '../provedor-pagamento.js';
 import { redeDoIp } from '../../vitrine/rede-ip.js';
 import { ClienteAsaas } from './cliente-asaas.js';

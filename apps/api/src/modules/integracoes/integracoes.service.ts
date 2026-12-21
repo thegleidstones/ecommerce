@@ -6,9 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  conectarFreteSchema,
   conectarIntegracaoSchema,
   METODOS_PAGAMENTO,
   type AlterarMetodosIntegracao,
+  type AmbienteIntegracao,
   type CategoriaIntegracao,
   type MetodoPagamento,
   type ConectarIntegracaoCorpo,
@@ -26,20 +28,26 @@ import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { integracoesLoja } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
+import { FabricasFrete } from '../frete/fabricas-frete.js';
 import { FabricasPagamento } from '../pagamentos/fabricas-pagamento.js';
 import { AusenciaIntegracao } from './ausencia-integracao.js';
 import { cifrarCredenciais } from './credenciais.js';
+import type { CredenciaisPreparadas, RegistroFabricas } from './registro-fabricas.js';
 
 type LinhaIntegracao = typeof integracoesLoja.$inferSelect;
 
 /** Evento do outbox que pede ao worker o teste de conexão (só ids e a marca da versão da linha). */
 export const EVENTO_TESTE_SOLICITADO = 'integracao.teste_solicitado';
 
-const CATEGORIA: CategoriaIntegracao = 'pagamento';
-const validarConexao = new ValidacaoZod(conectarIntegracaoSchema);
+const validarConexao = {
+  pagamento: new ValidacaoZod(conectarIntegracaoSchema),
+  frete: new ValidacaoZod(conectarFreteSchema),
+};
 
 const MENSAGENS: Record<IntegracaoConflito['motivo'], string> = {
   conexao_nao_testada: 'Teste a conexão com sucesso antes de ativar.',
+  cotacao_indisponivel: 'Este provedor de frete ainda não pode ser ativado.',
+  reautorizar: 'A autorização não vale mais. Conecte de novo.',
   em_andamento: 'Outra alteração desta integração terminou antes. Recarregue a página.',
 };
 
@@ -50,19 +58,24 @@ const naoEncontrada = () => new NotFoundException({ mensagem: 'Integração não
 
 /**
  * Integrações da loja no painel (etapa 5, fatia 1; decisão 0008): conectar, testar (pela fila),
- * ativar e desativar o provedor de pagamento. Só o dono (`integracoes.gerir`). As credenciais
- * entram cifradas e nunca saem: nem em resposta, nem em evento, nem na auditoria.
+ * ativar e desativar os provedores de pagamento e de frete (fatia 8a; decisão 0009). Só o dono
+ * (`integracoes.gerir`). As credenciais entram cifradas e nunca saem: nem em resposta, nem em evento, nem na auditoria.
  */
 @Injectable()
 export class IntegracoesService {
+  private readonly registros: Readonly<Record<CategoriaIntegracao, RegistroFabricas>>;
+
   constructor(
     private readonly banco: BancoLoja,
     private readonly contexto: ContextoRequisicao,
     private readonly fabricas: FabricasPagamento,
+    private readonly fabricasFrete: FabricasFrete,
     @Inject(COFRE_SEGREDOS) private readonly cofre: CofreSegredos,
     private readonly limites: LimitesService,
     private readonly ausencia: AusenciaIntegracao,
-  ) {}
+  ) {
+    this.registros = { pagamento: fabricas, frete: fabricasFrete };
+  }
 
   async listar(): Promise<ListaIntegracoesResposta> {
     const tenantId = this.contexto.tenantIdObrigatorio();
@@ -76,6 +89,7 @@ export class IntegracoesService {
     return {
       integracoes: linhas.map((linha) => this.paraResposta(linha)),
       provedoresPagamento: this.fabricas.disponiveis(),
+      provedoresFrete: this.fabricasFrete.disponiveis(),
     };
   }
 
@@ -84,42 +98,66 @@ export class IntegracoesService {
    * desativam a integração (precisa testar e ativar de novo). Sem mudança (o falso, que não tem
    * credencial, conectado de novo): devolve o estado, sem escrever.
    */
-  async conectar(provedor: string, corpo: ConectarIntegracaoCorpo): Promise<IntegracaoResposta> {
-    const fabrica = this.fabricas.fabrica(provedor);
+  async conectar(
+    categoria: CategoriaIntegracao,
+    provedor: string,
+    corpo: ConectarIntegracaoCorpo,
+  ): Promise<IntegracaoResposta> {
+    const fabrica = this.registros[categoria].fabrica(provedor);
     if (!fabrica) throw naoEncontrada();
-    const entrada = validarConexao.transform({ provedor, ...corpo });
+    const entrada = validarConexao[categoria].transform({ provedor, ...corpo });
     if (fabrica.ambientePermitido?.(entrada.ambiente) === false) {
       throw new BadRequestException({
         mensagem: 'Este ambiente do provedor não está disponível aqui.',
         motivo: 'ambiente_indisponivel',
       });
     }
-    const tenantId = this.contexto.tenantIdObrigatorio();
-    const dono = { tenantId, categoria: CATEGORIA, provedor: entrada.provedor };
     const credenciais: Readonly<Record<string, unknown>> = entrada.credenciais;
     // Por provedor: o Asaas acrescenta o token do webhook e dá o fim da chave como dica.
     const preparadas =
       Object.keys(credenciais).length === 0
         ? null
         : (fabrica.prepararCredenciais?.(credenciais) ?? { guardar: credenciais, dica: null });
+    return this.gravarConexao(categoria, entrada.provedor, entrada.ambiente, preparadas, null);
+  }
+
+  /**
+   * Tokens de uma autorização (OAuth) concluída: como trocar as credenciais, volta a `nao_testada`
+   * e desativa a integração.
+   */
+  gravarAutorizacao(
+    categoria: CategoriaIntegracao,
+    provedor: string,
+    ambiente: AmbienteIntegracao,
+    credenciais: Readonly<Record<string, unknown>>,
+    expiraEm: Date,
+  ): Promise<IntegracaoResposta> {
+    const preparadas = { guardar: credenciais, dica: null };
+    return this.gravarConexao(categoria, provedor, ambiente, preparadas, expiraEm);
+  }
+
+  private async gravarConexao(
+    categoria: CategoriaIntegracao,
+    provedor: string,
+    ambiente: AmbienteIntegracao,
+    preparadas: CredenciaisPreparadas | null,
+    credencialExpiraEm: Date | null,
+  ): Promise<IntegracaoResposta> {
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const dono = { tenantId, categoria, provedor };
     const cifradas = preparadas ? cifrarCredenciais(this.cofre, dono, preparadas.guardar) : null;
-    const credencialDica = preparadas?.dica ?? null;
 
     try {
       const resposta = await this.banco.transacao(async (tx) => {
-        const atual = await this.travar(tx, tenantId, entrada.provedor);
-        if (
-          atual &&
-          atual.ambiente === entrada.ambiente &&
-          !cifradas &&
-          !atual.credenciaisCifradas
-        ) {
+        const atual = await this.travar(tx, dono);
+        if (atual && atual.ambiente === ambiente && !cifradas && !atual.credenciaisCifradas) {
           return this.paraResposta(atual);
         }
         const valores = {
-          ambiente: entrada.ambiente,
+          ambiente,
           credenciaisCifradas: cifradas,
-          credencialDica,
+          credencialDica: preparadas?.dica ?? null,
+          credencialExpiraEm,
           ativa: false,
           statusConexao: 'nao_testada',
           erroCodigo: null,
@@ -133,16 +171,16 @@ export class IntegracoesService {
               .returning()
           : await tx
               .insert(integracoesLoja)
-              .values({ tenantId, categoria: CATEGORIA, provedor: entrada.provedor, ...valores })
+              .values({ ...dono, ...valores })
               .returning();
         await this.auditar(tx, tenantId, 'integracao.conectada', linha!, {
-          ambiente: entrada.ambiente,
+          ambiente,
           ...(atual?.ativa ? { status_anterior: 'ativa' } : {}),
         });
         return this.paraResposta(linha!);
       });
       // Depois do commit: o webhook do provedor deixa de responder 404 pelo cache negativo.
-      await this.ausencia.limpar(tenantId, entrada.provedor);
+      if (categoria === 'pagamento') await this.ausencia.limpar(tenantId, provedor);
       return resposta;
     } catch (erro) {
       // Primeira conexão do mesmo provedor em duas requisições ao mesmo tempo.
@@ -157,14 +195,16 @@ export class IntegracoesService {
    * na ativa, o status anterior fica até o resultado (não some do checkout por um teste).
    * Teto por loja e provedor antes da transação (429): cada teste é uma chamada ao provedor.
    */
-  async testar(provedor: string): Promise<IntegracaoResposta> {
+  async testar(categoria: CategoriaIntegracao, provedor: string): Promise<IntegracaoResposta> {
     // Provedor que não vale neste ambiente (o falso em produção): como se não existisse.
-    if (!this.fabricas.fabrica(provedor)) throw naoEncontrada();
+    if (!this.registros[categoria].fabrica(provedor)) throw naoEncontrada();
     const tenantId = this.contexto.tenantIdObrigatorio();
-    await this.limites.testeDeIntegracao(tenantId, provedor);
+    await this.limites.testeDeIntegracao(tenantId, categoria, provedor);
     return this.banco.transacao(async (tx) => {
-      const atual = await this.travar(tx, tenantId, provedor);
+      const atual = await this.travar(tx, { tenantId, categoria, provedor });
       if (!atual) throw naoEncontrada();
+      // O token de acesso pode valer mais uns dias: um teste `ok` esconderia o aviso do lojista.
+      if (atual.erroCodigo === 'reautorizar') throw conflito('reautorizar');
       const [linha] = await tx
         .update(integracoesLoja)
         .set(
@@ -195,7 +235,7 @@ export class IntegracoesService {
   }
 
   /** Ativa o provedor (exige o último teste com sucesso) e desativa o anterior, na mesma transação. */
-  async ativar(provedor: string): Promise<IntegracaoResposta> {
+  async ativar(categoria: CategoriaIntegracao, provedor: string): Promise<IntegracaoResposta> {
     const tenantId = this.contexto.tenantIdObrigatorio();
     try {
       return await this.banco.transacao(async (tx) => {
@@ -204,13 +244,17 @@ export class IntegracoesService {
           .select()
           .from(integracoesLoja)
           .where(
-            and(eq(integracoesLoja.tenantId, tenantId), eq(integracoesLoja.categoria, CATEGORIA)),
+            and(eq(integracoesLoja.tenantId, tenantId), eq(integracoesLoja.categoria, categoria)),
           )
           .orderBy(asc(integracoesLoja.id))
           .for('update');
         const alvo = linhas.find((linha) => linha.provedor === provedor);
         // Provedor que não vale neste ambiente (o falso em produção): como se não existisse.
-        if (!alvo || !this.fabricas.fabrica(provedor)) throw naoEncontrada();
+        if (!alvo || !this.registros[categoria].fabrica(provedor)) throw naoEncontrada();
+        // O checkout pararia: o adaptador ainda não cota (até a fatia 8c).
+        if (categoria === 'frete' && !this.fabricasFrete.fabrica(provedor)?.cotacaoDisponivel) {
+          throw conflito('cotacao_indisponivel');
+        }
         if (alvo.ativa) return this.paraResposta(alvo);
         if (alvo.statusConexao !== 'ok') throw conflito('conexao_nao_testada');
 
@@ -220,7 +264,7 @@ export class IntegracoesService {
           .where(
             and(
               eq(integracoesLoja.tenantId, tenantId),
-              eq(integracoesLoja.categoria, CATEGORIA),
+              eq(integracoesLoja.categoria, categoria),
               eq(integracoesLoja.ativa, true),
               ne(integracoesLoja.id, alvo.id),
             ),
@@ -264,7 +308,7 @@ export class IntegracoesService {
     const ordenados: MetodoPagamento[] = METODOS_PAGAMENTO.filter((m) => metodos.includes(m));
     const tenantId = this.contexto.tenantIdObrigatorio();
     return this.banco.transacao(async (tx) => {
-      const atual = await this.travar(tx, tenantId, provedor);
+      const atual = await this.travar(tx, { tenantId, categoria: 'pagamento', provedor });
       if (!atual) throw naoEncontrada();
       if (atual.metodos.join(',') === ordenados.join(',')) return this.paraResposta(atual);
       const [linha] = await tx
@@ -279,11 +323,11 @@ export class IntegracoesService {
     });
   }
 
-  /** Desativa: o checkout passa a responder 409 pagamento_indisponivel. Idempotente. */
-  async desativar(provedor: string): Promise<IntegracaoResposta> {
+  /** Desativa: o checkout passa a responder 409 (pagamento ou frete indisponível). Idempotente. */
+  async desativar(categoria: CategoriaIntegracao, provedor: string): Promise<IntegracaoResposta> {
     const tenantId = this.contexto.tenantIdObrigatorio();
     return this.banco.transacao(async (tx) => {
-      const atual = await this.travar(tx, tenantId, provedor);
+      const atual = await this.travar(tx, { tenantId, categoria, provedor });
       if (!atual) throw naoEncontrada();
       if (!atual.ativa) return this.paraResposta(atual);
       const [linha] = await tx
@@ -298,17 +342,16 @@ export class IntegracoesService {
 
   private async travar(
     tx: Transacao,
-    tenantId: string,
-    provedor: string,
+    alvo: { tenantId: string; categoria: CategoriaIntegracao; provedor: string },
   ): Promise<LinhaIntegracao | undefined> {
     const [linha] = await tx
       .select()
       .from(integracoesLoja)
       .where(
         and(
-          eq(integracoesLoja.tenantId, tenantId),
-          eq(integracoesLoja.categoria, CATEGORIA),
-          eq(integracoesLoja.provedor, provedor),
+          eq(integracoesLoja.tenantId, alvo.tenantId),
+          eq(integracoesLoja.categoria, alvo.categoria),
+          eq(integracoesLoja.provedor, alvo.provedor),
         ),
       )
       .for('update');
@@ -331,20 +374,26 @@ export class IntegracoesService {
   }
 
   private paraResposta(linha: LinhaIntegracao): IntegracaoResposta {
-    return {
-      categoria: linha.categoria as CategoriaIntegracao,
+    const categoria = linha.categoria as CategoriaIntegracao;
+    const comum = {
       provedor: linha.provedor,
       ambiente: linha.ambiente as IntegracaoResposta['ambiente'],
       configurada:
-        linha.credenciaisCifradas !== null || this.fabricas.semCredenciais(linha.provedor),
+        linha.credenciaisCifradas !== null ||
+        this.registros[categoria].semCredenciais(linha.provedor),
       credencialDica: linha.credencialDica,
       ativa: linha.ativa,
-      metodos: linha.metodos as MetodoPagamento[],
-      metodosSuportados: [...this.fabricas.metodosSuportados(linha.provedor)],
       statusConexao: linha.statusConexao as IntegracaoResposta['statusConexao'],
       erroCodigo: linha.erroCodigo,
       testadaEm: linha.testadaEm?.toISOString() ?? null,
       atualizadaEm: linha.updatedAt.toISOString(),
+    };
+    if (categoria === 'frete') return { categoria, ...comum };
+    return {
+      categoria,
+      ...comum,
+      metodos: linha.metodos as MetodoPagamento[],
+      metodosSuportados: [...this.fabricas.metodosSuportados(linha.provedor)],
     };
   }
 }

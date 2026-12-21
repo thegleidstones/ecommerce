@@ -176,6 +176,13 @@
       "when": 1797608075164,
       "tag": "0024_conciliacao",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797879287933,
+      "tag": "0025_frete_base",
+      "breakpoints": true
     }
   ]
 }

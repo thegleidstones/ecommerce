@@ -19,7 +19,7 @@ O dinheiro vai direto para a conta do lojista (ARQUITETURA §8.2): cada loja con
 | Rotas | `GET /painel/integracoes` (lista + `provedoresPagamento` disponíveis), `PUT /painel/integracoes/pagamento/:provedor`, `POST .../:provedor/testar` (202), `POST .../:provedor/ativar`, `POST .../:provedor/desativar`. `Cache-Control: no-store`. Resposta sem segredo: `configurada`, `credencialDica`, status e datas. Provedor fora do contrato: 400; sem integração: 404. | Contrato primeiro (`packages/contratos/src/integracoes`). |
 | Permissão | `integracoes.gerir`, **só o dono** (também para ler o estado). | Define para onde vai o dinheiro da loja. |
 | Auditoria | `integracao.conectada` (com `ambiente`), `.teste_solicitado`, `.testada` (ator sistema, `status_novo` e `motivo`), `.ativada`, `.desativada`. Chaves novas em `CHAVES_PERMITIDAS`: `categoria`, `provedor`, `ambiente`. Conectar o falso de novo sem mudança não escreve nem audita. | Toda escrita auditada, nunca com credencial. |
-| Frete | Continua global (`PROVEDOR_FRETE`) até o Melhor Envio; a tabela aceita a categoria quando ele vier (ampliar o CHECK). | Escopo da fatia. |
+| Frete | Na fatia 1 continuou global (`PROVEDOR_FRETE`). Desde a fatia 8a é a categoria `frete` desta mesma tabela: ver a decisão 0009. | Escopo da fatia. |
 
 ## Riscos aceitos
 

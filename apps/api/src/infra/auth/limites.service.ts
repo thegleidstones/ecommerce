@@ -45,6 +45,8 @@ const DESCONTAR_SE_EXISTE = `if redis.call('exists', KEYS[1]) == 1 then return r
 const MAX_WEBHOOK_POR_LOJA_E_IP = 600;
 /** Testes de conexão por loja e provedor na janela (cada um é uma chamada ao provedor). */
 const MAX_TESTES_INTEGRACAO = 10;
+/** Autorizações (OAuth) de integração por loja e etapa na janela. */
+const MAX_AUTORIZACOES_INTEGRACAO = 10;
 
 /** De onde veio o webhook. */
 export interface OrigemWebhook {
@@ -217,11 +219,24 @@ export class LimitesService {
   }
 
   /**
-   * Pedidos de teste de conexão por loja e provedor (o provedor real tem limite de requisições e o
-   * teste roda numa fila compartilhada). 429 passado o teto.
+   * Pedidos de teste de conexão por loja, categoria e provedor (o provedor real tem limite de
+   * requisições e o teste roda numa fila compartilhada). 429 passado o teto.
    */
-  testeDeIntegracao(tenantId: string, provedor: string): Promise<void> {
-    return this.daLoja(tenantId).porValor('integracao-teste', provedor, MAX_TESTES_INTEGRACAO);
+  testeDeIntegracao(tenantId: string, categoria: string, provedor: string): Promise<void> {
+    return this.daLoja(tenantId).porValor(
+      'integracao-teste',
+      `${categoria}:${provedor}`,
+      MAX_TESTES_INTEGRACAO,
+    );
+  }
+
+  /** Autorização de integração (OAuth): um teto por loja para cada etapa. 429 passado o teto. */
+  autorizacaoDeIntegracao(tenantId: string, etapa: 'autorizar' | 'concluir'): Promise<void> {
+    return this.daLoja(tenantId).porValor(
+      'integracao-autorizacao',
+      etapa,
+      MAX_AUTORIZACOES_INTEGRACAO,
+    );
   }
 
   private readonly global = this.tetos((...partes) => chaveRedisGlobal('limite', ...partes));

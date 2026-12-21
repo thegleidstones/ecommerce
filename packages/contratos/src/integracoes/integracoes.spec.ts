@@ -5,6 +5,11 @@ import {
   conectarIntegracaoCorpoSchema,
   conectarIntegracaoSchema,
   erroCodigoIntegracaoSchema,
+  autorizarFreteSchema,
+  concluirAutorizacaoFreteSchema,
+  conectarFreteSchema,
+  integracaoFreteRespostaSchema,
+  integracaoPagamentoRespostaSchema,
   integracaoRespostaSchema,
 } from './integracoes.js';
 
@@ -61,7 +66,9 @@ describe('conectar integração', () => {
 
 describe('resposta da integração', () => {
   it('não tem campo de credencial', () => {
-    expect(Object.keys(integracaoRespostaSchema.shape)).not.toContain('credenciais');
+    for (const ramo of integracaoRespostaSchema.options) {
+      expect(Object.keys(ramo.shape)).not.toContain('credenciais');
+    }
   });
 
   it('erroCodigo é um código normalizado, nunca texto livre', () => {
@@ -74,7 +81,7 @@ describe('resposta da integração', () => {
     expect(valido('chave invalida')).toBe(false);
     expect(valido('Chave_Invalida')).toBe(false);
     expect(valido('<script>')).toBe(false);
-    expect(integracaoRespostaSchema.shape.erroCodigo.safeParse(null).success).toBe(true);
+    expect(integracaoPagamentoRespostaSchema.shape.erroCodigo.safeParse(null).success).toBe(true);
   });
 });
 
@@ -90,10 +97,11 @@ describe('formas de pagamento da integração', () => {
     ).toBe(false);
   });
 
-  it('a resposta traz os métodos aceitos e os suportados', () => {
-    expect(Object.keys(integracaoRespostaSchema.shape)).toEqual(
+  it('só a resposta de pagamento traz os métodos aceitos e os suportados', () => {
+    expect(Object.keys(integracaoPagamentoRespostaSchema.shape)).toEqual(
       expect.arrayContaining(['metodos', 'metodosSuportados']),
     );
+    expect(Object.keys(integracaoFreteRespostaSchema.shape)).not.toContain('metodos');
   });
 });
 
@@ -102,5 +110,29 @@ describe('checkout sem integração', () => {
     expect(checkoutConflitoSchema.safeParse({ motivo: 'pagamento_indisponivel' }).success).toBe(
       true,
     );
+  });
+});
+
+describe('integração de frete', () => {
+  it('PUT só conecta o falso; o Melhor Envio não aceita credencial digitada', () => {
+    expect(conectarFreteSchema.parse({ provedor: 'falso' }).ambiente).toBe('sandbox');
+    expect(conectarFreteSchema.safeParse({ provedor: 'melhor_envio' }).success).toBe(false);
+    expect(conectarFreteSchema.safeParse({ provedor: 'falso', ambiente: 'producao' }).success).toBe(
+      false,
+    );
+  });
+
+  it('autorizar exige o ambiente; concluir limita o tamanho de code e state', () => {
+    expect(autorizarFreteSchema.safeParse({}).success).toBe(false);
+    const vale = (code: string, state: string) =>
+      concluirAutorizacaoFreteSchema.safeParse({ code, state }).success;
+    expect(vale('c', 's')).toBe(true);
+    expect(vale('', 's')).toBe(false);
+    expect(vale('c'.repeat(4097), 's')).toBe(false);
+    expect(vale('c', 's'.repeat(129))).toBe(false);
+  });
+
+  it('409 frete_indisponivel no checkout', () => {
+    expect(checkoutConflitoSchema.safeParse({ motivo: 'frete_indisponivel' }).success).toBe(true);
   });
 });

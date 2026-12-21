@@ -26,10 +26,9 @@ x-ambiente-api: &ambiente-api
   # loja para a API (obrigatória; gere como as demais em infra/.env).
   DOMINIO_LOJAS: lojas.localhost
   CHAVE_VITRINE: ${CHAVE_VITRINE:?defina CHAVE_VITRINE em infra/.env}
-  # Frete falso (valor fixo), verificador humano falso (sem desafio) e pagamento falso (Pix
-  # fictício, que cada loja liga em Integrações; a semente liga nas lojas de exemplo) até os
-  # adaptadores reais. A produção os recusa sem esta liberação, que só vale para este compose local.
-  PROVEDOR_FRETE: fixo-falso
+  # Verificador humano falso (sem desafio), e frete (valor fixo) e pagamento (Pix fictício) falsos,
+  # que cada loja liga em Integrações; a semente liga nas lojas de exemplo. A produção os recusa sem
+  # esta liberação, que só vale para este compose local.
   # Para o Turnstile (docs/integracoes/turnstile.md), em infra/.env: VERIFICADOR_HUMANO=turnstile e
   # as duas chaves TURNSTILE_*, que só a API recebe.
   VERIFICADOR_HUMANO: ${VERIFICADOR_HUMANO:-falso}
@@ -44,6 +43,14 @@ x-ambiente-api: &ambiente-api
   # Fatia 3c: endereço público da API (URL do webhook criado no Asaas). Aqui, o do proxy local, que
   # o Asaas não alcança: para receber webhooks do sandbox, defina o endereço de um túnel em infra/.env.
   API_URL_PUBLICA: ${API_URL_PUBLICA:-http://api.localhost:8080}
+  # Links de convite e retorno da autorização do Melhor Envio (a renovação, no worker, a informa).
+  PAINEL_URL: http://painel.localhost:${PROXY_PORT:-8080}
+  # Melhor Envio (docs/integracoes/melhor-envio.md), em infra/.env. Sem o id e o segredo, não aparece.
+  MELHOR_ENVIO_CLIENT_ID_SANDBOX: ${MELHOR_ENVIO_CLIENT_ID_SANDBOX:-}
+  MELHOR_ENVIO_CLIENT_SECRET_SANDBOX: ${MELHOR_ENVIO_CLIENT_SECRET_SANDBOX:-}
+  MELHOR_ENVIO_CLIENT_ID_PRODUCAO: ${MELHOR_ENVIO_CLIENT_ID_PRODUCAO:-}
+  MELHOR_ENVIO_CLIENT_SECRET_PRODUCAO: ${MELHOR_ENVIO_CLIENT_SECRET_PRODUCAO:-}
+  MELHOR_ENVIO_CONTATO: ${MELHOR_ENVIO_CONTATO:-}
 
 # Só a API recebe o acesso do papel "plataforma" (módulo Master); o worker não.
 x-ambiente-so-api: &ambiente-so-api
@@ -53,7 +60,6 @@ x-ambiente-so-api: &ambiente-so-api
   # Login do lojista: papel próprio, o único que chega às funções de credencial.
   LOGIN_DATABASE_URL: postgres://login_lojista:${LOGIN_LOJISTA_DB_PASSWORD:-login_lojista_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
   DB_POOL_LOGIN_MAX: '2'
-  PAINEL_URL: http://painel.localhost:${PROXY_PORT:-8080}
   # Desafio anti-robô do checkout: só a API confere (o worker não recebe o segredo).
   TURNSTILE_CHAVE_SITE: ${TURNSTILE_CHAVE_SITE:-}
   TURNSTILE_CHAVE_SECRETA: ${TURNSTILE_CHAVE_SECRETA:-}
@@ -78,6 +84,8 @@ x-ambiente-worker: &ambiente-worker
   EXPIRACAO_INTERVALO_MS: ${EXPIRACAO_INTERVALO_MS:-60000}
   # Conciliação diária com os provedores de pagamento (scheduler cron, uma rodada por dia).
   CONCILIACAO_LIGADA: ${CONCILIACAO_LIGADA:-sim}
+  # Renovação diária dos tokens de frete.
+  RENOVACAO_FRETE_LIGADA: ${RENOVACAO_FRETE_LIGADA:-sim}
 
 x-saude: &saude
   interval: 5s

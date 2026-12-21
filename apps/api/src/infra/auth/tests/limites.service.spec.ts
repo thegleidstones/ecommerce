@@ -188,10 +188,12 @@ describe('tetos do webhook vindo dos IPs do provedor (A1 da 0008)', () => {
 describe('teto do teste de conexão', () => {
   it('10 por loja e provedor; a 11ª é recusada; outra loja segue livre', async () => {
     const [loja, outra] = [randomUUID(), randomUUID()];
-    await vezes(10, () => limites.testeDeIntegracao(loja, 'falso'));
-    await expect(limites.testeDeIntegracao(loja, 'falso')).rejects.toBeInstanceOf(
+    await vezes(10, () => limites.testeDeIntegracao(loja, 'pagamento', 'falso'));
+    await expect(limites.testeDeIntegracao(loja, 'pagamento', 'falso')).rejects.toBeInstanceOf(
       MuitasTentativasException,
     );
-    await expect(limites.testeDeIntegracao(outra, 'falso')).resolves.toBeUndefined();
+    await expect(limites.testeDeIntegracao(outra, 'pagamento', 'falso')).resolves.toBeUndefined();
+    // O falso existe nas duas categorias: cada uma tem o próprio teto.
+    await expect(limites.testeDeIntegracao(loja, 'frete', 'falso')).resolves.toBeUndefined();
   });
 });

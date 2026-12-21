@@ -15,6 +15,13 @@ const CAMPOS_CLIENTE = [
   'clienteNome',
   'clienteTelefone',
   'enderecoEntrega',
+  // Dados de envio da loja (fatia 8a): documento e endereço do lojista.
+  'remetente',
+  'remetenteNome',
+  'remetenteDocumento',
+  'remetenteTelefone',
+  'remetenteEmail',
+  'inscricaoEstadual',
   // Token do desafio anti-robô (vale uma vez, mas nunca vai para o log).
   'verificacaoHumana',
 ];
@@ -28,7 +35,25 @@ const CAMPOS_CREDENCIAIS = [
   'chaveApi',
   'tokenWebhook',
   'access_token',
+  // Melhor Envio (fatia 8a): tokens da loja, código e state da autorização e segredo do aplicativo.
+  'accessToken',
+  'refreshToken',
+  'refresh_token',
+  'clientSecret',
+  'client_secret',
+  'code',
+  'state',
+  'MELHOR_ENVIO_CLIENT_SECRET_SANDBOX',
+  'MELHOR_ENVIO_CLIENT_SECRET_PRODUCAO',
 ];
+
+/** Dentro destes, `code` é o código do erro (ECONNREFUSED, 23505), que o log precisa mostrar. */
+const CAMPOS_ERRO = new Set(['err', 'erro', 'error', 'cause']);
+
+function censurar(valor: unknown, caminho: string[]): unknown {
+  const doErro = caminho.at(-1) === 'code' && CAMPOS_ERRO.has(caminho.at(-2) ?? '');
+  return doErro ? valor : '[oculto]';
+}
 
 /** Logs em JSON na saída padrão, com campos sensíveis ocultos. */
 export function criarLogger(
@@ -70,6 +95,8 @@ export function criarLogger(
         // Cliente do pedido (LGPD): na raiz e até dois níveis de objeto.
         ...CAMPOS_CLIENTE.flatMap((campo) => [campo, `*.${campo}`, `*.*.${campo}`]),
         ...CAMPOS_CREDENCIAIS.flatMap((campo) => [campo, `*.${campo}`, `*.*.${campo}`]),
+        // Com o nome literal, o censor recebe a chave de fora (no curinga ela não vem): ver censurar.
+        ...[...CAMPOS_ERRO].map((campo) => `${campo}.code`),
         '*.DATABASE_URL',
         '*.PLATAFORMA_DATABASE_URL',
         '*.LOGIN_DATABASE_URL',
@@ -91,7 +118,7 @@ export function criarLogger(
         'cabecalhos',
         '*.cabecalhos',
       ],
-      censor: '[oculto]',
+      censor: censurar,
     },
   };
   return destino ? pino(opcoes, destino) : pino(opcoes);

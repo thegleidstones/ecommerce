@@ -3,8 +3,8 @@ import {
   type ConectarIntegracaoCorpo,
   type IntegracaoConflito,
   integracaoConflitoSchema,
-  type IntegracaoResposta,
-  integracaoRespostaSchema,
+  type IntegracaoPagamentoResposta,
+  integracaoPagamentoRespostaSchema,
   type ListaIntegracoesResposta,
   listaIntegracoesRespostaSchema,
   METODOS_PAGAMENTO,
@@ -24,15 +24,25 @@ export function listarIntegracoes(api: ClienteApi): Promise<ListaIntegracoesResp
   return api.requisitar('/painel/integracoes', listaIntegracoesRespostaSchema);
 }
 
+/**
+ * Integrações de pagamento da lista. O mesmo provedor (o falso) existe também no frete, que ainda
+ * não tem tela (fatia 8b): toda busca por provedor parte daqui.
+ */
+export function integracoesDePagamento(
+  lista: ListaIntegracoesResposta,
+): IntegracaoPagamentoResposta[] {
+  return lista.integracoes.filter((i) => i.categoria === 'pagamento');
+}
+
 /** Conecta o provedor ou troca as credenciais (a integração volta a não testada e inativa). */
 export function conectarIntegracao(
   api: ClienteApi,
   provedor: ProvedorPagamentoNome,
   corpo: ConectarIntegracaoCorpo,
-): Promise<IntegracaoResposta> {
+): Promise<IntegracaoPagamentoResposta> {
   return api.requisitar(
     `/painel/integracoes/pagamento/${encodeURIComponent(provedor)}`,
-    integracaoRespostaSchema,
+    integracaoPagamentoRespostaSchema,
     {
       metodo: 'PUT',
       corpo,
@@ -44,27 +54,33 @@ function acao(
   api: ClienteApi,
   provedor: string,
   nome: 'testar' | 'ativar' | 'desativar',
-): Promise<IntegracaoResposta> {
+): Promise<IntegracaoPagamentoResposta> {
   return api.requisitar(
     `/painel/integracoes/pagamento/${encodeURIComponent(provedor)}/${nome}`,
-    integracaoRespostaSchema,
+    integracaoPagamentoRespostaSchema,
     { metodo: 'POST' },
   );
 }
 
 /** 202: o teste roda no worker; o resultado aparece no GET (ver `testeConcluido`). */
-export function testarIntegracao(api: ClienteApi, provedor: string): Promise<IntegracaoResposta> {
+export function testarIntegracao(
+  api: ClienteApi,
+  provedor: string,
+): Promise<IntegracaoPagamentoResposta> {
   return acao(api, provedor, 'testar');
 }
 
-export function ativarIntegracao(api: ClienteApi, provedor: string): Promise<IntegracaoResposta> {
+export function ativarIntegracao(
+  api: ClienteApi,
+  provedor: string,
+): Promise<IntegracaoPagamentoResposta> {
   return acao(api, provedor, 'ativar');
 }
 
 export function desativarIntegracao(
   api: ClienteApi,
   provedor: string,
-): Promise<IntegracaoResposta> {
+): Promise<IntegracaoPagamentoResposta> {
   return acao(api, provedor, 'desativar');
 }
 
@@ -76,10 +92,10 @@ export function alterarMetodos(
   api: ClienteApi,
   provedor: string,
   metodos: readonly MetodoPagamento[],
-): Promise<IntegracaoResposta> {
+): Promise<IntegracaoPagamentoResposta> {
   return api.requisitar(
     `/painel/integracoes/pagamento/${encodeURIComponent(provedor)}/metodos`,
-    integracaoRespostaSchema,
+    integracaoPagamentoRespostaSchema,
     { metodo: 'PUT', corpo: { metodos: [...metodos] } },
   );
 }
@@ -167,7 +183,7 @@ export type SituacaoIntegracao =
  * status anterior até o worker responder.
  */
 export function situacaoIntegracao(
-  integracao: IntegracaoResposta | undefined,
+  integracao: IntegracaoPagamentoResposta | undefined,
   testando = false,
 ): SituacaoIntegracao {
   if (!integracao) return 'desconectada';
@@ -180,8 +196,8 @@ export function situacaoIntegracao(
 
 /** O teste pedido terminou: `testadaEm` mudou desde o pedido. */
 export function testeConcluido(
-  antes: Pick<IntegracaoResposta, 'testadaEm'>,
-  agora: Pick<IntegracaoResposta, 'testadaEm'> | undefined,
+  antes: Pick<IntegracaoPagamentoResposta, 'testadaEm'>,
+  agora: Pick<IntegracaoPagamentoResposta, 'testadaEm'> | undefined,
 ): boolean {
   return agora?.testadaEm != null && agora.testadaEm !== antes.testadaEm;
 }
@@ -207,6 +223,8 @@ export function mensagemErroConexao(codigo: string): string {
 
 const MENSAGENS_CONFLITO: Record<IntegracaoConflito['motivo'], string> = {
   conexao_nao_testada: 'Teste a conexão com sucesso antes de ativar.',
+  cotacao_indisponivel: 'Este provedor de frete ainda não pode ser ativado.',
+  reautorizar: 'A autorização não vale mais. Conecte de novo.',
   em_andamento: 'Outra alteração nas integrações terminou antes. Confira a situação atual.',
 };
 

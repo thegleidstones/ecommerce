@@ -13,3 +13,4 @@ export * from './pedidos/pedidos.js';
 export * from './pedidos/checkout.js';
 export * from './pedidos/painel.js';
 export * from './integracoes/integracoes.js';
+export * from './frete/frete.js';

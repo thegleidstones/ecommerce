@@ -3,12 +3,12 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   checkoutConflitoSchema,
   integracaoConflitoSchema,
-  integracaoRespostaSchema,
+  integracaoPagamentoRespostaSchema,
   listaIntegracoesRespostaSchema,
   pagamentoVitrineRespostaSchema,
   pedidoRespostaSchema,
   produtoPainelRespostaSchema,
-  type IntegracaoResposta,
+  type IntegracaoPagamentoResposta,
 } from '@ecommerce/contratos';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -26,6 +26,7 @@ import { AusenciaIntegracao } from '../../src/modules/integracoes/ausencia-integ
 import { IntegracoesLeitura } from '../../src/modules/integracoes/integracoes.leitura.js';
 import { EVENTO_TESTE_SOLICITADO } from '../../src/modules/integracoes/integracoes.service.js';
 import { TesteConexaoConsumidor } from '../../src/modules/integracoes/teste-conexao.consumidor.js';
+import { FabricasFrete } from '../../src/modules/frete/fabricas-frete.js';
 import { FabricasPagamento } from '../../src/modules/pagamentos/fabricas-pagamento.js';
 import { ResolvedorProvedorPagamento } from '../../src/modules/pagamentos/resolvedor-provedor-pagamento.js';
 import {
@@ -35,6 +36,7 @@ import {
 } from '../../src/modules/pagamentos/provedor-pagamento-falso.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
+import { ligarFreteFalso } from '../apoio/frete.js';
 import { comoVitrine, hostDaLoja, ipAleatorio } from '../apoio/vitrine.js';
 
 // Integrações por loja (etapa 5, fatia 1; decisão 0008). Lojas novas, para não mexer na integração
@@ -110,8 +112,13 @@ function pedir(
   });
 }
 
+const pagamentoNa = (resposta: { json: () => unknown }) =>
+  listaIntegracoesRespostaSchema
+    .parse(resposta.json())
+    .integracoes.find((i) => i.categoria === 'pagamento');
+
 function integracaoDe(resposta: { statusCode: number; body: string; json: () => unknown }) {
-  return integracaoRespostaSchema.parse(resposta.json());
+  return integracaoPagamentoRespostaSchema.parse(resposta.json());
 }
 
 const consultar = <T extends pg.QueryResultRow>(
@@ -147,8 +154,9 @@ const rodarTeste = (tenantId: string, linha: LinhaEvento) => {
   return executarJobDaLoja(contexto, job, job.eventoId, () => consumidor.testar(job));
 };
 
-/** Conecta, testa (pela fila) e ativa o falso. */
-async function ligarFalso(loja: LojaTeste): Promise<IntegracaoResposta> {
+/** Conecta, testa (pela fila) e ativa o pagamento falso; o frete falso, direto no banco. */
+async function ligarFalso(loja: LojaTeste): Promise<IntegracaoPagamentoResposta> {
+  await ligarFreteFalso(poolApp, loja.id);
   expect((await pedir('PUT', FALSO, loja, { payload: {} })).statusCode).toBe(200);
   expect((await pedir('POST', `${FALSO}/testar`, loja)).statusCode).toBe(202);
   const ultimo = (await pedidosDeTeste(loja.id)).at(-1)!;
@@ -169,6 +177,7 @@ beforeAll(async () => {
     contexto,
     app.get(IntegracoesLeitura, { strict: false }),
     app.get(FabricasPagamento, { strict: false }),
+    app.get(FabricasFrete, { strict: false }),
     app.get(AusenciaIntegracao, { strict: false }),
   );
   A = await novaLoja();
@@ -190,6 +199,7 @@ describe('integrações: rotas do painel', () => {
     expect(listaIntegracoesRespostaSchema.parse(resposta.json())).toEqual({
       integracoes: [],
       provedoresPagamento: ['falso', 'asaas'],
+      provedoresFrete: ['falso'],
     });
   });
 
@@ -363,8 +373,7 @@ describe('integrações: rotas do painel', () => {
       const resposta = await pedir('PUT', `${FALSO}/metodos`, loja, { payload });
       expect(resposta.statusCode, JSON.stringify(payload)).toBe(400);
     }
-    const lista = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, loja)).json());
-    expect(lista.integracoes[0]!.metodos).toEqual(['cartao']);
+    expect(pagamentoNa(await pedir('GET', BASE, loja))).toMatchObject({ metodos: ['cartao'] });
 
     const auditoria = await consultar<{ dados: Record<string, unknown> }>(
       loja.id,
@@ -426,12 +435,10 @@ describe('integrações: isolamento entre lojas', () => {
     await ligarFalso(a);
     await ligarFalso(b);
     await pedir('PUT', `${FALSO}/metodos`, a, { payload: { metodos: ['cartao'] } });
-    const daB = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, b)).json());
-    expect(daB.integracoes[0]!.metodos).toEqual(['pix']);
+    expect(pagamentoNa(await pedir('GET', BASE, b))).toMatchObject({ metodos: ['pix'] });
     // Direto no banco, com a loja B na transação, a linha da A não é alterada.
     await consultar(b.id, "update integracoes_loja set metodos = '{pix}'");
-    const daA = listaIntegracoesRespostaSchema.parse((await pedir('GET', BASE, a)).json());
-    expect(daA.integracoes[0]!.metodos).toEqual(['cartao']);
+    expect(pagamentoNa(await pedir('GET', BASE, a))).toMatchObject({ metodos: ['cartao'] });
   });
 
   it('a credencial cifrada da A não decifra na linha da B', async () => {
@@ -563,6 +570,15 @@ describe('integrações: efeito no checkout e no webhook', () => {
     expect((await finalizar(loja)).statusCode).toBe(409);
   });
 
+  it('com pagamento e sem frete ativo, o checkout responde 409 frete_indisponivel', async () => {
+    const loja = await novaLoja();
+    await ligarFalso(loja);
+    await consultar(loja.id, "update integracoes_loja set ativa = false where categoria = 'frete'");
+    const sem = await finalizar(loja);
+    expect(sem.statusCode, sem.body).toBe(409);
+    expect(checkoutConflitoSchema.parse(sem.json()).motivo).toBe('frete_indisponivel');
+  });
+
   it('cartão só quando a integração ativa o aceita (409 metodo_indisponivel); Pix pode ser desligado', async () => {
     const loja = await novaLoja();
     // Sem integração, o motivo continua pagamento_indisponivel.
@@ -649,7 +665,14 @@ describe('integrações: efeito no checkout e no webhook', () => {
       ).json(),
     );
     expect(lista.integracoes).toMatchObject([
-      { provedor: 'falso', ativa: true, statusConexao: 'ok', metodos: ['pix', 'cartao'] },
+      { categoria: 'frete', provedor: 'falso', ativa: true, statusConexao: 'ok' },
+      {
+        categoria: 'pagamento',
+        provedor: 'falso',
+        ativa: true,
+        statusConexao: 'ok',
+        metodos: ['pix', 'cartao'],
+      },
     ]);
   });
 });

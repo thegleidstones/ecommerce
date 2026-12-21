@@ -15,6 +15,8 @@ process.env.OUTBOX_PUBLICADOR = 'desligado';
 process.env.EXPIRACAO_LIGADA = 'nao';
 // E para a conciliação diária: test/pagamentos/conciliacao chama direto.
 process.env.CONCILIACAO_LIGADA = 'nao';
+// E para a renovação dos tokens de frete: test/frete/melhor-envio chama direto.
+process.env.RENOVACAO_FRETE_LIGADA = 'nao';
 // Valores só de teste.
 process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
 process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';

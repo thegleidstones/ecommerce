@@ -26,7 +26,7 @@ describe('resumos do checkout', () => {
 
 describe('frete fixo falso', () => {
   it('devolve o valor configurado', async () => {
-    const frete = new FreteFixoFalso({ FRETE_FIXO_CENTAVOS: 1234 } as never);
+    const frete = new FreteFixoFalso({ NODE_ENV: 'test', FRETE_FIXO_CENTAVOS: 1234 } as never);
     await expect(frete.cotar()).resolves.toMatchObject([{ id: 'fixo', valorCentavos: 1234 }]);
   });
 });

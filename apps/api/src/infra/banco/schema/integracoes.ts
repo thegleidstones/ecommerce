@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  index,
   pgTable,
   text,
   timestamp,
@@ -43,6 +44,11 @@ export const integracoesLoja = pgTable(
     /** Código normalizado da última falha do teste (ErroProvedorPagamento.codigo). */
     erroCodigo: text('erro_codigo'),
     testadaEm: timestamp('testada_em', { withTimezone: true, mode: 'date' }),
+    /**
+     * Vencimento do token guardado (OAuth do frete; fatia 8a). null: credencial sem vencimento. A
+     * renovação diária (integracoes_a_renovar) parte dele.
+     */
+    credencialExpiraEm: timestamp('credencial_expira_em', { withTimezone: true, mode: 'date' }),
     ...marcasDeTempo,
   },
   (t) => [
@@ -50,8 +56,20 @@ export const integracoesLoja = pgTable(
     uniqueIndex('integracoes_loja_ativa_key')
       .on(t.tenantId, t.categoria)
       .where(sql`${t.ativa}`),
-    check('integracoes_loja_categoria_valida', sql`${t.categoria} in ('pagamento')`),
-    check('integracoes_loja_provedor_valido', sql`${t.provedor} in ('falso', 'asaas')`),
+    check('integracoes_loja_categoria_valida', sql`${t.categoria} in ('pagamento', 'frete')`),
+    check(
+      'integracoes_loja_provedor_valido',
+      sql`(${t.categoria} = 'pagamento' and ${t.provedor} in ('falso', 'asaas'))
+        or (${t.categoria} = 'frete' and ${t.provedor} in ('falso', 'melhor_envio'))`,
+    ),
+    check(
+      'integracoes_loja_expiracao_coerente',
+      sql`${t.credencialExpiraEm} is null or ${t.credenciaisCifradas} is not null`,
+    ),
+    // Varredura da renovação, entre lojas: só as que vencem.
+    index('integracoes_loja_renovacao_idx')
+      .on(t.credencialExpiraEm)
+      .where(sql`${t.credencialExpiraEm} is not null`),
     check('integracoes_loja_ambiente_valido', sql`${t.ambiente} in ('sandbox', 'producao')`),
     check(
       'integracoes_loja_status_valido',

@@ -1,4 +1,4 @@
-import type { IntegracaoResposta } from '@ecommerce/contratos';
+import type { IntegracaoPagamentoResposta } from '@ecommerce/contratos';
 import { describe, expect, it, vi } from 'vitest';
 import { criarClienteApi } from './api';
 import {
@@ -6,6 +6,7 @@ import {
   ativarIntegracao,
   conectarIntegracao,
   desativarIntegracao,
+  integracoesDePagamento,
   listarIntegracoes,
   mensagemConflitoIntegracao,
   mensagemErroConexao,
@@ -17,7 +18,7 @@ import {
   testeConcluido,
 } from './integracoes';
 
-const INTEGRACAO: IntegracaoResposta = {
+const INTEGRACAO: IntegracaoPagamentoResposta = {
   categoria: 'pagamento',
   provedor: 'falso',
   ambiente: 'sandbox',
@@ -53,7 +54,11 @@ function clienteFalso(corpo: unknown) {
 
 describe('chamadas', () => {
   it('lista as integrações e os provedores disponíveis', async () => {
-    const lista = { integracoes: [INTEGRACAO], provedoresPagamento: ['falso'] };
+    const lista = {
+      integracoes: [INTEGRACAO],
+      provedoresPagamento: ['falso'],
+      provedoresFrete: [],
+    };
     const { api, chamadas } = clienteFalso(lista);
     expect(await listarIntegracoes(api)).toEqual(lista);
     expect(chamadas).toEqual([{ metodo: 'GET', caminho: '/painel/integracoes', corpo: undefined }]);
@@ -104,8 +109,21 @@ describe('chamadas', () => {
   });
 });
 
+describe('integracoesDePagamento', () => {
+  it('com o falso nas duas categorias, devolve só o de pagamento', () => {
+    const frete = { ...INTEGRACAO, categoria: 'frete' as const, ativa: true };
+    expect(
+      integracoesDePagamento({
+        integracoes: [frete, INTEGRACAO],
+        provedoresPagamento: ['falso'],
+        provedoresFrete: ['falso'],
+      }),
+    ).toEqual([INTEGRACAO]);
+  });
+});
+
 describe('situacaoIntegracao', () => {
-  const com = (parcial: Partial<IntegracaoResposta>) => ({ ...INTEGRACAO, ...parcial });
+  const com = (parcial: Partial<IntegracaoPagamentoResposta>) => ({ ...INTEGRACAO, ...parcial });
 
   it.each([
     ['desconectada', undefined, false],

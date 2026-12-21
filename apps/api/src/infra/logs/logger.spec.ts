@@ -77,6 +77,35 @@ describe('logger', () => {
     }
   });
 
+  it('oculta tokens, código, state e segredos do Melhor Envio, e o remetente', () => {
+    const { linhas, logger } = capturar();
+    logger.info({
+      code: 'oculto-1',
+      corpo: { code: 'oculto-2', state: 'oculto-3', refresh_token: 'oculto-4' },
+      credenciais: { accessToken: 'oculto-5' },
+      tokens: { accessToken: 'oculto-6', refreshToken: 'oculto-7' },
+      aplicativo: { clientSecret: 'oculto-8', client_secret: 'oculto-9' },
+      config: { MELHOR_ENVIO_CLIENT_SECRET_PRODUCAO: 'oculto-10' },
+      dados: { remetente: { documento: 'oculto-11' } },
+      linha: {
+        remetenteNome: 'oculto-12',
+        remetenteDocumento: 'oculto-13',
+        remetenteTelefone: 'oculto-14',
+        remetenteEmail: 'oculto-15',
+        inscricaoEstadual: 'oculto-16',
+      },
+    });
+    expect(JSON.stringify(linhas[0])).not.toContain('oculto-');
+  });
+
+  it('o código de um erro continua visível', () => {
+    const { linhas, logger } = capturar();
+    logger.info({ err: Object.assign(new Error('falhou'), { code: 'ECONNREFUSED' }) });
+    logger.info({ dados: { err: { code: 'ETIMEDOUT' } } });
+    expect(linhas[0]).toMatchObject({ err: { code: 'ECONNREFUSED' } });
+    expect(linhas[1]).toMatchObject({ dados: { err: { code: 'ETIMEDOUT' } } });
+  });
+
   it('oculta a chave secreta do Turnstile', () => {
     const { linhas, logger } = capturar();
     logger.info({

@@ -1,4 +1,5 @@
 import type { MetodoPagamento } from '@ecommerce/contratos';
+import { ErroProvedorIntegracao } from '../integracoes/erro-provedor.js';
 
 /*
  * Interface comum dos provedores de pagamento (fatia 4a; skill novo-adaptador-integracao). Toda
@@ -155,18 +156,10 @@ export interface ProvedorPagamento {
   listarCobrancas(consulta: ConsultaListagemCobrancas): Promise<PaginaCobrancas>;
 }
 
-/**
- * Erro normalizado de qualquer provedor. A mensagem é em português e nunca traz dado pessoal nem
- * resposta crua do provedor. `repetivel=false`: tentar de novo não muda nada (vai para a fila de
- * problemas).
- */
-export class ErroProvedorPagamento extends Error {
-  constructor(
-    readonly codigo: string,
-    mensagem: string,
-    readonly repetivel: boolean,
-  ) {
-    super(mensagem);
+/** Erro normalizado de um provedor de pagamento (ver ErroProvedorIntegracao). */
+export class ErroProvedorPagamento extends ErroProvedorIntegracao {
+  constructor(codigo: string, mensagem: string, repetivel: boolean) {
+    super(codigo, mensagem, repetivel);
     this.name = 'ErroProvedorPagamento';
   }
 }
