@@ -15,6 +15,7 @@ import { Aviso, Carregando } from '../../componentes/aviso';
 import { Botao } from '../../componentes/botao';
 import { Campo } from '../../componentes/campo';
 import { api, ErroApi, guardarLojaEscolhida, mensagemDeErro } from '../../lib/api';
+import { guardarDestino, lerDestino, lojaDoLink } from '../../lib/destino';
 import { AVISOS_DE_SENHA } from '../../lib/senha';
 import { buscarSessao, sair } from '../../lib/sessao';
 import { ROTULO_PAPEL, ROTULO_STATUS_LOJA } from '../../lib/textos';
@@ -38,10 +39,19 @@ export function Entrar() {
   });
   const { errors, isSubmitting } = formulario.formState;
 
+  /** Abre a loja na página de onde a pessoa veio, ou nos produtos. */
+  function abrir(lojaId: string) {
+    const destino = lerDestino();
+    guardarDestino(null);
+    guardarLojaEscolhida(lojaId);
+    router.replace(destino);
+  }
+
   function seguir(sessao: SessaoLojistaResposta) {
-    if (sessao.lojas.length === 1) {
-      guardarLojaEscolhida(sessao.lojas[0]!.id);
-      router.replace('/produtos');
+    const { lojas } = sessao;
+    const loja = lojaDoLink(lerDestino(), lojas) ?? (lojas.length === 1 ? lojas[0] : undefined);
+    if (loja) {
+      abrir(loja.id);
       return;
     }
     setEtapa({ tipo: 'escolher', sessao });
@@ -68,7 +78,7 @@ export function Entrar() {
     return () => {
       ativo = false;
     };
-    // Só na montagem: `seguir` usa apenas o router.
+    // Só na montagem: `seguir` usa apenas o router e o sessionStorage.
   }, []);
 
   useEffect(() => {
@@ -118,10 +128,7 @@ export function Entrar() {
                 <Botao
                   className="largura-total"
                   style={{ width: '100%', justifyContent: 'space-between' }}
-                  onClick={() => {
-                    guardarLojaEscolhida(loja.id);
-                    router.push('/produtos');
-                  }}
+                  onClick={() => abrir(loja.id)}
                 >
                   <span>{loja.nome}</span>
                   <span className="etiqueta">

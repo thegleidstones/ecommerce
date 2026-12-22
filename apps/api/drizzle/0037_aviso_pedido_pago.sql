@@ -1,0 +1,1 @@
+ALTER TABLE "membros_loja" ADD COLUMN "avisar_pedido_pago" boolean DEFAULT true NOT NULL;

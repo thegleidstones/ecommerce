@@ -46,7 +46,7 @@ export function avisoDoEvento({
 }
 
 /**
- * Enfileira os avisos da loja (etapa 6, fatias 4a e 4b): um job por membro que pode recebê-los, só com
+ * Enfileira os avisos da loja (etapa 6, fatias 4a a 4c): um job por membro que pode recebê-los, só com
  * ids. Assim ninguém vê o endereço dos outros, e a falha de um não repete o envio aos demais. A loja
  * vem do contexto do job, nunca dos dados.
  */
@@ -67,12 +67,18 @@ export class EmailAvisoConsumidor implements ConsumidorEvento {
     const tenantId = this.contexto.tenantIdObrigatorio();
     const membros = await this.banco.transacao((tx) =>
       tx
-        .select({ usuarioId: membrosLoja.usuarioId, papel: membrosLoja.papel })
+        .select({
+          usuarioId: membrosLoja.usuarioId,
+          papel: membrosLoja.papel,
+          avisarPedidoPago: membrosLoja.avisarPedidoPago,
+        })
         .from(membrosLoja)
         .where(eq(membrosLoja.tenantId, tenantId)),
     );
-    for (const { usuarioId, papel } of membros) {
+    for (const { usuarioId, papel, avisarPedidoPago } of membros) {
       if (!lojistaPode(papel, 'avisos.receber')) continue;
+      // O único que dá para desligar: os avisos de problema sempre saem.
+      if (aviso === 'pedido_pago' && !avisarPedidoPago) continue;
       const dados: DadosJobEmailAviso = {
         tenantId,
         eventoId: evento.eventoId,

@@ -20,7 +20,7 @@ import { naLoja } from '../apoio/banco.js';
 import { CHAVE_RESEND_FALSA, type EmailRecebido, ResendFalso } from '../apoio/resend-falso.js';
 import { mudarComoDono } from '../apoio/senha.js';
 
-// Avisos ao dono e ao gerente (etapa 6, fatias 4a e 4b): o worker inteiro, com o Resend falso.
+// Avisos ao dono e ao gerente (etapa 6, fatias 4a a 4c): o worker inteiro, com o Resend falso.
 const COMPRADOR = {
   nome: 'Nome Sigiloso',
   email: 'comprador@sigiloso.exemplo',
@@ -344,6 +344,28 @@ describe('avisos ao lojista: do evento ao envio', () => {
       expect(subject).toBe('Melhor Envio desconectado na Loja & Avisos');
       expect(text).toContain(`http://painel.teste/integracoes?loja=${loja.id}`);
     }
+  });
+
+  it('quem desligou o pedido pago não o recebe, mas recebe os de problema', async () => {
+    const [loja, outra] = [await criarLoja(), await criarLoja()];
+    await mudar(
+      loja,
+      'update membros_loja set avisar_pedido_pago = false where usuario_id = $1',
+      loja.dono.id,
+    );
+    const pedido = await criarPedido(loja, 'pedido_pago');
+    await publicar(loja, { tipo: 'pedido.pago', agregadoId: pedido.id });
+    expect(destinos(avisos())).toEqual([loja.gerente.email]);
+
+    resend.limpar();
+    const { alvoId } = await criarPedido(loja, 'contestacao_aberta');
+    await publicar(loja, { tipo: 'pagamento.contestado', agregadoId: alvoId });
+    expect(destinos(avisos())).toEqual(donoEGerente(loja));
+
+    resend.limpar();
+    const daOutra = await criarPedido(outra, 'pedido_pago');
+    await publicar(outra, { tipo: 'pedido.pago', agregadoId: daOutra.id });
+    expect(destinos(avisos())).toEqual(donoEGerente(outra));
   });
 
   it('estorno pedido pelo painel não gera aviso', async () => {

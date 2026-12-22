@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c, 3a, 3b, 4a e 4b em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md`, `etapa-6-fatia-3a-convite-dono.md`, `etapa-6-fatia-3b-senha.md` e `etapa-6-fatia-4-avisos-lojista.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido e concluído** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c, 3a, 3b, 4a, 4b e 4c em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md`, `etapa-6-fatia-3a-convite-dono.md`, `etapa-6-fatia-3b-senha.md` e `etapa-6-fatia-4-avisos-lojista.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -104,7 +104,7 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 ## Fatia 4a: avisos de pagamento ao lojista
 
-**Decidido com o usuário em 22/12/2026:** dono e gerente recebem todos os avisos. "Pedido pago" vem ligado e cada pessoa poderá desligar o seu (fatia 4c); os avisos de problema sempre saem.
+**Decidido com o usuário em 22/12/2026:** dono e gerente recebem todos os avisos. "Pedido pago" vem ligado e cada pessoa pode desligar o seu (fatia 4c); os avisos de problema sempre saem.
 
 | Aviso | Evento | Sai se |
 |---|---|---|
@@ -123,7 +123,7 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Não repetir | Sem tabela. `Idempotency-Key`: id do evento e id da pessoa. | Igual ao convite e à senha. |
 | Remetente | A plataforma, sem `Reply-To` (`EnvioPlataforma`). O nome da loja vai no assunto e no corpo. | Quem recebe pode ter várias lojas. |
 | Conteúdo | Número do pedido, valor, o que houve, o que fazer e um botão. Nada do comprador. O texto é o mesmo para os dois papéis e diz quando só o dono resolve. | Regra da fatia 1. |
-| Link | `/pedidos/detalhe?id=<pedido>&loja=<loja>`. | O painel passa a ler `loja` na 4c. Até lá, numa aba nova, quem tem várias lojas cai na escolha. |
+| Link | `/pedidos/detalhe?id=<pedido>&loja=<loja>`. | O painel lê `loja` desde a 4c: numa aba nova, ele não sabe qual loja abrir. |
 
 ## Fatia 4b: avisos de devolução, etiqueta, entrega e frete
 
@@ -142,8 +142,22 @@ Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eve
 | Motivo da falha | O e-mail não traz: manda ver na página do pedido. | O que fazer depende do código e das outras etiquetas, regra que já está no painel. |
 | Link do frete | `/integracoes?loja=<loja>`. O texto diz que só o dono resolve e que é preciso conectar, testar e ativar (reconectar desativa o frete). | O aviso é da loja, não de um pedido. |
 
+## Fatia 4c: desligar o pedido pago e abrir a loja certa
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Preferência | Coluna `avisar_pedido_pago` em `membros_loja` (migração `0037_aviso_pedido_pago`), ligada por padrão. Vale para a pessoa naquela loja. | A tabela já tem RLS e uma linha por pessoa e loja. |
+| Rotas | `GET` e `PUT /painel/conta/avisos`, com `avisos.receber`. A pessoa e a loja vêm do contexto, nunca do corpo. Sem auditoria. | É preferência pessoal. |
+| Envio | O consumidor não enfileira `pedido_pago` para quem desligou. Os avisos de problema sempre saem. | Eles têm prazo ou custam dinheiro. |
+| Tela | "Avisos por e-mail" em Minha conta, só para dono e gerente, com o nome da loja. | A escolha vale para a loja aberta. |
+| Loja do link | `?loja=` escolhe a loja em qualquer tela do painel, à frente da escolhida antes na aba, só se a pessoa tiver acesso a ela. Senão, é ignorado. | A API confere de novo. |
+| Volta após entrar | Sem sessão ou sem loja escolhida, a página atual (sem o fragmento, onde vão os tokens) fica no `sessionStorage` e abre depois do login. "Sair" e "Trocar loja" limpam. Só caminhos do próprio painel. | O link do e-mail leva ao pedido, não aos produtos. |
+| Voltar do navegador | Uma tela restaurada da memória do navegador recarrega. | Ela mostraria uma loja com outra já escolhida na aba, e o que se salvasse iria para a outra. |
+
 ## Consequências e limites conhecidos
 
+- **Aviso já na fila (4c):** quem desliga o pedido pago ainda pode receber os que já estavam na fila, até 12 h depois da venda.
+- **Deploy da 4c:** migração, depois todos os workers, depois a API e o painel. O worker novo lê a coluna: sem a migração, nenhum aviso sai.
 - **Data do fato (4b):** devolução, etiqueta e não entrega usam o `updated_at` da linha, que outras gravações também mudam (o rastreio diário, por exemplo). Um job parado por mais de 12 h pode sair atrasado, mas só se a condição ainda valer.
 - **Frete desativado (4b):** o aviso de Melhor Envio desconectado sai também se a loja o desativou sem desconectar. A conexão ainda serve ao rastreio dos envios já postados.
 - **Segundo volume não entregue (4b):** o aviso é um por envio, mesmo que outro volume falhe dias depois.
@@ -187,9 +201,7 @@ Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eve
 
 ## Próximas fatias
 
-| Fatia | Conteúdo |
-|---|---|
-| 4c | Desligar o aviso de pedido pago e abrir o link do e-mail na loja certa |
+Nenhuma: a etapa 6 do e-mail transacional termina na 4c. O próximo item do roteiro (`docs/planos/etapa-5-pagamentos-frete-fiscal.md`) é cancelar pedido pago.
 
 ## Dúvidas para o jurídico
 

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { marcasDeTempo } from './colunas.js';
 import { tenants } from './tenants.js';
 import { usuariosLojista } from './usuarios-lojista.js';
@@ -16,6 +16,8 @@ export const membrosLoja = pgTable(
       .notNull()
       .references(() => usuariosLojista.id),
     papel: text('papel', { enum: ['dono', 'gerente', 'operador', 'somente_leitura'] }).notNull(),
+    /** Preferência da pessoa nesta loja: receber o aviso de pedido pago (etapa 6, fatia 4c). */
+    avisarPedidoPago: boolean('avisar_pedido_pago').notNull().default(true),
     ...marcasDeTempo,
   },
   (t) => [

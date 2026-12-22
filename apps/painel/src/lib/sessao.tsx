@@ -11,10 +11,13 @@ import {
   api,
   ErroApi,
   guardarLojaEscolhida,
+  iniciarSaida,
   irParaEntrar,
   lerLojaEscolhida,
   mensagemDeErro,
+  pedirEntrada,
 } from './api';
+import { lojaDoLink } from './destino';
 
 export type LojaDaSessao = SessaoLojistaResposta['lojas'][number];
 
@@ -41,11 +44,11 @@ export function buscarSessao(semRedirecionar = false): Promise<SessaoLojistaResp
 }
 
 export async function sair(consulta = ''): Promise<void> {
+  iniciarSaida();
   // Mesmo sem conseguir avisar a API, a tela sai (o cookie expira sozinho).
   await api
     .executar('/painel/auth/sair', { metodo: 'POST', semRedirecionar: true })
     .catch(() => undefined);
-  guardarLojaEscolhida(null);
   irParaEntrar(consulta);
 }
 
@@ -72,15 +75,17 @@ export function ProvedorSessao({
     buscarSessao()
       .then((dados) => {
         if (!ativo) return;
-        let loja = dados.lojas.find((l) => l.id === lerLojaEscolhida());
-        if (!loja && dados.lojas.length === 1) {
-          loja = dados.lojas[0];
-          guardarLojaEscolhida(loja!.id);
-        }
+        const { lojas } = dados;
+        // O link de um e-mail diz a loja, e ela vale mais que a escolhida antes nesta aba.
+        const loja =
+          lojaDoLink(window.location.search, lojas) ??
+          lojas.find((l) => l.id === lerLojaEscolhida()) ??
+          (lojas.length === 1 ? lojas[0] : undefined);
         if (!loja) {
-          irParaEntrar();
+          pedirEntrada();
           return;
         }
+        guardarLojaEscolhida(loja.id);
         setEstado({ tipo: 'pronta', dados, loja });
       })
       .catch((erro: unknown) => {
@@ -94,10 +99,17 @@ export function ProvedorSessao({
     };
   }, []);
 
-  const trocarLoja = useCallback(() => {
-    guardarLojaEscolhida(null);
-    irParaEntrar();
+  // Voltar do navegador pode restaurar a tela de uma loja com outra já escolhida nesta aba, e o que
+  // se salvasse iria para a outra: recarregar concilia as duas.
+  useEffect(() => {
+    const aoMostrar = (evento: PageTransitionEvent) => {
+      if (evento.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', aoMostrar);
+    return () => window.removeEventListener('pageshow', aoMostrar);
   }, []);
+
+  const trocarLoja = useCallback(() => irParaEntrar(), []);
 
   if (estado.tipo === 'carregando') return carregando;
   if (estado.tipo === 'erro') {

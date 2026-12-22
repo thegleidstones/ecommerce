@@ -43,7 +43,7 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * O operador só vê o envio no detalhe do pedido (`pedidos.ler`).
  * `loja.editar`: alterar o e-mail de contato público da loja (etapa 6, fatia 2b). Dono e gerente.
  * `avisos.receber`: receber por e-mail os avisos da loja, como pedido pago e contestação (etapa 6,
- * fatia 4a). Dono e gerente.
+ * fatia 4a) e escolher os que dá para desligar (fatia 4c). Dono e gerente.
  */
 export const permissoesLojista = [
   'loja.ler',

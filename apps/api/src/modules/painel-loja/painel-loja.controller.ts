@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Put } from '@nestjs/common';
 import {
+  type AvisosConta,
+  avisosContaSchema,
   type ContatoLoja,
   contatoLojaSchema,
   type ListaAuditoriaResposta,
@@ -8,6 +10,7 @@ import {
 } from '@ecommerce/contratos';
 import { AcessoLojista } from '../../infra/auth/decoradores.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
+import { AvisosContaService } from './avisos-conta.service.js';
 import { ContatoLojaService } from './contato-loja.service.js';
 import { PainelLojaService } from './painel-loja.service.js';
 
@@ -17,6 +20,7 @@ export class PainelLojaController {
   constructor(
     private readonly painel: PainelLojaService,
     private readonly contatoLoja: ContatoLojaService,
+    private readonly avisosConta: AvisosContaService,
   ) {}
 
   @Get('loja')
@@ -40,6 +44,22 @@ export class PainelLojaController {
     @Body(new ValidacaoZod(contatoLojaSchema)) corpo: ContatoLoja,
   ): Promise<ContatoLoja> {
     return this.contatoLoja.salvar(corpo);
+  }
+
+  @Get('conta/avisos')
+  @AcessoLojista('avisos.receber')
+  @Header('Cache-Control', 'no-store')
+  avisos(): Promise<AvisosConta> {
+    return this.avisosConta.ler();
+  }
+
+  @Put('conta/avisos')
+  @AcessoLojista('avisos.receber')
+  @Header('Cache-Control', 'no-store')
+  salvarAvisos(
+    @Body(new ValidacaoZod(avisosContaSchema)) corpo: AvisosConta,
+  ): Promise<AvisosConta> {
+    return this.avisosConta.salvar(corpo);
   }
 
   @Get('auditoria')

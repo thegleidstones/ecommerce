@@ -260,6 +260,13 @@
       "when": 1797943734710,
       "tag": "0036_membro_para_aviso",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797947905514,
+      "tag": "0037_aviso_pedido_pago",
+      "breakpoints": true
     }
   ]
 }

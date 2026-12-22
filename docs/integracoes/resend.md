@@ -1,6 +1,6 @@
 # Resend (e-mail transacional)
 
-Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c, convite do dono na 3a, senha do lojista na 3b, avisos ao lojista na 4a e na 4b). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
+Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c, convite do dono na 3a, senha do lojista na 3b, avisos ao lojista na 4a, na 4b e na 4c). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
 
 ## Como funciona
 1. Um dos eventos abaixo chega ao consumidor `email-pedido`, que põe um job na fila `emails` só com ids.
@@ -19,7 +19,7 @@ O **convite do dono** (`convite.criado`, fatia 3a) usa a mesma fila, com o consu
 
 Os e-mails de **senha do lojista** (fatia 3b) seguem o mesmo caminho, com o consumidor `email-senha`: o link para redefinir (`senha.redefinicao_solicitada`), enquanto estiver aberto e no prazo de 1 hora, e o aviso de senha alterada (`senha.alterada`), até 12 h depois da troca. A `Idempotency-Key` é o id do link no primeiro e o do evento no segundo.
 
-Os **avisos ao lojista** (fatias 4a e 4b) usam o consumidor `email-aviso`: pedido pago, pagamento a devolver, contestação aberta ou encerrada, estorno feito no provedor, devolução que falhou, etiqueta com falha, pedido não entregue e Melhor Envio desconectado. Vai um e-mail para cada dono e gerente com senha criada, se o fato ainda vale e tem até 12 h. A `Idempotency-Key` é `<evento>_<pessoa>`. Também saem sem `tags` e sem `reply_to`, com o desfecho só no log.
+Os **avisos ao lojista** (fatias 4a a 4c) usam o consumidor `email-aviso`: pedido pago, pagamento a devolver, contestação aberta ou encerrada, estorno feito no provedor, devolução que falhou, etiqueta com falha, pedido não entregue e Melhor Envio desconectado. Vai um e-mail para cada dono e gerente com senha criada, se o fato ainda vale e tem até 12 h. O de pedido pago não vai para quem o desligou em Minha conta. A `Idempotency-Key` é `<evento>_<pessoa>`. Também saem sem `tags` e sem `reply_to`, com o desfecho só no log.
 
 | Resposta do Resend | Tratamento |
 |---|---|

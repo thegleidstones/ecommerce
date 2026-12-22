@@ -5,10 +5,14 @@ import { Aviso } from '../../../componentes/aviso';
 import { FormularioSenha } from '../../../componentes/formulario-senha';
 import { api } from '../../../lib/api';
 import { useSessao } from '../../../lib/sessao';
+import { SecaoAvisos } from './secao-avisos';
 
-/** Minha conta (etapa 6, fatia 3b): dados de quem entrou e troca de senha, para todos os papéis. */
+/**
+ * Minha conta: dados de quem entrou e troca de senha, para todos os papéis (etapa 6, fatia 3b), e os
+ * avisos por e-mail, para quem os recebe (fatia 4c).
+ */
 export function Conta() {
-  const { usuario } = useSessao();
+  const { usuario, pode } = useSessao();
   const [trocas, setTrocas] = useState(0);
   const resultado = useRef<HTMLDivElement>(null);
 
@@ -30,6 +34,7 @@ export function Conta() {
           {usuario.email}
         </p>
       </section>
+      {pode('avisos.receber') ? <SecaoAvisos /> : null}
       <section className="secao" aria-labelledby="titulo-senha">
         <h2 id="titulo-senha">Trocar a senha</h2>
         {trocas > 0 ? (
