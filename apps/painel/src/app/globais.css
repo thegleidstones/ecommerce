@@ -139,6 +139,7 @@ img {
 
 .topo-linha {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--espaco-2);
@@ -147,7 +148,9 @@ img {
   margin: 0 auto;
 }
 
+/* Sem espaço para o nome (celular, com "Trocar loja"), as ações vão para a linha de baixo. */
 .topo-loja {
+  flex: 1 1 7rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -156,6 +159,7 @@ img {
 
 .topo-acoes {
   display: flex;
+  margin-left: auto;
   gap: var(--espaco-2);
   flex-shrink: 0;
 }

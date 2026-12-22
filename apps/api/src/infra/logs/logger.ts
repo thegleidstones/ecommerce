@@ -99,7 +99,11 @@ export function criarLogger(
         // Token do webhook do Asaas (fatia 3c), já oculto desde a 3b.
         'req.headers["asaas-access-token"]',
         'res.headers["set-cookie"]',
-        '*.senha',
+        ...['senha', 'senhaAtual', 'senhaNova', 'hashSenha', 'hash_senha'].flatMap((campo) => [
+          campo,
+          `*.${campo}`,
+          `*.*.${campo}`,
+        ]),
         '*.password',
         '*.token',
         '*.segredo',

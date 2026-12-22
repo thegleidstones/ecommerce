@@ -98,6 +98,19 @@ export class CredenciaisLojista {
     return rows[0]?.usuario ?? null;
   }
 
+  /** Troca a senha se o hash ainda é o que foi conferido. False: ela mudou no meio do caminho. */
+  async trocarSenha(
+    { usuarioId, hashSenha }: CredencialLojista,
+    hashNovo: string,
+    origem: Origem,
+  ): Promise<boolean> {
+    const { rows } = await this.pool.query<{ trocou: boolean }>(
+      'select trocar_senha_lojista($1, $2, $3, $4, $5) as trocou',
+      [usuarioId, hashSenha, hashNovo, origem.requestId, origem.ip],
+    );
+    return rows[0]?.trocou === true;
+  }
+
   async registrar(
     usuarioId: string,
     acao: 'auth.entrou' | 'auth.falhou' | 'auth.saiu',

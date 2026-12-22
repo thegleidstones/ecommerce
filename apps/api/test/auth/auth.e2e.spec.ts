@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { SessoesService } from '../../src/infra/auth/sessoes.service.js';
 import { gerarHashSenha } from '../../src/infra/auth/senhas.js';
 import { tokenDaRedefinicao, tokenDoConvite } from '../../src/infra/auth/token-link.js';
+import { CredenciaisLojista } from '../../src/infra/banco/credenciais-lojista.service.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { criarApp, ORIGEM_MASTER, ORIGEM_PAINEL } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
@@ -325,7 +326,7 @@ describe('convite do dono', () => {
   });
 });
 
-describe('redefinir a senha pelo link', () => {
+describe('redefinir e trocar a senha', () => {
   const PRIMEIRA = 'blusa-de-linho-azul';
   const NOVA = 'saia-midi-estampada';
 
@@ -467,6 +468,100 @@ describe('redefinir a senha pelo link', () => {
     }
   });
 
+  const trocar = (cookie: string, senhaAtual: string, senhaNova = NOVA) =>
+    post('/painel/auth/trocar-senha', { senhaAtual, senhaNova }, cookie, ORIGEM_PAINEL);
+
+  it('troca logado: renova esta sessão, derruba as outras e invalida os links abertos', async () => {
+    const { loja, email } = await donoComSenha();
+    const [aqui, outro] = [
+      await entrarLojista(email, PRIMEIRA),
+      await entrarLojista(email, PRIMEIRA),
+    ];
+    await pedir(email);
+    const resposta = await trocar(aqui, PRIMEIRA);
+    expect([resposta.statusCode, resposta.body]).toEqual([204, '']);
+    const novo = cookieDe(resposta, '__Host-sessao_lojista');
+    expect(resposta.cookies[0]).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Strict' });
+    expect((await get('/painel/auth/sessao', novo)).statusCode).toBe(200);
+    for (const antigo of [aqui, outro]) {
+      expect((await get('/painel/auth/sessao', antigo)).statusCode).toBe(401);
+    }
+    const [token] = await tokens(loja);
+    expect((await redefinir(token!, 'casaco-de-la-verde')).statusCode).toBe(400);
+    expect((await entrar(email, PRIMEIRA)).statusCode).toBe(401);
+    expect((await entrar(email, NOVA)).statusCode).toBe(200);
+    expect(await eventosDeSenha(poolPlataforma, loja, 'senha.alterada')).toHaveLength(1);
+  });
+
+  it('troca logado: senha atual errada é 400 no campo e entra no atraso do login', async () => {
+    const { loja, email } = await donoComSenha();
+    const cookie = await entrarLojista(email, PRIMEIRA);
+    for (let i = 0; i < 5; i++) {
+      const errada = await trocar(cookie, 'senha-errada-qualquer');
+      expect(errada.statusCode).toBe(400);
+      expect(errada.json()).toMatchObject({ problemas: [{ campo: 'senhaAtual' }] });
+      expect(errada.cookies).toEqual([]);
+    }
+    expect((await trocar(cookie, PRIMEIRA)).statusCode).toBe(429);
+    expect((await get('/painel/auth/sessao', cookie)).statusCode).toBe(200);
+    expect(await eventosDeSenha(poolPlataforma, loja, 'senha.alterada')).toEqual([]);
+  });
+
+  it('troca logado: sem sessão é 401; senha igual à atual ou fraca é 400', async () => {
+    const { email } = await donoComSenha();
+    const cookie = await entrarLojista(email, PRIMEIRA);
+    expect((await trocar('', PRIMEIRA)).statusCode).toBe(401);
+    for (const nova of [PRIMEIRA, 'curta']) {
+      const recusada = await trocar(cookie, PRIMEIRA, nova);
+      expect(recusada.statusCode).toBe(400);
+      expect(recusada.json()).toMatchObject({ problemas: [{ campo: 'senhaNova' }] });
+    }
+    expect((await entrar(email, PRIMEIRA)).statusCode).toBe(200);
+  });
+
+  it('troca logado: se a senha mudou depois de conferida, nada é trocado', async () => {
+    const { loja, email } = await donoComSenha();
+    const cookie = await entrarLojista(email, PRIMEIRA);
+    await pedir(email);
+    const [token] = await tokens(loja);
+    const credenciais = app.get(CredenciaisLojista, { strict: false });
+    const original = credenciais.trocarSenha.bind(credenciais);
+    const espiao = vi.spyOn(credenciais, 'trocarSenha').mockImplementationOnce(async (...args) => {
+      expect((await redefinir(token!, 'casaco-de-la-verde')).statusCode).toBe(204);
+      return original(...args);
+    });
+    try {
+      const resposta = await trocar(cookie, PRIMEIRA);
+      expect(resposta.statusCode).toBe(400);
+      expect(resposta.cookies).toEqual([]);
+    } finally {
+      espiao.mockRestore();
+    }
+    expect((await entrar(email, 'casaco-de-la-verde')).statusCode).toBe(200);
+  });
+
+  it('troca logado: se outra troca termina antes da sessão nova, nenhuma sessão fica', async () => {
+    const { loja, email } = await donoComSenha();
+    const cookie = await entrarLojista(email, PRIMEIRA);
+    const sessoes = app.get(SessoesService);
+    const criar = sessoes.criar.bind(sessoes);
+    const espiao = vi.spyOn(sessoes, 'criar').mockImplementationOnce(async (...args) => {
+      // O link é pedido aqui: a própria troca invalida os que já estavam abertos.
+      await pedir(email);
+      const [token] = await tokens(loja);
+      expect((await redefinir(token!, 'casaco-de-la-verde')).statusCode).toBe(204);
+      return criar(...args);
+    });
+    try {
+      const resposta = await trocar(cookie, PRIMEIRA);
+      expect(resposta.statusCode).toBe(401);
+      expect(resposta.cookies).toEqual([]);
+    } finally {
+      espiao.mockRestore();
+    }
+    expect((await get('/painel/auth/sessao', cookie)).statusCode).toBe(401);
+  });
+
   it('teto de 10 pedidos por IP em 15 min', async () => {
     const chamar = () =>
       app.inject({
@@ -481,11 +576,12 @@ describe('redefinir a senha pelo link', () => {
     expect(respostas.filter((r) => r.statusCode === 429)).toHaveLength(1);
   });
 
-  it('a auditoria registra o pedido e a troca, sem e-mail nem token', async () => {
+  it('a auditoria registra o pedido e as trocas, sem e-mail nem token', async () => {
     const { loja, email } = await donoComSenha();
     await pedir(email);
     const [token] = await tokens(loja);
     await redefinir(token!);
+    await trocar(await entrarLojista(email, NOVA), NOVA, PRIMEIRA);
     const [troca] = await eventosDeSenha(poolPlataforma, loja, 'senha.alterada');
     const { rows } = await naLoja(poolPlataforma, null, (c) =>
       c.query<{ acao: string; dados: unknown }>(
@@ -496,6 +592,7 @@ describe('redefinir a senha pelo link', () => {
     expect(rows).toEqual([
       { acao: 'senha.redefinicao_solicitada', dados: {} },
       { acao: 'senha.alterada', dados: { origem: 'link' } },
+      { acao: 'senha.alterada', dados: { origem: 'painel' } },
     ]);
   });
 });

@@ -60,6 +60,14 @@ describe('logger', () => {
     }
   });
 
+  it('oculta senhas e hashes, na raiz e dentro de objetos', () => {
+    const { linhas, logger } = capturar();
+    const campos = ['senha', 'senhaAtual', 'senhaNova', 'hashSenha', 'hash_senha'];
+    const valores = Object.fromEntries(campos.map((campo) => [campo, `sigilo-${campo}`]));
+    logger.info({ ...valores, entrada: valores, contexto: { credencial: valores } });
+    expect(JSON.stringify(linhas[0])).not.toContain('sigilo-');
+  });
+
   it('oculta a chave de API e o token do webhook do Asaas, no corpo e no cabeçalho', () => {
     const { linhas, logger } = capturar();
     logger.info({

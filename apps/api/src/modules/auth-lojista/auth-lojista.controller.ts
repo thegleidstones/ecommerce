@@ -10,6 +10,8 @@ import {
   type RedefinirSenhaEntrada,
   redefinirSenhaEntradaSchema,
   type SessaoLojistaResposta,
+  type TrocarSenhaEntrada,
+  trocarSenhaEntradaSchema,
 } from '@ecommerce/contratos';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { COOKIES, opcoesCookie } from '../../infra/auth/cookies.js';
@@ -93,5 +95,23 @@ export class AuthLojistaController {
     @Req() requisicao: FastifyRequest,
   ): Promise<void> {
     await this.auth.redefinirSenha(entrada, origem(requisicao));
+  }
+
+  /** Este navegador ganha uma sessão nova; as outras caem. */
+  @Post('trocar-senha')
+  @SessaoLojista()
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async trocarSenha(
+    @Body(new ValidacaoZod(trocarSenhaEntradaSchema)) entrada: TrocarSenhaEntrada,
+    @Req() requisicao: FastifyRequest,
+    @Res({ passthrough: true }) resposta: FastifyReply,
+  ): Promise<void> {
+    const token = await this.auth.trocarSenha(
+      requisicao.principal!.id,
+      entrada,
+      origem(requisicao),
+    );
+    resposta.setCookie(COOKIES.lojista, token, opcoesCookie(VALIDADE.lojista.absolutaMs / 1000));
   }
 }

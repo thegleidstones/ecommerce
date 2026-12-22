@@ -1,17 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { lerTokenDoLink, senhaNovaSchema } from './senha';
+import { criarSenhaNovaSchema, lerTokenDoLink } from './senha';
 
 describe('senha nova', () => {
   const senha = 'blusa-de-linho-azul';
+  const semAtual = criarSenhaNovaSchema(false);
 
   it('exige a confirmação igual e as regras do contrato', () => {
-    expect(senhaNovaSchema.safeParse({ senha, confirmacao: senha }).success).toBe(true);
-    const diferente = senhaNovaSchema.safeParse({ senha, confirmacao: `${senha} ` });
+    expect(semAtual.safeParse({ senhaAtual: '', senha, confirmacao: senha }).success).toBe(true);
+    const diferente = semAtual.safeParse({ senhaAtual: '', senha, confirmacao: `${senha} ` });
     expect(diferente.error?.issues).toMatchObject([
       { path: ['confirmacao'], message: 'As senhas não são iguais.' },
     ]);
-    const curta = senhaNovaSchema.safeParse({ senha: 'curta', confirmacao: 'curta' });
+    const curta = semAtual.safeParse({ senhaAtual: '', senha: 'curta', confirmacao: 'curta' });
     expect(curta.error?.issues[0]?.path).toEqual(['senha']);
+  });
+
+  it('na troca logado, exige a senha atual, diferente da nova', () => {
+    const problemas = (senhaAtual: string) =>
+      criarSenhaNovaSchema(true)
+        .safeParse({ senhaAtual, senha, confirmacao: senha })
+        .error?.issues.map((p) => p.path[0]);
+    expect(problemas('a-antiga')).toBeUndefined();
+    expect(problemas('')).toEqual(['senhaAtual']);
+    expect(problemas(senha)).toEqual(['senha']);
   });
 
   it('lê o token do fragmento; ausente, com outro nome ou malformado vira null', () => {

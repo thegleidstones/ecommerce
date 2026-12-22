@@ -36,6 +36,13 @@ function Topo() {
               Trocar loja
             </Botao>
           ) : null}
+          <Link
+            href="/conta"
+            className="botao botao-discreto"
+            aria-current={caminho === '/conta' ? 'page' : undefined}
+          >
+            Minha conta
+          </Link>
           <Botao variante="discreto" onClick={() => void sessao.sair()}>
             Sair
           </Botao>

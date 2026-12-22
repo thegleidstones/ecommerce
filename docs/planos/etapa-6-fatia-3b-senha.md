@@ -108,4 +108,6 @@ Fora do escopo: senha da equipe (Master), verificação de e-mail e avisos ao lo
 
 ## Diferenças para o plano
 - O teto de 3 links por hora conta só os abertos (revisão de segurança): com os usados e revogados, quem teve a senha trocada por outra pessoa ficaria até 1 hora sem conseguir um link.
+- Os campos de senha e de hash passaram a ser ocultados no log em qualquer nível (revisão de segurança).
+- No celular, as ações do topo do painel vão para uma segunda linha quando falta espaço para o nome da loja.
 - As páginas `/definir-senha` e `/redefinir-senha` usam direto o componente comum `SenhaPorLink`; `definir-senha.tsx` saiu.

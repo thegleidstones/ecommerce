@@ -3,6 +3,7 @@ import {
   definirSenhaEntradaSchema,
   pedirRedefinicaoEntradaSchema,
   redefinirSenhaEntradaSchema,
+  trocarSenhaEntradaSchema,
   entrarEntradaSchema,
   segundoFatorEntradaSchema,
   senhaSchema,
@@ -66,5 +67,17 @@ describe('redefinição de senha', () => {
     expect(valida({ token, senha: 'vestido-azul-de-linho' })).toBe(true);
     expect(valida({ token: `${token}a`, senha: 'vestido-azul-de-linho' })).toBe(false);
     expect(valida({ token, senha: 'curta' })).toBe(false);
+  });
+});
+
+describe('trocarSenhaEntradaSchema', () => {
+  it('aplica a política só à senha nova, que precisa ser diferente da atual', () => {
+    const senhaNova = 'vestido-azul-de-linho';
+    const valida = (senhaAtual: string, nova = senhaNova) =>
+      trocarSenhaEntradaSchema.safeParse({ senhaAtual, senhaNova: nova }).success;
+    expect(valida('curta')).toBe(true);
+    expect(valida(senhaNova)).toBe(false);
+    expect(valida('curta', 'outra')).toBe(false);
+    expect(valida('')).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { mensagemDeErro } from '../lib/api';
-import { type SenhaNova, senhaNovaSchema } from '../lib/senha';
+import { criarSenhaNovaSchema, type SenhaNova } from '../lib/senha';
 import { aplicarProblemasDaApi } from '../lib/validacao';
 import { Aviso } from './aviso';
 import { Botao } from './botao';
@@ -12,28 +12,35 @@ import { Campo } from './campo';
 
 /**
  * Senha nova com confirmação. `aoEnviar` trata os erros que mudam a tela (link vencido); os que
- * ele lançar aparecem aqui, e o que foi digitado fica.
+ * ele lançar aparecem aqui, e o que foi digitado fica. `pedirAtual`: troca de quem já entrou.
  */
 export function FormularioSenha({
+  pedirAtual = false,
   rotuloBotao,
   aoEnviar,
 }: {
+  pedirAtual?: boolean;
   rotuloBotao: string;
-  aoEnviar: (senha: string) => Promise<void>;
+  aoEnviar: (senha: string, senhaAtual: string) => Promise<void>;
 }) {
   const [erro, setErro] = useState<string | null>(null);
   const formulario = useForm<SenhaNova>({
-    resolver: zodResolver(senhaNovaSchema),
-    defaultValues: { senha: '', confirmacao: '' },
+    resolver: zodResolver(criarSenhaNovaSchema(pedirAtual)),
+    defaultValues: { senhaAtual: '', senha: '', confirmacao: '' },
   });
   const { errors, isSubmitting } = formulario.formState;
 
-  async function enviar({ senha }: SenhaNova) {
+  async function enviar({ senha, senhaAtual }: SenhaNova) {
     setErro(null);
     try {
-      await aoEnviar(senha);
+      await aoEnviar(senha, senhaAtual);
     } catch (falha) {
-      if (!aplicarProblemasDaApi(falha, formulario.setError)) setErro(mensagemDeErro(falha));
+      // Na troca logado, o contrato chama a senha nova de `senhaNova`.
+      const aplicou = aplicarProblemasDaApi<SenhaNova & { senhaNova: string }>(
+        falha,
+        (campo, problema) => formulario.setError(campo === 'senhaNova' ? 'senha' : campo, problema),
+      );
+      if (!aplicou) setErro(mensagemDeErro(falha));
     }
   }
 
@@ -44,6 +51,18 @@ export function FormularioSenha({
       onSubmit={(evento) => void formulario.handleSubmit(enviar)(evento)}
     >
       {erro ? <Aviso tipo="erro">{erro}</Aviso> : null}
+      {pedirAtual ? (
+        <Campo id="senhaAtual" rotulo="Senha atual" erro={errors.senhaAtual?.message}>
+          {(atributos) => (
+            <input
+              {...atributos}
+              type="password"
+              autoComplete="current-password"
+              {...formulario.register('senhaAtual')}
+            />
+          )}
+        </Campo>
+      ) : null}
       <Campo
         id="senha"
         rotulo="Nova senha"

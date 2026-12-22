@@ -156,3 +156,12 @@ export const redefinirSenhaEntradaSchema = z.object({
   senha: senhaSchema,
 });
 export type RedefinirSenhaEntrada = z.infer<typeof redefinirSenhaEntradaSchema>;
+
+/** POST /painel/auth/trocar-senha: quem já entrou troca a própria senha. */
+export const trocarSenhaEntradaSchema = z
+  .object({ senhaAtual: z.string().min(1).max(128), senhaNova: senhaSchema })
+  .refine((valores) => valores.senhaNova !== valores.senhaAtual, {
+    path: ['senhaNova'],
+    message: 'Use uma senha diferente da atual.',
+  });
+export type TrocarSenhaEntrada = z.infer<typeof trocarSenhaEntradaSchema>;

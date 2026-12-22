@@ -477,6 +477,7 @@ describe('isolamento: estrutura do banco', () => {
       'registrar_negacao_lojista:app',
       'senha_alterada_para_envio:sistema',
       'solicitar_redefinicao_senha:login_lojista',
+      'trocar_senha_lojista:login_lojista',
     ]);
   });
 });
