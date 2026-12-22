@@ -68,6 +68,15 @@ describe('dados da loja', () => {
   });
 });
 
+describe('avisos por e-mail', () => {
+  it('dono e gerente recebem; operador e somente leitura não', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'avisos.receber'),
+    );
+    expect(comPermissao).toEqual(['dono', 'gerente']);
+  });
+});
+
 describe('integrações', () => {
   it('só o dono gere as integrações (define para onde vai o dinheiro)', () => {
     const comPermissao = papelLojistaSchema.options.filter((papel) =>

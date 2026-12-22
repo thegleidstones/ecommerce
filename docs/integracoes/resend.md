@@ -1,6 +1,6 @@
 # Resend (e-mail transacional)
 
-Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c, convite do dono na 3a, senha do lojista na 3b). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
+Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c, convite do dono na 3a, senha do lojista na 3b, avisos de pagamento ao lojista na 4a). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
 
 ## Como funciona
 1. Um dos eventos abaixo chega ao consumidor `email-pedido`, que põe um job na fila `emails` só com ids.
@@ -18,6 +18,8 @@ Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6,
 O **convite do dono** (`convite.criado`, fatia 3a) usa a mesma fila, com o consumidor `email-convite`, e sai se o convite ainda está aberto e no prazo. A `Idempotency-Key` é o id do convite, não há linha no banco e o desfecho fica só no log. Vai sem `tags` e sem `reply_to`.
 
 Os e-mails de **senha do lojista** (fatia 3b) seguem o mesmo caminho, com o consumidor `email-senha`: o link para redefinir (`senha.redefinicao_solicitada`), enquanto estiver aberto e no prazo de 1 hora, e o aviso de senha alterada (`senha.alterada`), até 12 h depois da troca. A `Idempotency-Key` é o id do link no primeiro e o do evento no segundo.
+
+Os **avisos ao lojista** (fatia 4a) usam o consumidor `email-aviso`: pedido pago, pagamento a devolver, contestação aberta ou encerrada e estorno feito no provedor. Vai um e-mail para cada dono e gerente com senha criada, se o fato ainda vale e tem até 12 h. A `Idempotency-Key` é `<evento>_<pessoa>`. Também saem sem `tags` e sem `reply_to`, com o desfecho só no log.
 
 | Resposta do Resend | Tratamento |
 |---|---|
@@ -54,8 +56,8 @@ Assinatura do Svix: HMAC-SHA256 de `svix-id.svix-timestamp.corpo cru`, em base64
 |---|---|---|
 | `EMAIL_PROVEDOR` | `falso` | `resend` liga o envio. |
 | `EMAIL_REMETENTE` | — | Só o endereço, num domínio verificado. O nome da loja entra no envio. |
-| `EMAIL_NOME_PLATAFORMA` | — | Obrigatória com o Resend. Assina os e-mails ao lojista (convite e senha). |
-| `PAINEL_URL` | — | Obrigatória no worker: links do convite e da redefinição de senha. Com o Resend em produção, só https. |
+| `EMAIL_NOME_PLATAFORMA` | — | Obrigatória com o Resend. Assina os e-mails ao lojista (convite, senha e avisos). |
+| `PAINEL_URL` | — | Obrigatória no worker: links do convite, da redefinição de senha e dos avisos. Com o Resend em produção, só https. |
 | `RESEND_CHAVE_API` | — | Segredo: cofre do ambiente. Use permissão só de envio. |
 | `RESEND_URL` | `https://api.resend.com` | Em produção, só https. |
 | `RESEND_TIMEOUT_MS` | `10000` | Tempo por chamada. |

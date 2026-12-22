@@ -469,6 +469,7 @@ describe('isolamento: estrutura do banco', () => {
       'lojas_do_usuario:app',
       'lojista_por_email:app',
       'lojista_por_id:login_lojista',
+      'membro_para_aviso:sistema',
       'painel_lojas_do_usuario:login_lojista',
       'pedidos_a_expirar:app',
       'redefinicao_para_envio:sistema',
@@ -1288,6 +1289,34 @@ describe('isolamento: papéis plataforma e sistema', () => {
     } finally {
       await poolLogin.end();
     }
+  });
+
+  it('sistema só lê o destinatário do aviso com a loja certa e a senha já criada', async () => {
+    const { donoAurora } = SEMENTE.lojistas;
+    const ler = async (loja: string, usuario: string) =>
+      (
+        await poolSistema.query<{ email: string; papel: string }>(
+          'select email, papel from membro_para_aviso($1, $2)',
+          [loja, usuario],
+        )
+      ).rows;
+    expect(await ler(A, donoAurora.id)).toEqual([{ email: donoAurora.email, papel: 'dono' }]);
+    expect(await ler(B, donoAurora.id)).toEqual([]);
+
+    const semSenha = await naLoja(poolPlataforma, A, async (c) => {
+      const { rows } = await c.query<{ usuario_id: string }>(
+        `with u as (insert into usuarios_lojista (nome, email) values ('Dona', $2) returning id)
+         insert into membros_loja (tenant_id, usuario_id, papel)
+         select $1, id, 'dono' from u returning usuario_id`,
+        [A, `aviso-${randomUUID()}@isolamento.exemplo`],
+      );
+      return rows[0]!.usuario_id;
+    });
+    const visto = await ler(A, semSenha);
+    await naLoja(poolPlataforma, A, (c) =>
+      c.query('delete from membros_loja where usuario_id = $1', [semSenha]),
+    );
+    expect(visto).toEqual([]);
   });
 
   it('sistema lê o outbox de todas as lojas e só altera publicado_em', async () => {

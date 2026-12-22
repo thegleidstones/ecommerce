@@ -1,5 +1,167 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`avisos ao lojista > contestação aberta: assunto e texto iguais aos gravados 1`] = `
+"Pagamento contestado: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento contestado
+
+Loja: Loja Aurora
+
+O comprador contestou no cartão a compra do pedido nº 42, de R$ 279,80.
+
+Envie a defesa pela conta da loja no provedor de pagamento, dentro do prazo dele.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > contestação ganha: assunto e texto iguais aos gravados 1`] = `
+"Contestação ganha: nº 42 na Loja Aurora
+---
+Plataforma
+
+Contestação ganha
+
+Loja: Loja Aurora
+
+A contestação do pedido nº 42 terminou a favor da loja, e o pagamento de R$ 279,80 continua valendo.
+
+Se os produtos ainda não foram enviados, confira o pedido antes de enviar.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > contestação perdida: assunto e texto iguais aos gravados 1`] = `
+"Contestação perdida: nº 42 na Loja Aurora
+---
+Plataforma
+
+Contestação perdida
+
+Loja: Loja Aurora
+
+A contestação do pedido nº 42 foi encerrada, e R$ 279,80 voltaram ao comprador.
+
+Se os produtos ainda não foram enviados, decida se ainda vai enviar.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > divergente (encerrado): assunto e texto iguais aos gravados 1`] = `
+"Pagamento a devolver: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento a devolver
+
+Loja: Loja Aurora
+
+O pedido nº 42 recebeu um pagamento de R$ 279,80 depois de encerrado.
+
+Confira o pedido antes de enviar os produtos. Só o dono da loja pode devolver o dinheiro ao comprador, na página do pedido.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > divergente (sem saldo): assunto e texto iguais aos gravados 1`] = `
+"Pagamento a devolver: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento a devolver
+
+Loja: Loja Aurora
+
+O pedido nº 42 recebeu um pagamento de R$ 279,80 depois de expirar, e não há estoque para reservar os produtos de novo.
+
+Confira o pedido antes de enviar os produtos. Só o dono da loja pode devolver o dinheiro ao comprador, na página do pedido.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > divergente (valor): assunto e texto iguais aos gravados 1`] = `
+"Pagamento a devolver: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento a devolver
+
+Loja: Loja Aurora
+
+O pedido nº 42 recebeu um pagamento de R$ 279,80, mas a cobrança era de R$ 300,00. Por isso ele não foi dado como pago.
+
+Confira o pedido antes de enviar os produtos. Só o dono da loja pode devolver o dinheiro ao comprador, na página do pedido.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > estornado fora, não pago: assunto e texto iguais aos gravados 1`] = `
+"Pagamento estornado no provedor: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento estornado no provedor
+
+Loja: Loja Aurora
+
+O pagamento do pedido nº 42, de R$ 279,80, voltou ao comprador por fora do painel, na conta da loja no provedor.
+
+O pedido não está pago: não envie os produtos.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > estornado fora: assunto e texto iguais aos gravados 1`] = `
+"Pagamento estornado no provedor: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pagamento estornado no provedor
+
+Loja: Loja Aurora
+
+O pagamento do pedido nº 42, de R$ 279,80, voltou ao comprador por fora do painel, na conta da loja no provedor.
+
+O pedido continua como pago: decida se ainda vai enviar.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > pedido pago: assunto e texto iguais aos gravados 1`] = `
+"Pedido pago: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pedido pago
+
+Loja: Loja Aurora
+
+O pagamento do pedido nº 42, de R$ 279,80, foi confirmado.
+
+Você já pode separar os produtos para o envio.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
 exports[`modelos dos e-mails do pedido > entregue: corpo inteiro igual ao gravado 1`] = `
 {
   "assunto": "Pedido entregue: nº 42 na Loja Aurora",

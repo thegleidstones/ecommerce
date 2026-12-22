@@ -124,9 +124,8 @@ export const dadosJobRenovarIntegracaoSchema = z.object({
 export type DadosJobRenovarIntegracao = z.infer<typeof dadosJobRenovarIntegracaoSchema>;
 
 /*
- * Fila `emails` (etapa 6; decisão 0010): e-mails do pedido ao comprador, convite do dono e
- * senha do lojista. Fila própria: o
- * provedor de e-mail lento ou fora do ar não atrasa os eventos (pagamento, frete). O consumidor do
+ * Fila `emails` (etapa 6; decisão 0010): e-mails do pedido ao comprador, convite do dono,
+ * senha do lojista e avisos ao lojista. Fila própria: o provedor de e-mail lento ou fora do ar não atrasa os eventos (pagamento, frete). O consumidor do
  * outbox só enfileira. Mesma exceção das outras filas: as chaves são da plataforma, a loja vai nos
  * dados. Só ids: o endereço é relido no envio, nunca passa pelo Redis.
  */
@@ -197,4 +196,34 @@ export function idJobEmailSenhaAlterada({
   eventoId,
 }: DadosJobEmailSenhaAlterada): string {
   return `senha-alterada_${tenantId}_${eventoId}`;
+}
+
+/** Avisos da loja ao dono e ao gerente (fatia 4a): um job por pessoa e evento. */
+export const TAREFA_ENVIAR_EMAIL_AVISO = 'enviar-email-aviso';
+
+export const tipoAvisoLojistaSchema = z.enum([
+  'pedido_pago',
+  'pagamento_divergente',
+  'contestacao_aberta',
+  'contestacao_encerrada',
+  'estornado_fora',
+]);
+export type TipoAvisoLojista = z.infer<typeof tipoAvisoLojistaSchema>;
+
+export const dadosJobEmailAvisoSchema = z.object({
+  tenantId: z.uuid(),
+  eventoId: z.uuid(),
+  usuarioId: z.uuid(),
+  aviso: tipoAvisoLojistaSchema,
+  /** O pedido em `pedido_pago`; nos outros, o pagamento. */
+  alvoId: z.uuid(),
+});
+export type DadosJobEmailAviso = z.infer<typeof dadosJobEmailAvisoSchema>;
+
+export function idJobEmailAviso({
+  tenantId,
+  eventoId,
+  usuarioId,
+}: Pick<DadosJobEmailAviso, 'tenantId' | 'eventoId' | 'usuarioId'>): string {
+  return `aviso_${tenantId}_${eventoId}_${usuarioId}`;
 }

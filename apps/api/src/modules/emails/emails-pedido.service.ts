@@ -64,7 +64,7 @@ type Montado = Omit<EmailPronto, 'emailId' | 'para'>;
 type LinhaPedido = typeof pedidos.$inferSelect;
 
 /** Sem data, o fato é anterior ao registro dela: conta como vencido. */
-const venceuPrazo = (fato: Date | null, agora: number) =>
+export const venceuPrazo = (fato: Date | null, agora: number) =>
   !fato || agora - fato.getTime() > PRAZO_EMAIL_MS;
 
 /** `ana+1@x.com` e `ana+2@x.com` caem na mesma caixa: contam juntos no teto. */

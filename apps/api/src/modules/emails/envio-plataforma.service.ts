@@ -13,7 +13,7 @@ import {
 const PLATAFORMA_FALSA = 'Plataforma';
 
 /**
- * Envio em nome da plataforma ao lojista (convite, redefinição e aviso de senha). Sem tabela: a
+ * Envio em nome da plataforma ao lojista (convite, senha e avisos da loja). Sem tabela: a
  * chave de idempotência no provedor evita repetir, e o desfecho vai ao log, só com ids. O log e os
  * erros nunca levam o endereço nem o link.
  */

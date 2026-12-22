@@ -1,9 +1,15 @@
-import type { TipoEmailPedido } from '../../infra/filas/filas.js';
+import type { TipoAvisoLojista, TipoEmailPedido } from '../../infra/filas/filas.js';
 import { ErroProvedorIntegracao } from '../integracoes/erro-provedor.js';
 
 export const PROVEDOR_EMAIL = Symbol('PROVEDOR_EMAIL');
 
-export type TipoEmail = TipoEmailPedido | 'convite' | 'redefinir_senha' | 'senha_alterada';
+export type TipoEmail =
+  | TipoEmailPedido
+  | 'convite'
+  | 'redefinir_senha'
+  | 'senha_alterada'
+  // Prefixo: `pedido_pago` já é o e-mail ao comprador.
+  | `aviso_${TipoAvisoLojista}`;
 
 export interface MensagemEmail {
   /** Repetir com a mesma chave não envia de novo. */

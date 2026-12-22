@@ -4,6 +4,7 @@ import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { DestinatariosLojista } from '../../infra/banco/destinatarios-lojista.service.js';
 import { conexaoFila, registrarErrosFila } from '../../infra/filas/filas.module.js';
 import { FILA_EMAILS, NOME_FILA_EMAILS } from '../../infra/filas/filas.js';
+import { EmailsAvisoService } from './emails-aviso.service.js';
 import { EmailsConviteService } from './emails-convite.service.js';
 import { EmailsPedidoService } from './emails-pedido.service.js';
 import { EmailsSenhaService } from './emails-senha.service.js';
@@ -74,6 +75,7 @@ import { ESPERA_INICIAL_EMAIL_MS, TarefasEmails, TENTATIVAS_EMAIL } from './tare
     EnvioPlataforma,
     EmailsConviteService,
     EmailsSenhaService,
+    EmailsAvisoService,
     TarefasEmails,
   ],
   exports: [FILA_EMAILS],

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { avisoLojista, type FatoAviso } from '../modelos/avisos-lojista.js';
 import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
 import { conviteDono } from '../modelos/convite-dono.js';
 import { pedidoEntregue } from '../modelos/pedido-entregue.js';
@@ -249,5 +250,39 @@ describe('senha do lojista', () => {
     expect(texto).toMatch(/foi alterada em 25\/12\/2026,? 12:00/);
     expect(texto).toContain('"Esqueci a senha"');
     expect(html).not.toMatch(/<a |https?:/);
+  });
+});
+
+describe('avisos ao lojista', () => {
+  const link = 'https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1';
+  const montar = (fato: FatoAviso, lojaNome = 'Loja Aurora') =>
+    avisoLojista({ plataforma: 'Plataforma', lojaNome, numero: 42, link, fato });
+  const valorCentavos = 27_980;
+  const divergente = { aviso: 'pagamento_divergente', cobradoCentavos: 30_000 } as const;
+  const casos: [string, FatoAviso][] = [
+    ['pedido pago', { aviso: 'pedido_pago', valorCentavos }],
+    ['divergente (valor)', { ...divergente, motivo: 'valor', valorCentavos }],
+    ['divergente (encerrado)', { ...divergente, motivo: 'pedido_encerrado', valorCentavos }],
+    ['divergente (sem saldo)', { ...divergente, motivo: 'sem_saldo', valorCentavos }],
+    ['contestação aberta', { aviso: 'contestacao_aberta', valorCentavos }],
+    ['contestação ganha', { aviso: 'contestacao_encerrada', desfecho: 'ganha', valorCentavos }],
+    ['contestação perdida', { aviso: 'contestacao_encerrada', desfecho: 'perdida', valorCentavos }],
+    ['estornado fora', { aviso: 'estornado_fora', pedidoPago: true, valorCentavos }],
+    ['estornado fora, não pago', { aviso: 'estornado_fora', pedidoPago: false, valorCentavos }],
+  ];
+
+  it.each(casos)('%s: assunto e texto iguais aos gravados', (_nome, fato) => {
+    const { assunto, texto } = montar(fato);
+    expect(semNbsp(`${assunto}\n---\n${texto}`)).toMatchSnapshot();
+  });
+
+  it.each(casos)('%s: link, valor e nome da loja escapado', (_nome, fato) => {
+    const { assunto, html, texto } = montar(fato, 'Ana & <b>Cia</b>\r\nBcc: x@y.z');
+    expect(assunto).not.toMatch(/[\r\n<>]/);
+    expect(html).toContain('href="https://painel.exemplo/pedidos/detalhe?id=p1&amp;loja=l1"');
+    expect(texto).toContain(link);
+    expect(html).toContain('Ana &amp; &lt;b&gt;Cia&lt;/b&gt;');
+    expect(html).not.toContain('<b>');
+    expect(semNbsp(html)).toContain('R$ 279,80');
   });
 });

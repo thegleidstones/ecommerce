@@ -552,6 +552,6 @@ Checkout rápido com Pix e desconto, recuperação de carrinho por WhatsApp e e-
   - **Etapa 3:** catálogo e imagens, a partir de `docs/modulos/produtos.md`.
   - **Etapa 4:** vitrine, checkout, pedidos, estoque com reserva e outbox.
   - **Etapa 5:** pagamentos, frete e fiscal.
-  - **Etapa 6:** módulo de assinaturas e criação automática de lojas (antes do lançamento comercial).
+  - **Etapa 6:** módulo de assinaturas e criação automática de lojas (antes do lançamento comercial). Em `docs/planos` e na decisão 0010, "etapa 6" é outra coisa: o e-mail transacional.
   - **Etapa 7:** site comercial, cadastro e onboarding.
 - Cada etapa termina com testes passando (inclusive isolamento), `docs/` atualizado com as decisões e commit. Se algo contradisser a arquitetura, o Claude Code deve parar e perguntar.

@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c e 3a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md` e `etapa-6-fatia-3a-convite-dono.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c, 3a, 3b e 4a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md`, `etapa-6-fatia-3a-convite-dono.md`, `etapa-6-fatia-3b-senha.md` e `etapa-6-fatia-4-avisos-lojista.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -102,7 +102,34 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Convite | Criar a primeira senha não gera aviso. | |
 | Envio | `EnvioPlataforma` reúne o que o convite e estes e-mails têm em comum: remetente, sem resposta, sem etiquetas e desfecho só no log. | |
 
+## Fatia 4a: avisos de pagamento ao lojista
+
+**Decidido com o usuário em 22/12/2026:** dono e gerente recebem todos os avisos. "Pedido pago" vem ligado e cada pessoa poderá desligar o seu (fatia 4c); os avisos de problema sempre saem.
+
+| Aviso | Evento | Sai se |
+|---|---|---|
+| `pedido_pago` | `pedido.pago` | Pedido ainda `pago`, com pagamento aprovado, sem divergência e sem contestação aberta |
+| `pagamento_divergente` | `pagamento.divergente` | Divergência marcada e pagamento ainda não estornado (nem pelo painel, nem no provedor) |
+| `contestacao_aberta` | `pagamento.contestado` | Contestação ainda `aberta` |
+| `contestacao_encerrada` | `pagamento.contestacao_encerrada` | `ganha`, com o pagamento ainda aprovado, ou `perdida`; o texto muda |
+| `estornado_fora` | `pagamento.estornado` com `origem: 'provedor'` | `estornado_fora_em` preenchida |
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Destinatários | Permissão `avisos.receber` (dono e gerente). O consumidor `email-aviso` lê `membros_loja` sob RLS e enfileira uma tarefa `enviar-email-aviso` por pessoa, só com ids. | Ninguém vê o endereço dos outros, e a falha de um não repete o envio aos demais. |
+| Endereço | `membro_para_aviso(loja, usuario)` (migração `0036_membro_para_aviso`), só para o papel `sistema`. Devolve o e-mail e o papel, e a permissão é conferida de novo no envio. | Mesmo desenho da 3a. Quem saiu da loja ou perdeu o papel não recebe. |
+| Sem senha criada | Não recebe. | Um e-mail digitado errado no cadastro receberia dados de vendas. |
+| Prazo | Até 12 h depois do fato, relido no banco. | Mesma regra dos outros e-mails. |
+| Não repetir | Sem tabela. `Idempotency-Key`: id do evento e id da pessoa. | Igual ao convite e à senha. |
+| Remetente | A plataforma, sem `Reply-To` (`EnvioPlataforma`). O nome da loja vai no assunto e no corpo. | Quem recebe pode ter várias lojas. |
+| Conteúdo | Número do pedido, valor, o que houve, o que fazer e um botão. Nada do comprador. O texto é o mesmo para os dois papéis e diz quando só o dono resolve. | Regra da fatia 1. |
+| Link | `/pedidos/detalhe?id=<pedido>&loja=<loja>`. | O painel passa a ler `loja` na 4c. Até lá, numa aba nova, quem tem várias lojas cai na escolha. |
+
 ## Consequências e limites conhecidos
+
+- **Aviso que volta (4a):** se o aviso é devolvido ou o endereço está bloqueado no Resend, ninguém é alertado. Ele sai sem etiqueta, e o webhook o ignora.
+- **Cota do Resend (4a):** cada venda gera um e-mail a mais por dono e gerente. Conferir a cota do plano antes dos pilotos.
+- **Deploy da 4a:** migração, depois todos os workers, depois a API e o painel. Um worker antigo descarta os jobs novos.
 
 - **E-mails provocados por terceiros (3b):** quem conhece o e-mail de um lojista pode fazer chegar até 3 links por hora a ele.
 - **Redis fora do ar na troca (3b):** se ele cair entre a troca e a revogação, as sessões antigas continuam abertas, e a resposta é erro.
@@ -141,7 +168,8 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 | Fatia | Conteúdo |
 |---|---|
-| 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
+| 4b | Avisos de devolução que falhou, etiqueta com falha, pedido não entregue e Melhor Envio desconectado |
+| 4c | Desligar o aviso de pedido pago e abrir o link do e-mail na loja certa |
 
 ## Dúvidas para o jurídico
 

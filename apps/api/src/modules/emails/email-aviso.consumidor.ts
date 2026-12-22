@@ -1,0 +1,80 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { lojistaPode } from '@ecommerce/contratos';
+import type { Queue } from 'bullmq';
+import { eq } from 'drizzle-orm';
+import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { membrosLoja } from '../../infra/banco/schema/index.js';
+import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import type { ConsumidorEvento } from '../../infra/eventos/consumidores.js';
+import {
+  type DadosJobEmailAviso,
+  type DadosJobEvento,
+  FILA_EMAILS,
+  idJobEmailAviso,
+  TAREFA_ENVIAR_EMAIL_AVISO,
+  type TipoAvisoLojista,
+} from '../../infra/filas/filas.js';
+import { EVENTO_PAGAMENTO_CONTESTADO } from '../pagamentos/confirmacao-pagamento.service.js';
+import {
+  EVENTO_CONTESTACAO_ENCERRADA,
+  EVENTO_PAGAMENTO_ESTORNADO,
+} from '../pagamentos/estorno-pagamento.js';
+
+/** O agregado do evento é o alvo do aviso. */
+const AVISO_DO_EVENTO = new Map<string, TipoAvisoLojista>([
+  ['pedido.pago', 'pedido_pago'],
+  ['pagamento.divergente', 'pagamento_divergente'],
+  [EVENTO_PAGAMENTO_CONTESTADO, 'contestacao_aberta'],
+  [EVENTO_CONTESTACAO_ENCERRADA, 'contestacao_encerrada'],
+  [EVENTO_PAGAMENTO_ESTORNADO, 'estornado_fora'],
+]);
+
+/** Null: o evento não gera aviso. O estorno pedido pelo painel não gera: foi o dono quem pediu. */
+export function avisoDoEvento({
+  tipo,
+  dados,
+}: Pick<DadosJobEvento, 'tipo' | 'dados'>): TipoAvisoLojista | null {
+  if (tipo === EVENTO_PAGAMENTO_ESTORNADO && dados.origem !== 'provedor') return null;
+  return AVISO_DO_EVENTO.get(tipo) ?? null;
+}
+
+/**
+ * Enfileira os avisos da loja (etapa 6, fatia 4a): um job por membro que pode recebê-los, só com
+ * ids. Assim ninguém vê o endereço dos outros, e a falha de um não repete o envio aos demais. A loja
+ * vem do contexto do job, nunca dos dados.
+ */
+@Injectable()
+export class EmailAvisoConsumidor implements ConsumidorEvento {
+  readonly nome = 'email-aviso';
+  readonly tipos: readonly string[] = [...AVISO_DO_EVENTO.keys()];
+
+  constructor(
+    @Inject(FILA_EMAILS) private readonly fila: Queue,
+    private readonly banco: BancoLoja,
+    private readonly contexto: ContextoRequisicao,
+  ) {}
+
+  async tratar(evento: DadosJobEvento): Promise<void> {
+    const aviso = avisoDoEvento(evento);
+    if (!aviso) return;
+    const tenantId = this.contexto.tenantIdObrigatorio();
+    const membros = await this.banco.transacao((tx) =>
+      tx
+        .select({ usuarioId: membrosLoja.usuarioId, papel: membrosLoja.papel })
+        .from(membrosLoja)
+        .where(eq(membrosLoja.tenantId, tenantId)),
+    );
+    for (const { usuarioId, papel } of membros) {
+      if (!lojistaPode(papel, 'avisos.receber')) continue;
+      const dados: DadosJobEmailAviso = {
+        tenantId,
+        eventoId: evento.eventoId,
+        usuarioId,
+        aviso,
+        alvoId: evento.agregadoId,
+      };
+      // Id determinístico: se um `add` falhar, a repetição do evento não duplica os anteriores.
+      await this.fila.add(TAREFA_ENVIAR_EMAIL_AVISO, dados, { jobId: idJobEmailAviso(dados) });
+    }
+  }
+}

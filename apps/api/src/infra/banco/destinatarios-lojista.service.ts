@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { PapelLojista } from '@ecommerce/contratos';
 import type pg from 'pg';
 import { POOL_SISTEMA } from './pool-sistema.js';
 
@@ -16,6 +17,11 @@ export interface RedefinicaoParaEnvio {
 export interface SenhaAlteradaParaEnvio {
   email: string;
   alteradaEm: Date;
+}
+
+export interface MembroParaAviso {
+  email: string;
+  papel: PapelLojista;
 }
 
 /**
@@ -73,5 +79,14 @@ export class DestinatariosLojista {
     );
     const linha = rows[0];
     return linha ? { email: linha.email, alteradaEm: linha.alterada_em } : null;
+  }
+
+  /** Só com o usuário membro da loja e com a senha já criada; senão, null. */
+  async doAviso(tenantId: string, usuarioId: string): Promise<MembroParaAviso | null> {
+    const { rows } = await this.pool.query<MembroParaAviso>(
+      'select email, papel from membro_para_aviso($1, $2)',
+      [tenantId, usuarioId],
+    );
+    return rows[0] ?? null;
   }
 }

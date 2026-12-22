@@ -11,17 +11,20 @@ import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { erroSaneado } from '../../infra/eventos/despachante-eventos.js';
 import { conexaoFila } from '../../infra/filas/filas.module.js';
 import {
+  dadosJobEmailAvisoSchema,
   dadosJobEmailConviteSchema,
   dadosJobEmailPedidoSchema,
   dadosJobEmailRedefinicaoSchema,
   dadosJobEmailSenhaAlteradaSchema,
   NOME_FILA_EMAILS,
+  TAREFA_ENVIAR_EMAIL_AVISO,
   TAREFA_ENVIAR_EMAIL_CONVITE,
   TAREFA_ENVIAR_EMAIL_PEDIDO,
   TAREFA_ENVIAR_EMAIL_REDEFINICAO,
   TAREFA_ENVIAR_EMAIL_SENHA_ALTERADA,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
+import { EmailsAvisoService } from './emails-aviso.service.js';
 import { EmailsConviteService } from './emails-convite.service.js';
 import { type DesfechoEmail, EmailsPedidoService } from './emails-pedido.service.js';
 import { EmailsSenhaService } from './emails-senha.service.js';
@@ -58,6 +61,7 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
     private readonly emails: EmailsPedidoService,
     private readonly convites: EmailsConviteService,
     private readonly senhas: EmailsSenhaService,
+    private readonly avisos: EmailsAvisoService,
   ) {}
 
   /** Tarefa desconhecida ou dados fora do formato: null. */
@@ -105,6 +109,17 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
           registro: { usuarioId, eventoId },
           enviar: () => this.senhas.enviarSenhaAlterada(usuarioId, eventoId),
           desistir: (codigo) => this.senhas.desistir('senha_alterada', eventoId, codigo),
+        };
+      }
+      case TAREFA_ENVIAR_EMAIL_AVISO: {
+        const dados = dadosJobEmailAvisoSchema.safeParse(data).data;
+        if (!dados) return null;
+        const { eventoId, usuarioId, aviso, alvoId } = dados;
+        return {
+          dados,
+          registro: { eventoId, usuarioId, aviso, alvoId },
+          enviar: () => this.avisos.enviar(dados),
+          desistir: (codigo) => this.avisos.desistir(dados, codigo),
         };
       }
       default:

@@ -253,6 +253,13 @@
       "when": 1797941098177,
       "tag": "0035_trocar_senha",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797943734710,
+      "tag": "0036_membro_para_aviso",
+      "breakpoints": true
     }
   ]
 }
