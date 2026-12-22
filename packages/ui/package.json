@@ -2,7 +2,7 @@
   "name": "@ecommerce/ui",
   "version": "0.0.0",
   "private": true,
-  "description": "Componentes e variáveis de design compartilhados (vitrine primeiro; o painel adota depois).",
+  "description": "Componentes e variáveis de design compartilhados: vitrine (.) e painéis (./painel).",
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -12,11 +12,17 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./estilos.css": "./estilos.css"
+    "./estilos.css": "./estilos.css",
+    "./painel": {
+      "types": "./dist/painel/index.d.ts",
+      "default": "./dist/painel/index.js"
+    },
+    "./painel.css": "./painel.css"
   },
   "files": [
     "dist",
-    "estilos.css"
+    "estilos.css",
+    "painel.css"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -25,16 +31,24 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ecommerce/contratos": "workspace:*"
+    "@ecommerce/contratos": "workspace:*",
+    "zod": "4.6.7"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "react-hook-form": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react-hook-form": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@ecommerce/config": "workspace:*",
     "@types/react": "19.3.4",
     "eslint": "10.17.0",
     "react": "19.3.1",
+    "react-hook-form": "7.93.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

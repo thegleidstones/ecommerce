@@ -6,6 +6,7 @@
     { "name": "melhor-envio-falso", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "@ecommerce/api", "demo:melhor-envio"], "port": 3998 },
     { "name": "resend-falso", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "@ecommerce/api", "demo:resend"], "port": 3997 },
     { "name": "painel", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "@ecommerce/painel", "dev"], "port": 3001 },
+    { "name": "master", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "@ecommerce/master", "dev"], "port": 3003 },
     { "name": "loja", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "@ecommerce/loja", "dev"], "port": 3002, "url": "http://aurora.lojas.localhost:3002" }
   ]
 }

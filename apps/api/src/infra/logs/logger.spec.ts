@@ -1,6 +1,7 @@
 import { Writable } from 'node:stream';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { Logger } from '@nestjs/common';
+import { fastify } from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { ContextoRequisicao } from '../contexto/contexto.js';
 import { criarLogger, LoggerPino } from './logger.js';
@@ -45,6 +46,16 @@ describe('logger', () => {
     const { linhas, logger } = capturar();
     logger.info('sem contexto');
     expect(linhas[0]).not.toHaveProperty('tenant_id');
+  });
+
+  it('o log de requisição do Fastify leva o caminho, sem a consulta (pode ser um CPF)', async () => {
+    const { linhas, logger } = capturar();
+    const servidor = fastify({ loggerInstance: logger });
+    servidor.get('/master/lojas', () => ({}));
+    await servidor.inject('/master/lojas?busca=529.982.247-25&pagina=1');
+    await servidor.close();
+    expect(linhas[0]).toMatchObject({ req: { method: 'GET', url: '/master/lojas' } });
+    expect(JSON.stringify(linhas)).not.toContain('529.982');
   });
 
   it('oculta e-mail, documento, cabeçalho de autorização e URLs de banco', () => {

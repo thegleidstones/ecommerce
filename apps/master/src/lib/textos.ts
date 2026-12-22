@@ -1,0 +1,20 @@
+import type { PapelEquipe, StatusLoja } from '@ecommerce/contratos';
+
+export const ROTULO_PAPEL: Record<PapelEquipe, string> = {
+  administrador: 'Administrador',
+  suporte: 'Suporte',
+  financeiro: 'Financeiro',
+  somente_leitura: 'Somente leitura',
+};
+
+export const ROTULO_STATUS_LOJA: Record<StatusLoja, string> = {
+  pendente: 'Pendente',
+  ativa: 'Ativa',
+  suspensa: 'Suspensa',
+};
+
+export const CLASSE_STATUS_LOJA: Record<StatusLoja, string> = {
+  pendente: 'etiqueta etiqueta-alerta',
+  ativa: 'etiqueta etiqueta-sucesso',
+  suspensa: 'etiqueta etiqueta-alerta',
+};

@@ -11,7 +11,7 @@ x-ambiente-api: &ambiente-api
   DATABASE_URL: postgres://app:${APP_DB_PASSWORD:-app_dev}@postgres:5432/${POSTGRES_DB:-ecommerce}
   DB_POOL_MAX: '5'
   REDIS_URL: redis://redis:6379
-  CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://master.localhost:${PROXY_PORT:-8080},http://localhost:3001
+  CORS_ORIGINS: http://painel.localhost:${PROXY_PORT:-8080},http://master.localhost:${PROXY_PORT:-8080},http://localhost:3001,http://localhost:3003
   SHUTDOWN_DELAY_MS: '3000'
   # Armazenamento (MinIO do compose). A URL assinada usa o endereço público (o host entra na assinatura).
   ARMAZENAMENTO_ENDPOINT: http://minio:9000

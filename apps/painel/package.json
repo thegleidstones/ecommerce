@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ecommerce/contratos": "workspace:*",
+    "@ecommerce/ui": "workspace:*",
     "@hookform/resolvers": "7.0.19",
     "next": "16.5.2",
     "react": "19.3.1",

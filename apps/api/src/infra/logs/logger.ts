@@ -66,6 +66,10 @@ const CAMPOS_CREDENCIAIS = [
 const CAMPOS_ERRO = new Set(['err', 'erro', 'error', 'cause']);
 
 function censurar(valor: unknown, caminho: string[]): unknown {
+  // A consulta pode trazer dado pessoal (a busca de lojas do Master aceita CPF): fica só o caminho.
+  if (caminho.at(-1) === 'url' && caminho.at(-2) === 'req') {
+    return typeof valor === 'string' ? valor.split('?')[0] : valor;
+  }
   const doErro = caminho.at(-1) === 'code' && CAMPOS_ERRO.has(caminho.at(-2) ?? '');
   return doErro ? valor : '[oculto]';
 }
@@ -89,6 +93,7 @@ export function criarLogger(
     },
     redact: {
       paths: [
+        'req.url',
         'req.headers.authorization',
         'req.headers.cookie',
         // Vitrine: token do carrinho (vale como credencial), IP do comprador e assinatura.

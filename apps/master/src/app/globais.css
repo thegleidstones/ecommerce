@@ -1,0 +1,58 @@
+@import '@ecommerce/ui/painel.css';
+
+/* Só do Master. A base comum aos painéis fica em packages/ui/painel.css. */
+
+/* Fundo branco também no tema escuro: o leitor do aplicativo precisa do contraste e da margem. */
+.qr {
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+  border-radius: var(--raio);
+  background: #ffffff;
+}
+
+.qr svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.segredo {
+  font-family: var(--fonte-mono);
+  overflow-wrap: anywhere;
+}
+
+.codigos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--espaco-2) var(--espaco-4);
+  margin: 0;
+  padding: var(--espaco-3);
+  list-style: none;
+  font-family: var(--fonte-mono);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+}
+
+.dados {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--espaco-2) var(--espaco-4);
+  align-items: center;
+  margin: 0;
+}
+
+.dados dt {
+  color: var(--cor-texto-suave);
+}
+
+.dados dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* O espaço entre as partes da entrada já vem do `gap` da pilha. */
+.pilha > h2,
+.pilha > p {
+  margin: 0;
+}

@@ -1,23 +1,11 @@
 /** Formatos pt-BR: dinheiro (centavos no contrato), números e datas. */
 
+export { formatarDataHora, formatarNumero } from '@ecommerce/ui/painel';
+
 const formatoReais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const formatoNumero = new Intl.NumberFormat('pt-BR');
-const formatoDataHora = new Intl.DateTimeFormat('pt-BR', {
-  dateStyle: 'short',
-  timeStyle: 'short',
-  timeZone: 'America/Sao_Paulo',
-});
 
 export function formatarReais(centavos: number): string {
   return formatoReais.format(centavos / 100);
-}
-
-export function formatarNumero(valor: number): string {
-  return formatoNumero.format(valor);
-}
-
-export function formatarDataHora(iso: string): string {
-  return formatoDataHora.format(new Date(iso));
 }
 
 /**

@@ -1,6 +1,6 @@
 import { categoriaRespostaSchema, listaCategoriasRespostaSchema } from '@ecommerce/contratos';
 import { describe, expect, it, vi } from 'vitest';
-import { criarClienteApi, ErroApi, montarConsulta } from './api';
+import { criarClienteApi, ErroApi, montarConsulta } from './api.js';
 
 const LOJA = '0b8f8c7e-5d8a-4f4e-9f61-2f1d8c1a7b10';
 const CATEGORIA = {
