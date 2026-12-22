@@ -322,7 +322,7 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
     expect(JSON.stringify(evento!.dados)).not.toContain(doPedido!.cpf);
   });
 
-  it('erro não repetível do provedor cancela o pagamento e vira UnrecoverableError, sem nova cobrança', async () => {
+  it('erro não repetível do provedor cancela o pagamento e vira UnrecoverableError', async () => {
     const { pedido, token, loja } = await pedidoPix();
     const recusa = provedorQue(() =>
       Promise.reject(new ErroProvedorPagamento('recusado', 'Recusado no teste.', false)),
@@ -337,9 +337,6 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
       { status: 'cancelado', id_externo: null, pix_copia_cola: null },
     ]);
 
-    // Estado final: outra entrega não cobra de novo com a mesma chave.
-    await entregar(eventoCriado(aurora.id, pedido.id));
-    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([{ status: 'cancelado' }]);
     expect(await eventosPagamentoDo(aurora.id, pedido.id)).toHaveLength(0);
 
     // A página recebe o estado final, sem código.
@@ -354,6 +351,123 @@ describe('cobrança Pix (consumidor de pedido.criado)', () => {
       urlPagamento: null,
       simulavel: false,
     });
+  });
+
+  /** Pedido cuja cobrança o provedor recusou em definitivo, e as chaves que o provedor recebeu. */
+  async function pedidoRecusado() {
+    const criado = await pedidoPix();
+    const chaves: string[] = [];
+    const recusa = new CobrancaPedidoConsumidor(
+      banco,
+      contexto,
+      resolvedorCom(
+        provedorQue((dados) => {
+          chaves.push(dados.chaveIdempotencia);
+          return Promise.reject(
+            new ErroProvedorPagamento('credenciais_invalidas', 'Recusado no teste.', false),
+          );
+        }),
+      ),
+    );
+    await expect(
+      entregar(eventoCriado(aurora.id, criado.pedido.id), recusa),
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    return { ...criado, recusa, chaves };
+  }
+
+  it('reenvio de cobrança recusada: cobra o mesmo pagamento, com a mesma chave, uma vez só', async () => {
+    const { pedido, token, loja, chaves } = await pedidoRecusado();
+    const espiao = provedorQue((dados) => {
+      chaves.push(dados.chaveIdempotencia);
+      return provedor.criarCobranca(dados);
+    });
+    const corrigido = () => new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(espiao));
+    // Dois workers ao mesmo tempo e mais uma entrega depois.
+    await Promise.all([
+      entregar(eventoCriado(aurora.id, pedido.id), corrigido()),
+      entregar(eventoCriado(aurora.id, pedido.id), corrigido()),
+    ]);
+    await entregar(eventoCriado(aurora.id, pedido.id), corrigido());
+
+    const pagamentos = await pagamentosDo(aurora.id, pedido.id);
+    expect(pagamentos).toHaveLength(1);
+    expect(pagamentos[0]).toMatchObject({ status: 'pendente' });
+    expect(await cobrancasFalsasCom(aurora.id, pagamentos[0]!.id_externo!)).toHaveLength(1);
+    expect(new Set(chaves).size).toBe(1);
+    expect(await eventosPagamentoDo(aurora.id, pedido.id)).toHaveLength(1);
+
+    const resposta = await chamar('GET', `/vitrine/pedidos/${pedido.id}`, undefined, {
+      host: loja.host,
+      token,
+    });
+    const { pagamento } = pedidoRespostaSchema.parse(resposta.json());
+    expect(pagamento!.pixCopiaCola!.startsWith(PREFIXO_PIX_FALSO)).toBe(true);
+  });
+
+  it('reenvio com a causa ainda presente falha de novo e volta a cancelar o pagamento', async () => {
+    const { pedido, recusa, chaves } = await pedidoRecusado();
+    await expect(entregar(eventoCriado(aurora.id, pedido.id), recusa)).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+    expect(chaves).toHaveLength(2);
+    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
+      { status: 'cancelado', id_externo: null },
+    ]);
+  });
+
+  it('pagamento cancelado durante a criação da cobrança: falha repetível, e a repetição o recupera', async () => {
+    const { pedido } = await pedidoPix();
+    const atropelado = provedorQue(async (dados) => {
+      const criada = await provedor.criarCobranca(dados);
+      await naLoja(pool, aurora.id, (c) =>
+        c.query("update pagamentos set status = 'cancelado' where pedido_id = $1", [pedido.id]),
+      );
+      return criada;
+    });
+    const erro = await entregar(
+      eventoCriado(aurora.id, pedido.id),
+      new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(atropelado)),
+    ).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(Error);
+    expect(erro).not.toBeInstanceOf(UnrecoverableError);
+
+    await entregar(eventoCriado(aurora.id, pedido.id));
+    const pagamentos = await pagamentosDo(aurora.id, pedido.id);
+    expect(pagamentos).toMatchObject([{ status: 'pendente' }]);
+    expect(await cobrancasFalsasCom(aurora.id, pagamentos[0]!.id_externo!)).toHaveLength(1);
+  });
+
+  it('reenvio com a loja sem integração ativa não reabre o pagamento', async () => {
+    const { pedido } = await pedidoRecusado();
+    await expect(
+      entregar(
+        eventoCriado(aurora.id, pedido.id),
+        new CobrancaPedidoConsumidor(banco, contexto, resolvedorCom(null)),
+      ),
+    ).rejects.toThrow('provedor_pagamento:sem_integracao');
+    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([{ status: 'cancelado' }]);
+  });
+
+  it('reenvio depois de o pedido expirar não cobra', async () => {
+    const { pedido } = await pedidoRecusado();
+    const pedidos = app.get(PedidosService, { strict: false });
+    await executarTransacao(pool, aurora.id, (tx) =>
+      pedidos.transicionar(tx, aurora.id, pedido.id, 'expirado'),
+    );
+    await entregar(eventoCriado(aurora.id, pedido.id));
+    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([
+      { status: 'cancelado', id_externo: null },
+    ]);
+  });
+
+  it('pagamento cancelado que já tem cobrança no provedor não é reaberto', async () => {
+    const { pedido } = await pedidoPix();
+    await entregar(eventoCriado(aurora.id, pedido.id));
+    await naLoja(pool, aurora.id, (c) =>
+      c.query("update pagamentos set status = 'cancelado' where pedido_id = $1", [pedido.id]),
+    );
+    await entregar(eventoCriado(aurora.id, pedido.id));
+    expect(await pagamentosDo(aurora.id, pedido.id)).toMatchObject([{ status: 'cancelado' }]);
   });
 
   it('erro repetível do provedor deixa o pagamento pendente; a entrega seguinte conclui a mesma cobrança', async () => {

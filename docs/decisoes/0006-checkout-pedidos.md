@@ -194,7 +194,7 @@ Baixos registrados:
 Nada crítico nem alto. Corrigidos os médios: o Pix vence 3 min antes da reserva e não é criado a menos disso; a página só mostra o código dentro do prazo; erro não repetível do provedor cancela o pagamento (antes ficava `pendente` sem código, ocupando o lugar da cobrança viva, e a página esperava para sempre); o código Pix tem formato no contrato (ASCII imprimível, até 512) e é conferido antes de gravar. Também corrigido: o 409 `metodo_indisponivel` passou para depois do limite por IP. Baixos registrados:
 - `GRANT UPDATE (pix_copia_cola, expira_em)` deixa o `app` reescrever o código de qualquer pagamento da loja; só o consumidor (`id_externo is null`) grava. Aceito pela regra "transições no NestJS".
 - O id externo do falso é previsível (UUIDv5 da loja e do pedido). Na 4b, a simulação e o webhook do falso exigem assinatura HMAC e nunca aceitam só o id externo.
-- A chave da cobrança é sempre a da tentativa 1: antes de recriar cobranças (cartão recusado, Pix vencido), calcular a tentativa pelas linhas existentes, senão o `ON CONFLICT DO NOTHING` silencia a nova.
+- A chave da cobrança é sempre a da tentativa 1: antes de recriar cobranças (cartão recusado, Pix vencido), calcular a tentativa pelas linhas existentes, senão o `ON CONFLICT DO NOTHING` silencia a nova. A recusada em definitivo, ainda sem id externo, não é uma nova tentativa: o reenvio pelo Master reabre a mesma linha, com a mesma chave (decisão 0011, fatia 4).
 - Repetir com a mesma chave um pedido de cartão criado antes desta fatia agora dá 409 (só dados de desenvolvimento).
 
 ## Revisão de segurança da fatia 3b (16/12/2026)

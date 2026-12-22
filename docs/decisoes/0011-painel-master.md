@@ -141,7 +141,7 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 
 - Só a fila `eventos` aparece. Falhas de `emails`, `tarefas`, `conciliacao`, `renovacao-frete` e `imagens` ficam fora.
 - Um evento parado antes da fila (publicador ou Redis fora do ar) não aparece.
-- **Cobrança recusada em definitivo não é refeita.** O consumidor cancela o pagamento, e a chave dele já está usada: o reenvio conclui sem cobrar, e o pedido expira. Vale para credenciais, requisição ou valor recusados, Pix ou fatura inválidos e provedor do pagamento desligado. Só é cobrada ao reenviar a que falhou antes de ter pagamento (loja sem integração ativa). A tela avisa. Mudar isso mexe no consumidor de cobrança (decisão 0006).
+- **Cobrança recusada em definitivo é refeita ao reenviar** (decidido com o usuário em 22/12/2026). O consumidor cancela o pagamento na recusa; no reenvio, o reabre e cobra com a mesma chave, que reencontra no provedor a cobrança já criada. Limites: só com o pedido aguardando pagamento e a mais de 3 minutos do fim da reserva; precisa de integração ativa, mas usa o provedor gravado no pagamento, mesmo que a loja tenha trocado de provedor; e a página do pedido que já mostrou a falha pode precisar ser recarregada. O comprador que viu a falha e fez outro pedido recebe também o código ou a fatura do primeiro, e pode pagar os dois.
 - Reenviar tarde nem sempre tem efeito: pedido vencido não é cobrado, e e-mail fora do prazo não sai.
 - O BullMQ só limpa os vencidos quando outro evento falha. Sem falha nova, um problema passa dos 30 dias.
 - Os jobs que já estavam na fila antes do deploy mantêm o prazo de 7 dias, e a falha de um deles limpa a lista por esse prazo.

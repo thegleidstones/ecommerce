@@ -71,7 +71,8 @@ interface CobrancaAPedir {
  *   2. Fora de transação, pede a cobrança ao provedor (timeout e repetições com a fila `eventos`).
  *   3. Noutra transação, grava id externo, código Pix ou página de pagamento e prazo, e o evento
  *      `pagamento.criado`.
- * Erro não repetível do provedor vira UnrecoverableError (vai para os problemas do Master).
+ * Erro não repetível do provedor cancela o pagamento e vira UnrecoverableError (vai para os
+ * problemas do Master). Reenviado de lá, o passo 1 reabre esse pagamento e cobra com a mesma chave.
  */
 @Injectable()
 export class CobrancaPedidoConsumidor implements ConsumidorEvento {
@@ -223,6 +224,12 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
     if (existente) return existente.idExterno ? null : paraPedir(existente, pedidoId, pedido);
     if (!provedorAtivo) return 'sem_provedor';
 
+    const reaberto = await this.reabrirRecusada(tx, tenantId, pedidoId);
+    if (reaberto) {
+      this.logger.log({ pedidoId, pagamentoId: reaberto.id }, 'cobrança recusada reaberta');
+      return paraPedir(reaberto, pedidoId, pedido);
+    }
+
     const [inserido] = await tx
       .insert(pagamentos)
       .values({
@@ -233,13 +240,34 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         metodo: metodo.data,
         valorCentavos: pedido.totalCentavos,
       })
-      // Outro worker gravou primeiro (índice da cobrança viva ou chave): relê a dele.
+      // Outro worker gravou ou reabriu primeiro (índice da cobrança viva ou chave): relê a dele.
       .onConflictDoNothing()
       .returning();
     if (inserido) return paraPedir(inserido, pedidoId, pedido);
 
     const vencedor = await this.cobrancaViva(tx, tenantId, pedidoId);
     return vencedor && !vencedor.idExterno ? paraPedir(vencedor, pedidoId, pedido) : null;
+  }
+
+  /**
+   * Cobrança que o provedor recusou em definitivo (`cancelarCobranca`), num evento reenviado pelo
+   * Master: volta a `pendente` com a mesma chave. A cobrança pode já existir no provedor (a recusa
+   * veio num passo seguinte): pela chave, ele devolve a mesma. Com id externo gravado, não reabre.
+   */
+  private async reabrirRecusada(tx: Transacao, tenantId: string, pedidoId: string) {
+    const [linha] = await tx
+      .update(pagamentos)
+      .set({ status: 'pendente' })
+      .where(
+        and(
+          eq(pagamentos.tenantId, tenantId),
+          eq(pagamentos.chaveIdempotencia, chaveCobranca(pedidoId)),
+          eq(pagamentos.status, 'cancelado'),
+          isNull(pagamentos.idExterno),
+        ),
+      )
+      .returning();
+    return linha;
   }
 
   private async cobrancaViva(tx: Transacao, tenantId: string, pedidoId: string) {
@@ -258,7 +286,7 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
     return linha;
   }
 
-  /** Erro não repetível: a cobrança sem id externo vira `cancelado` (nova tentativa, só com outra chave). */
+  /** Erro não repetível: a cobrança sem id externo vira `cancelado` (`reabrirRecusada` a retoma). */
   private async cancelarCobranca(tx: Transacao, tenantId: string, aPedir: CobrancaAPedir) {
     await tx
       .update(pagamentos)
@@ -309,7 +337,18 @@ export class CobrancaPedidoConsumidor implements ConsumidorEvento {
         ),
       )
       .returning({ id: pagamentos.id });
-    if (!gravado) return null;
+    if (!gravado) {
+      const [atual] = await tx
+        .select({ status: pagamentos.status, idExterno: pagamentos.idExterno })
+        .from(pagamentos)
+        .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.id, aPedir.pagamentoId)));
+      // Outra entrega recebeu uma recusa e cancelou a linha durante a chamada. Sem o erro, a
+      // cobrança criada se perderia em silêncio; a repetição reabre a linha e a reencontra.
+      if (aberto && atual?.status === 'cancelado' && atual.idExterno === null) {
+        throw new Error('Pagamento cancelado durante a criação da cobrança.');
+      }
+      return null;
+    }
 
     // Sem dado pessoal, código Pix nem página de pagamento no evento: só ids, método e valor.
     await gravarEventoOutbox(tx, {

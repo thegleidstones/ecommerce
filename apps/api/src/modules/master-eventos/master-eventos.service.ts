@@ -137,9 +137,15 @@ export class MasterEventosService {
         try {
           feito = await this.agirEmUm(id, executar);
         } catch (erro) {
-          // Só o nome do erro: a mensagem pode trazer o endereço do Redis.
+          // Só o nome do erro: a mensagem pode trazer o endereço do Redis. O evento e quem agiu ficam
+          // no log porque o comando ainda pode valer depois do limite, sem auditoria.
           this.logger.warn(
-            { acao, erro: erro instanceof Error ? erro.name : 'desconhecido' },
+            {
+              acao,
+              evento: id,
+              ator: autor.atorId,
+              erro: erro instanceof Error ? erro.name : 'desconhecido',
+            },
             'a fila falhou no meio da ação',
           );
           break;

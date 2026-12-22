@@ -153,7 +153,7 @@ export function ListaProblemas() {
           {/* `key`: desmarcar tudo fecha a confirmação, que não teria mais sobre o que agir. */}
           <Confirmacao
             key={`reenviar-${ids.length > 0}`}
-            descricao="Reenviar: o evento volta à fila, com novas tentativas. Uma cobrança que o provedor recusou não é refeita: o pedido expira."
+            descricao="Reenviar: o evento volta à fila, com novas tentativas. Uma cobrança só é refeita enquanto o pedido estiver no prazo."
             rotulo="Reenviar"
             pergunta={`Reenviar ${contarEventos(ids.length)}? Se a causa não foi resolvida, a falha se repete.`}
             rotuloConfirmar="Confirmar reenvio"
