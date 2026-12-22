@@ -224,6 +224,49 @@ export class EstoqueService {
     return this.encerrarReserva(tx, reservaId, 'baixada');
   }
 
+  /**
+   * Devolve ao disponível uma reserva já baixada (pedido pago cancelado; etapa 5, fatia 9a). O
+   * reservado não muda: já saiu na baixa. Guardada pelo status, como `baixar`.
+   */
+  async devolver(tx: Transacao, tenantId: string, reservaId: string): Promise<boolean> {
+    const [reserva] = await tx
+      .update(reservasEstoque)
+      .set({ status: 'liberada', encerradaEm: sql`now()` })
+      .where(
+        and(
+          eq(reservasEstoque.tenantId, tenantId),
+          eq(reservasEstoque.id, reservaId),
+          eq(reservasEstoque.status, 'baixada'),
+        ),
+      )
+      .returning();
+    if (!reserva) return false;
+
+    const { quantidade, variacaoId } = reserva;
+    const [saldo] = await tx
+      .update(estoqueSaldos)
+      .set({ disponivel: sql`${estoqueSaldos.disponivel} + ${quantidade}` })
+      .where(and(eq(estoqueSaldos.tenantId, tenantId), eq(estoqueSaldos.variacaoId, variacaoId)))
+      .returning();
+    if (!saldo) throw new Error(`Sem saldo para devolver a reserva ${reservaId}.`);
+
+    const [mov] = await tx
+      .insert(estoqueMovimentacoes)
+      .values({
+        tenantId,
+        variacaoId,
+        tipo: 'entrada',
+        quantidade,
+        saldoApos: saldo.disponivel,
+        origem: 'pedido',
+        referenciaId: reserva.pedidoId,
+        ...this.autor(),
+      })
+      .returning();
+    await this.evento(tx, mov!);
+    return true;
+  }
+
   private async encerrarReserva(
     tx: Transacao,
     reservaId: string,

@@ -46,11 +46,16 @@ export const statusPagamentoSchema = z.enum(STATUS_PAGAMENTO);
 export type StatusPagamento = z.infer<typeof statusPagamentoSchema>;
 
 /**
- * Por que um pagamento com o dinheiro dentro não pagou o pedido (etapa 5, fatia 5a): valor
+ * Por que o dinheiro de um pagamento precisa voltar ao comprador (etapa 5, fatia 5a): valor
  * diferente do pedido, pedido já encerrado (cancelado), ou pago depois de expirar sem estoque para
- * reservar de novo. O dinheiro precisa voltar ao comprador.
+ * reservar de novo. `pedido_cancelado` (fatia 9a): o pedido estava pago e a loja o cancelou.
  */
-export const MOTIVOS_DIVERGENCIA = ['valor', 'pedido_encerrado', 'sem_saldo'] as const;
+export const MOTIVOS_DIVERGENCIA = [
+  'valor',
+  'pedido_encerrado',
+  'sem_saldo',
+  'pedido_cancelado',
+] as const;
 export const motivoDivergenciaSchema = z.enum(MOTIVOS_DIVERGENCIA);
 export type MotivoDivergencia = z.infer<typeof motivoDivergenciaSchema>;
 

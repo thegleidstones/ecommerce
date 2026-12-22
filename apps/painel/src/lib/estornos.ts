@@ -37,6 +37,7 @@ export const ROTULO_DIVERGENCIA: Record<MotivoDivergencia, string> = {
   valor: 'Valor pago diferente do cobrado',
   pedido_encerrado: 'Pago depois que o pedido foi encerrado',
   sem_saldo: 'Pago depois de expirar, sem estoque para reservar de novo',
+  pedido_cancelado: 'Pedido cancelado pela loja',
 };
 
 export type SituacaoDevolucao = 'a_devolver' | 'devolvendo' | 'devolvido' | 'falhou';

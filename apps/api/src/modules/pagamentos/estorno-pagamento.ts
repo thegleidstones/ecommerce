@@ -1,3 +1,4 @@
+import type { MotivoDivergencia } from '@ecommerce/contratos';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { type AutorRegistro, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
@@ -12,6 +13,62 @@ export const EVENTO_PAGAMENTO_ESTORNADO = 'pagamento.estornado';
 export const EVENTO_ESTORNO_FALHOU = 'pagamento.estorno_falhou';
 /** Contestação encerrada: `desfecho` 'ganha' (o dinheiro ficou) ou 'perdida' (voltou; fatia 6a). */
 export const EVENTO_CONTESTACAO_ENCERRADA = 'pagamento.contestacao_encerrada';
+
+export interface PedidoDeEstorno {
+  tenantId: string;
+  pagamentoId: string;
+  provedor: string;
+  motivo: MotivoDivergencia;
+  /** Estado do estorno antes deste pedido: null ou `falhou`. */
+  estadoAnterior: string | null;
+  /**
+   * Pagamento que ainda não era divergente (pedido pago cancelado; etapa 5, fatia 9a): grava a
+   * divergência com o motivo e este valor recebido, no mesmo UPDATE.
+   */
+  valorRecebidoCentavos?: number;
+}
+
+/**
+ * Grava o pedido de estorno na transação de quem chama, que já travou o pagamento e conferiu que ele
+ * pode ser devolvido: estorno `solicitado`, o evento que leva o worker ao provedor e a auditoria.
+ */
+export async function pedirEstorno(
+  tx: Transacao,
+  autor: AutorRegistro,
+  pedido: PedidoDeEstorno,
+): Promise<void> {
+  const { tenantId, pagamentoId, valorRecebidoCentavos } = pedido;
+  const [gravado] = await tx
+    .update(pagamentos)
+    .set({
+      estornoEstado: 'solicitado',
+      estornoSolicitadoEm: sql`now()`,
+      estornoErroCodigo: null,
+      ...(valorRecebidoCentavos === undefined
+        ? {}
+        : { divergencia: pedido.motivo, divergenteEm: sql`now()`, valorRecebidoCentavos }),
+    })
+    .where(and(eq(pagamentos.tenantId, tenantId), eq(pagamentos.id, pagamentoId)))
+    .returning({ marca: sql<string>`${pagamentos.estornoSolicitadoEm}::text` });
+  await gravarEventoOutbox(tx, {
+    tenantId,
+    tipo: EVENTO_ESTORNO_SOLICITADO,
+    agregadoId: pagamentoId,
+    // A marca (instante do pedido) faz um evento antigo não atender um pedido novo (I3).
+    dados: { pagamentoId, marca: gravado!.marca },
+    // Uma por pedido de estorno: tentar de novo depois de `falhou` gera outro evento.
+    chaveIdempotencia: `${EVENTO_ESTORNO_SOLICITADO}:${pagamentoId}:${gravado!.marca}`,
+  });
+  await registrarAuditoriaLoja(tx, autor, tenantId, {
+    acao: 'pagamento.estorno_solicitado',
+    alvo: `pagamento:${pagamentoId}`,
+    dados: {
+      provedor: pedido.provedor,
+      motivo: pedido.motivo,
+      status_anterior: pedido.estadoAnterior,
+    },
+  });
+}
 
 /**
  * Conclui o estorno confirmado pelo provedor, na transação de quem chama: o pagamento passa a

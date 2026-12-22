@@ -267,6 +267,13 @@
       "when": 1797947905514,
       "tag": "0037_aviso_pedido_pago",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797949225408,
+      "tag": "0038_cancelar_pedido_pago",
+      "breakpoints": true
     }
   ]
 }

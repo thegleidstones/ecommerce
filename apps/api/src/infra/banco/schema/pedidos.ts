@@ -108,9 +108,11 @@ export const pedidos = pgTable(
     check('pedidos_cpf', sql`${t.clienteCpf} ~ '^[0-9]{11}$'`),
     check('pedidos_hash', sql`${t.hashCorpo} ~ '^[0-9a-f]{64}$'`),
     check('pedidos_carrinho_resumo', sql`${t.carrinhoResumo} ~ '^[0-9a-f]{64}$'`),
+    // O pedido pago e depois cancelado guarda a data do pagamento (etapa 5, fatia 9a).
     check(
       'pedidos_datas_coerentes',
-      sql`(${t.status} = 'pago') = (${t.pagoEm} is not null)
+      sql`(${t.status} <> 'pago' or ${t.pagoEm} is not null)
+        and (${t.pagoEm} is null or ${t.status} in ('pago', 'cancelado'))
         and (${t.status} in ('expirado', 'cancelado')) = (${t.encerradoEm} is not null)`,
     ),
   ],
@@ -218,8 +220,9 @@ export const pagamentos = pgTable(
      */
     urlPagamento: text('url_pagamento'),
     /**
-     * O dinheiro entrou e o pedido não pôde ser pago (etapa 5, fatia 5a): 'valor',
-     * 'pedido_encerrado' ou 'sem_saldo'. Gravada com o evento pagamento.divergente.
+     * O dinheiro precisa voltar ao comprador. O pedido não pôde ser pago (etapa 5, fatia 5a):
+     * 'valor', 'pedido_encerrado' ou 'sem_saldo', com o evento pagamento.divergente. Ou o pedido
+     * pago foi cancelado pela loja (fatia 9a): 'pedido_cancelado', já com o estorno solicitado.
      */
     divergencia: text('divergencia'),
     divergenteEm: instante('divergente_em'),
@@ -287,7 +290,7 @@ export const pagamentos = pgTable(
     ),
     check(
       'pagamentos_divergencia_valida',
-      sql`${t.divergencia} is null or ${t.divergencia} in ('valor', 'pedido_encerrado', 'sem_saldo')`,
+      sql`${t.divergencia} is null or ${t.divergencia} in ('valor', 'pedido_encerrado', 'sem_saldo', 'pedido_cancelado')`,
     ),
     check(
       'pagamentos_estorno_estado_valido',

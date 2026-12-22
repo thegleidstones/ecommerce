@@ -115,7 +115,7 @@ const DESCRICAO: Record<MetodoCobranca, string> = {
 };
 
 /** Motivo do estorno no Asaas: fixo, sem dado pessoal (aparece no extrato do lojista). */
-const DESCRICAO_ESTORNO = 'Devolução de pagamento sem pedido (loja virtual)';
+const DESCRICAO_ESTORNO = 'Devolução de pagamento (loja virtual)';
 
 /**
  * Página de pagamento do Asaas, ou null: https, sem usuário nem porta, host na lista

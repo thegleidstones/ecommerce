@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   autorizacaoFreteRespostaSchema,
+  cancelamentoConflitoSchema,
   envioConflitoSchema,
   envioPainelSchema,
   impressaoEnvioRespostaSchema,
@@ -13,6 +14,7 @@ import type { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
 import { carregarConfiguracao, CONFIGURACAO } from '../../src/config/configuracao.js';
+import { executarTransacao } from '../../src/infra/banco/transacao.js';
 import { VarredorPedidos } from '../../src/infra/banco/varredor-pedidos.service.js';
 import { chaveRedisDaLoja } from '../../src/infra/redis/chaves.js';
 import { REDIS } from '../../src/infra/redis/redis.module.js';
@@ -29,6 +31,7 @@ import {
 } from '../../src/modules/frete/envios.js';
 import { type DesfechoEnvio, EnviosService } from '../../src/modules/frete/envios.service.js';
 import { RastreioEnviosService } from '../../src/modules/frete/rastreio-envios.service.js';
+import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 import {
@@ -866,5 +869,63 @@ describe('etiqueta: acesso, isolamento e varredura', () => {
     expect((await comprar(loja, pedidoId)).statusCode).toBe(202);
     expect(await processar(loja, await evento(loja, EVENTO_ENVIO_SOLICITADO))).toBe('gerado');
     expect(provedor.chamadasDe('checkout')).toHaveLength(1);
+  });
+});
+
+describe('cancelar o pedido e a etiqueta (etapa 5, fatia 9a)', () => {
+  /** Pedido pago de verdade: reservas baixadas e um pagamento aprovado do provedor falso. */
+  async function pedidoComPagamento(loja: Loja): Promise<string> {
+    const pedidoId = await novoPedido(loja, { pago: false });
+    await consultar(
+      loja.id,
+      `insert into pagamentos (tenant_id, pedido_id, provedor, chave_idempotencia, id_externo,
+         metodo, valor_centavos, status)
+       select tenant_id, id, 'falso', gen_random_uuid(), $2, 'pix', total_centavos, 'aprovado'
+       from pedidos where id = $1`,
+      [pedidoId, randomUUID()],
+    );
+    await executarTransacao(poolApp, loja.id, (tx) =>
+      app.get(PedidosService, { strict: false }).transicionar(tx, loja.id, pedidoId, 'pago'),
+    );
+    return pedidoId;
+  }
+  const cancelarPedido = (loja: Loja, pedidoId: string) =>
+    painel('POST', `/painel/pedidos/${pedidoId}/cancelar`, loja);
+
+  it('ao mesmo tempo, só um vence', async () => {
+    const loja = await novaLoja();
+    for (let i = 0; i < 4; i++) {
+      const pedidoId = await pedidoComPagamento(loja);
+      const [compra, cancelamento] = await Promise.all([
+        comprar(loja, pedidoId),
+        cancelarPedido(loja, pedidoId),
+      ]);
+      const { status, envio } = await detalhe(loja, pedidoId);
+      if (cancelamento.statusCode === 202) {
+        expect(motivoDe(compra)).toBe('nao_pago');
+        expect({ status, envio }).toEqual({ status: 'cancelado', envio: null });
+      } else {
+        expect(cancelamento.statusCode, cancelamento.body).toBe(409);
+        expect(cancelamentoConflitoSchema.parse(cancelamento.json()).motivo).toBe('etiqueta_ativa');
+        expect(compra.statusCode, compra.body).toBe(202);
+        expect({ status, estado: envio?.estado }).toEqual({ status: 'pago', estado: 'solicitado' });
+      }
+    }
+  });
+
+  it('com a etiqueta gerada recusa; depois de cancelar a etiqueta, cancela o pedido', async () => {
+    const loja = await novaLoja();
+    const pedidoId = await pedidoComPagamento(loja);
+    await comprarEProcessar(loja, pedidoId);
+    const recusa = await cancelarPedido(loja, pedidoId);
+    expect(recusa.statusCode, recusa.body).toBe(409);
+    expect(cancelamentoConflitoSchema.parse(recusa.json()).motivo).toBe('etiqueta_ativa');
+
+    const etiqueta = await painel('POST', `/painel/pedidos/${pedidoId}/envio/cancelar`, loja);
+    expect(etiqueta.statusCode, etiqueta.body).toBe(202);
+    expect(await processarCancelamento(loja)).toBe('cancelado');
+    const resposta = await cancelarPedido(loja, pedidoId);
+    expect(resposta.statusCode, resposta.body).toBe(202);
+    expect((await detalhe(loja, pedidoId)).status).toBe('cancelado');
   });
 });

@@ -71,10 +71,13 @@ export class TransicaoInvalidaError extends Error {
   }
 }
 
-/** Pedido aguardando pagamento sem todas as reservas ativas: não pode virar pago. */
+/**
+ * Pedido aguardando pagamento sem todas as reservas ativas (não pode virar pago), ou pago sem todas
+ * as reservas baixadas (não pode ser cancelado).
+ */
 export class ReservasInconsistentesError extends Error {
   constructor(readonly pedidoId: string) {
-    super('Reservas do pedido não estão todas ativas.');
+    super('Reservas do pedido não estão no estado esperado.');
   }
 }
 
@@ -317,8 +320,8 @@ export class PedidosService {
   }
 
   /**
-   * Muda o status (único caminho, regras em transicoes-pedido.ts). Trava o pedido, baixa, libera ou
-   * refaz as reservas e grava `pedido.<status>`. Mesmo status de novo devolve false (consumidor
+   * Muda o status (único caminho, regras em transicoes-pedido.ts). Trava o pedido, baixa, libera,
+   * refaz ou devolve as reservas e grava `pedido.<status>`. Mesmo status de novo devolve false (consumidor
    * repetido); transição proibida lança TransicaoInvalidaError (antes de escrever); pedido
    * inexistente na loja devolve null. Pagamento tardio sem saldo lança SemSaldoError depois de
    * escrever: quem chama desfaz (transação ou savepoint).
@@ -342,6 +345,8 @@ export class PedidosService {
     const efeito = efeitoNasReservas(de, para);
     if (efeito === 'reservar_e_baixar') {
       await this.reservarEBaixar(tx, pedido);
+    } else if (efeito === 'devolver') {
+      await this.devolverAoEstoque(tx, pedido);
     } else if (efeito) {
       const reservas = await this.estoque.reservasDoPedido(tx, tenantId, pedidoId);
       let mudaram = 0;
@@ -363,7 +368,8 @@ export class PedidosService {
       .update(pedidos)
       .set({
         status: para,
-        pagoEm: para === 'pago' ? sql`now()` : null,
+        // O cancelamento de um pedido pago guarda a data do pagamento.
+        ...(para === 'pago' ? { pagoEm: sql`now()` } : {}),
         encerradoEm: para === 'expirado' || para === 'cancelado' ? sql`now()` : null,
       })
       .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId)))
@@ -403,6 +409,34 @@ export class PedidosService {
     if (faltando.length > 0) throw new SemSaldoError(faltando);
     for (const id of novas) {
       if (!(await this.estoque.baixar(tx, id))) throw new ReservasInconsistentesError(pedido.id);
+    }
+  }
+
+  /**
+   * Pedido pago cancelado (etapa 5, fatia 9a): cada item volta ao disponível, em ordem de variação.
+   * Só as reservas `baixada`: o pagamento tardio deixa ao lado uma `liberada`, que já voltou. Se elas
+   * não cobrem exatamente os itens, ReservasInconsistentesError desfaz tudo.
+   */
+  private async devolverAoEstoque(tx: Transacao, pedido: LinhaPedido): Promise<void> {
+    const itens = await tx
+      .select({ variacaoId: pedidoItens.variacaoId, quantidade: pedidoItens.quantidade })
+      .from(pedidoItens)
+      .where(and(eq(pedidoItens.tenantId, pedido.tenantId), eq(pedidoItens.pedidoId, pedido.id)));
+    const baixadas = (await this.estoque.reservasDoPedido(tx, pedido.tenantId, pedido.id)).filter(
+      (r) => r.status === 'baixada',
+    );
+    const porVariacao = new Map(baixadas.map((r) => [r.variacaoId, r.quantidade]));
+    if (
+      itens.length === 0 ||
+      baixadas.length !== itens.length ||
+      itens.some((i) => porVariacao.get(i.variacaoId) !== i.quantidade)
+    ) {
+      throw new ReservasInconsistentesError(pedido.id);
+    }
+    for (const reserva of baixadas) {
+      if (!(await this.estoque.devolver(tx, pedido.tenantId, reserva.id))) {
+        throw new ReservasInconsistentesError(pedido.id);
+      }
     }
   }
 

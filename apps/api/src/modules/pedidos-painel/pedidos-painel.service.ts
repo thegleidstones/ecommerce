@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import {
+  type CancelamentoPedidoPainel,
   type CompraEnvioEntrada,
   type EnvioPainel,
   emailProblemaSchema,
@@ -33,9 +34,14 @@ import {
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { CotacaoFreteService, FreteIndisponivelError } from '../frete/cotacao-frete.service.js';
 import { conflitoEnvio } from '../frete/envios.js';
-import { EnviosService, servicoGeraEtiqueta } from '../frete/envios.service.js';
+import {
+  EnviosService,
+  type ImpedimentoDoEnvio,
+  servicoGeraEtiqueta,
+} from '../frete/envios.service.js';
 import { ErroProvedorFrete, type OpcaoCotada } from '../frete/provedor-frete.js';
 import { EstornoPagamentoService } from '../pagamentos/estorno-pagamento.service.js';
+import { impedimentoCancelamento, pagamentoDoPedido } from './cancelamento-pedido.js';
 
 const instante = (valor: Date | string) => new Date(valor).toISOString();
 
@@ -275,6 +281,7 @@ export class PedidosPainelService {
         .orderBy(desc(pagamentos.createdAt));
       const envio = await this.envios.doPedido(tx, tenantId, id);
       const pendencia = await this.envios.pendenciaPagamento(tx, tenantId, id);
+      const impedimentoEnvio = await this.envios.impedeCancelarPedido(tx, tenantId, id);
       // Um e-mail do pedido com problema basta; a reclamação vem antes, depois o aviso mais recente.
       const [email] = await tx
         .select({ problema: emailsPedido.entrega })
@@ -288,10 +295,18 @@ export class PedidosPainelService {
         )
         .orderBy(desc(sql`${emailsPedido.entrega} = 'reclamado'`), desc(emailsPedido.entregaEm))
         .limit(1);
-      return { pedido, itens, cobrancas, envio, pendencia, emailProblema: email?.problema ?? null };
+      return {
+        pedido,
+        itens,
+        cobrancas,
+        envio,
+        pendencia,
+        impedimentoEnvio,
+        emailProblema: email?.problema ?? null,
+      };
     });
     if (!detalhe) throw new NotFoundException();
-    const { pedido, itens, cobrancas, envio, pendencia, emailProblema } = detalhe;
+    const { pedido, itens, cobrancas, envio, pendencia, impedimentoEnvio, emailProblema } = detalhe;
     const pagamentosPainel = await this.paraPagamentosPainel(tenantId, cobrancas);
     const ator = this.contexto.atual()?.ator;
     const podeGerirEnvio =
@@ -341,7 +356,27 @@ export class PedidosPainelService {
       encerradoEm: pedido.encerradoEm?.toISOString() ?? null,
       envio,
       podeGerirEnvio,
+      cancelamento: await this.cancelamento(tenantId, pedido.status, impedimentoEnvio, cobrancas),
     };
+  }
+
+  /** Se o pedido pode ser cancelado (etapa 5, fatia 9a). O provedor só é conferido se o resto passa. */
+  private async cancelamento(
+    tenantId: string,
+    statusPedido: string,
+    envio: ImpedimentoDoEnvio | null,
+    cobrancas: LinhaPagamento[],
+  ): Promise<CancelamentoPedidoPainel> {
+    const pagamento = pagamentoDoPedido(cobrancas);
+    const motivo = impedimentoCancelamento({ statusPedido, envio, pagamento });
+    if (motivo) return { permitido: false, motivo };
+    if (
+      pagamento?.status === 'aprovado' &&
+      !(await this.estornos.provedorDisponivel(tenantId, pagamento.provedor))
+    ) {
+      return { permitido: false, motivo: 'pagamento_indisponivel' };
+    }
+    return { permitido: true, motivo: null };
   }
 
   /**

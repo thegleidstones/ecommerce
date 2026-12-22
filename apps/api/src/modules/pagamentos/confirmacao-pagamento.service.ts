@@ -192,7 +192,7 @@ export class ConfirmacaoPagamentoService {
    *   - contestação aberta: a contestação foi perdida, o pagamento fica `estornado`;
    *   - pagamento aprovado sem nenhum dos dois: estorno feito no provedor (à mão na conta dele). O
    *     pagamento fica `estornado` com `estornado_fora_em`, e o pedido continua como estava
-   *     (cancelar pedido pago fica fora desta frente: o dono decide pelo painel).
+   *     (a loja decide se o cancela pelo painel: CancelamentoPedidoService).
    */
   private async aplicarEstorno(
     tx: Transacao,

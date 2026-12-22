@@ -157,6 +157,30 @@ export const clientePedidoPainelSchema = z.object({
 });
 export type ClientePedidoPainel = z.infer<typeof clientePedidoPainelSchema>;
 
+/**
+ * Por que um pedido não pode ser cancelado (etapa 5, fatia 9a):
+ *   - `nao_pago`: o pedido não está pago (inclusive já cancelado);
+ *   - `etiqueta_ativa`: há etiqueta em andamento, comprada ou gerada: cancele a etiqueta antes;
+ *   - `ja_enviado`: a transportadora já recebeu o pacote (ou um dos volumes);
+ *   - `contestacao_aberta`: chargeback em disputa, o provedor decide;
+ *   - `pagamento_indisponivel`: não há pagamento a devolver, ou o provedor dele não está disponível.
+ */
+export const motivoNaoCancelavelSchema = z.enum([
+  'nao_pago',
+  'etiqueta_ativa',
+  'ja_enviado',
+  'contestacao_aberta',
+  'pagamento_indisponivel',
+]);
+export type MotivoNaoCancelavel = z.infer<typeof motivoNaoCancelavelSchema>;
+
+/** Situação do cancelamento no detalhe do pedido. `motivo` só quando não é permitido. */
+export const cancelamentoPedidoPainelSchema = z.object({
+  permitido: z.boolean(),
+  motivo: motivoNaoCancelavelSchema.nullable(),
+});
+export type CancelamentoPedidoPainel = z.infer<typeof cancelamentoPedidoPainelSchema>;
+
 /** GET /painel/pedidos/:id */
 export const pedidoDetalhePainelSchema = pedidoResumoPainelSchema.extend({
   subtotalCentavos: z.int().min(0),
@@ -180,6 +204,11 @@ export const pedidoDetalhePainelSchema = pedidoResumoPainelSchema.extend({
    * que gera etiqueta. Quem pode comprar é outra pergunta (`envios.gerir`).
    */
   podeGerirEnvio: z.boolean(),
+  /**
+   * Calculado pela API (etapa 5, fatia 9a). Quem pode cancelar é outra pergunta (`pedidos.cancelar`).
+   * Com `default`: o painel novo aceita a API antiga.
+   */
+  cancelamento: cancelamentoPedidoPainelSchema.default({ permitido: false, motivo: null }),
 });
 export type PedidoDetalhePainel = z.infer<typeof pedidoDetalhePainelSchema>;
 
@@ -205,3 +234,15 @@ export const estornoConflitoSchema = z.object({
   motivo: z.enum(['nao_estornavel', 'estorno_em_andamento']),
 });
 export type EstornoConflito = z.infer<typeof estornoConflitoSchema>;
+
+/**
+ * POST /painel/pedidos/:id/cancelar (etapa 5, fatia 9a), corpo vazio. Dono e gerente
+ * (`pedidos.cancelar`). 202 com o detalhe (`pedidoDetalhePainelSchema`): o pedido já sai `cancelado`
+ * e os itens de volta ao estoque; a devolução do dinheiro roda no worker. 404 se o pedido não é da
+ * loja; 409 com este corpo.
+ */
+export const cancelamentoConflitoSchema = z.object({
+  mensagem: z.string(),
+  motivo: motivoNaoCancelavelSchema,
+});
+export type CancelamentoConflito = z.infer<typeof cancelamentoConflitoSchema>;

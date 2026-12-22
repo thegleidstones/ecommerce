@@ -23,17 +23,21 @@ import {
 } from '@ecommerce/contratos';
 import { AcessoLojista } from '../../infra/auth/decoradores.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
+import { CancelamentoPedidoService } from './cancelamento-pedido.service.js';
 import { PedidosPainelService } from './pedidos-painel.service.js';
 
 /**
  * Pedidos no painel do lojista (loja no cabeçalho x-loja, conferida pelo guard). Leitura, o estorno
- * de pagamento divergente (só o dono; etapa 5, fatia 5a) e a etiqueta de envio (dono e gerente;
- * fatia 8d), auditados no serviço. A leitura do lojista não é auditada, como no catálogo; o acesso assistido da equipe (Master), quando
+ * de pagamento divergente (só o dono; etapa 5, fatia 5a), a etiqueta de envio (fatia 8d) e o
+ * cancelamento do pedido pago (fatia 9a), os dois do dono e do gerente, auditados no serviço. A leitura do lojista não é auditada, como no catálogo; o acesso assistido da equipe (Master), quando
  * existir, terá de auditar estas rotas (decisão 0007).
  */
 @Controller('painel')
 export class PedidosPainelController {
-  constructor(private readonly pedidos: PedidosPainelService) {}
+  constructor(
+    private readonly pedidos: PedidosPainelService,
+    private readonly cancelamentos: CancelamentoPedidoService,
+  ) {}
 
   @Get('pedidos')
   @AcessoLojista('pedidos.ler')
@@ -48,6 +52,20 @@ export class PedidosPainelController {
   @AcessoLojista('pedidos.ler')
   @Header('Cache-Control', 'no-store')
   obter(@Param('id', ParseUUIDPipe) id: string): Promise<PedidoDetalhePainel> {
+    return this.pedidos.obter(id);
+  }
+
+  /**
+   * Cancela um pedido pago (etapa 5, fatia 9a). 202 com o detalhe: o pedido já está cancelado e os
+   * itens no estoque; a devolução do dinheiro roda no worker. 409 com o motivo
+   * (cancelamentoConflitoSchema).
+   */
+  @Post('pedidos/:id/cancelar')
+  @AcessoLojista('pedidos.cancelar')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  async cancelar(@Param('id', ParseUUIDPipe) id: string): Promise<PedidoDetalhePainel> {
+    await this.cancelamentos.cancelar(id);
     return this.pedidos.obter(id);
   }
 

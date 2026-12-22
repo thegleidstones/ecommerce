@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cancelamentoConflitoSchema,
   estornoConflitoSchema,
   listarPedidosConsultaSchema,
   mascararCpf,
@@ -79,6 +80,29 @@ describe('clientePedidoPainelSchema', () => {
       expect(schema.parse({ ...cliente, emailProblema }).emailProblema).toBe(emailProblema);
     }
     expect(schema.safeParse({ ...cliente, emailProblema: 'outro' }).success).toBe(false);
+  });
+});
+
+describe('cancelamento do pedido pago', () => {
+  it('sem o campo (API antiga), não é permitido', () => {
+    const { cancelamento } = pedidoDetalhePainelSchema.shape;
+    expect(cancelamento.parse(undefined)).toEqual({ permitido: false, motivo: null });
+    expect(cancelamento.safeParse({ permitido: false, motivo: 'outro' }).success).toBe(false);
+  });
+
+  it('conflito: só os motivos do contrato', () => {
+    for (const motivo of [
+      'nao_pago',
+      'etiqueta_ativa',
+      'ja_enviado',
+      'contestacao_aberta',
+      'pagamento_indisponivel',
+    ]) {
+      expect(cancelamentoConflitoSchema.safeParse({ mensagem: 'x', motivo }).success).toBe(true);
+    }
+    expect(cancelamentoConflitoSchema.safeParse({ mensagem: 'x', motivo: 'outro' }).success).toBe(
+      false,
+    );
   });
 });
 

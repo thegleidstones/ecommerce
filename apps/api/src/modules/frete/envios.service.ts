@@ -90,6 +90,9 @@ export type CotarDeNovo = () => Promise<OpcaoCotada[]>;
 /** Envios que ainda podem ter etiqueta a imprimir. */
 const IMPRIMIVEIS: readonly EstadoEnvio[] = ['gerado', 'postado', 'nao_entregue'];
 
+/** Envios que já saíram da loja. */
+const ENVIADOS: readonly EstadoEnvio[] = ['postado', 'entregue', 'nao_entregue'];
+
 /** Mais volumes que isso num envio: o serviço não serve para a etiqueta. */
 export const MAX_VOLUMES_ENVIO = 100;
 
@@ -157,6 +160,45 @@ export class EnviosService {
       )
       .limit(1);
     return linha !== undefined;
+  }
+
+  /**
+   * O que no envio impede cancelar o pedido (etapa 5, fatia 9a), ou null. `ja_enviado`: a
+   * transportadora já recebeu o pacote ou um dos volumes. `etiqueta_ativa`: compra ou cancelamento em
+   * andamento, ou etiqueta no provedor. `falhou` sem etiqueta no provedor não impede.
+   */
+  async impedeCancelarPedido(
+    tx: Transacao,
+    tenantId: string,
+    pedidoId: string,
+  ): Promise<ImpedimentoDoEnvio | null> {
+    return impedimentoDoEnvio(await this.vigente(tx, tenantId, pedidoId));
+  }
+
+  /**
+   * O mesmo que `impedeCancelarPedido`, para quem vai cancelar o pedido agora e já o travou (sem
+   * isso, uma compra nova poderia entrar no meio): trava o envio e, sem impedimento, encerra o que
+   * tinha falhado sem etiqueta no provedor.
+   */
+  async conferirParaCancelarPedido(
+    tx: Transacao,
+    tenantId: string,
+    pedidoId: string,
+  ): Promise<ImpedimentoDoEnvio | null> {
+    const atual = await this.vigente(tx, tenantId, pedidoId, true);
+    const impedimento = impedimentoDoEnvio(atual);
+    if (atual && !impedimento) {
+      await tx
+        .update(envios)
+        .set({ estado: 'cancelado' })
+        .where(and(eq(envios.tenantId, tenantId), eq(envios.id, atual.id)));
+      await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
+        acao: 'envio.cancelado',
+        alvo: `pedido:${pedidoId}`,
+        dados: { provedor: atual.provedor, status_anterior: 'falhou', status_novo: 'cancelado' },
+      });
+    }
+    return impedimento;
   }
 
   /** Envio do pedido para o painel: o vigente ou, sem ele, o último cancelado. */
@@ -694,6 +736,7 @@ export class EnviosService {
       .select({
         total: sql<number>`count(*)::int`,
         comprometidas: sql<number>`(count(*) filter (where ${inArray(envioEtiquetas.estado, [...COMPROMETIDAS])}))::int`,
+        postadas: sql<number>`(count(*) filter (where ${inArray(envioEtiquetas.estado, [...POSTADAS])}))::int`,
         canceladas: sql<number>`(count(*) filter (where ${eq(envioEtiquetas.estado, 'cancelada')}))::int`,
       })
       .from(envioEtiquetas)
@@ -703,6 +746,7 @@ export class EnviosService {
       estado: estadoEnvioSchema.parse(envio.estado),
       etiquetas: contagem?.total ?? 0,
       comprometidas: contagem?.comprometidas ?? 0,
+      postadas: contagem?.postadas ?? 0,
       canceladas: contagem?.canceladas ?? 0,
     };
   }
@@ -1097,6 +1141,16 @@ export class EnviosService {
   }
 }
 
+export type ImpedimentoDoEnvio = 'etiqueta_ativa' | 'ja_enviado';
+
+function impedimentoDoEnvio(
+  envio: Pick<EnvioVigente, 'estado' | 'comprometidas' | 'postadas'> | null,
+): ImpedimentoDoEnvio | null {
+  if (!envio) return null;
+  if (envio.postadas > 0 || ENVIADOS.includes(envio.estado)) return 'ja_enviado';
+  return envio.estado === 'falhou' && envio.comprometidas === 0 ? null : 'etiqueta_ativa';
+}
+
 interface EnvioVigente {
   id: string;
   estado: EstadoEnvio;
@@ -1104,8 +1158,12 @@ interface EnvioVigente {
   servicoId: string;
   documentoTipo: string;
   nfeChave: string | null;
-  /** Quantas etiquetas o envio tem, quantas estão no provedor (carrinho ou pagas) e canceladas. */
+  /**
+   * Quantas etiquetas o envio tem, quantas estão no provedor (carrinho ou pagas), quantas a
+   * transportadora já recebeu e quantas foram canceladas.
+   */
   etiquetas: number;
   comprometidas: number;
+  postadas: number;
   canceladas: number;
 }

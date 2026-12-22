@@ -59,6 +59,15 @@ describe('envios', () => {
   });
 });
 
+describe('cancelar pedido pago', () => {
+  it('dono e gerente cancelam; operador e somente leitura não', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'pedidos.cancelar'),
+    );
+    expect(comPermissao).toEqual(['dono', 'gerente']);
+  });
+});
+
 describe('dados da loja', () => {
   it('dono e gerente alteram o contato; os outros papéis só leem', () => {
     const comPermissao = papelLojistaSchema.options.filter((papel) =>

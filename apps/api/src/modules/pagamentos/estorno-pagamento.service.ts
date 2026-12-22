@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { EstornoConflito } from '@ecommerce/contratos';
+import { type EstornoConflito, motivoDivergenciaSchema } from '@ecommerce/contratos';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
@@ -10,11 +10,7 @@ import { pagamentos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import {
-  concluirEstorno,
-  EVENTO_ESTORNO_FALHOU,
-  EVENTO_ESTORNO_SOLICITADO,
-} from './estorno-pagamento.js';
+import { concluirEstorno, EVENTO_ESTORNO_FALHOU, pedirEstorno } from './estorno-pagamento.js';
 import {
   type CobrancaConsultada,
   type DesfechoEstorno,
@@ -62,7 +58,8 @@ interface EstadoEstornavel {
 
 /**
  * Estorno de pagamentos divergentes (etapa 5, fatia 5a; decisão 0008). O dinheiro entrou e o
- * pedido não pôde ser pago: o dono devolve o total ao comprador.
+ * pedido não pôde ser pago: o dono devolve o total ao comprador. O cancelamento de um pedido pago
+ * (fatia 9a, CancelamentoPedidoService) grava o mesmo pedido de estorno; daí em diante é igual.
  *   - `solicitar` (API, rota do dono): numa transação, trava o pagamento, confere se é estornável e
  *     grava o estorno `solicitado`, o evento `pagamento.estorno_solicitado` e a auditoria.
  *   - `processar` (worker, consumidor do evento): fora de transação, pede o estorno ao provedor do
@@ -135,32 +132,12 @@ export class EstornoPagamentoService {
       if (!EstornoPagamentoService.estadoEstornavel(pagamento) || !disponivel) {
         throw conflito('nao_estornavel');
       }
-      const [gravado] = await tx
-        .update(pagamentos)
-        .set({
-          estornoEstado: 'solicitado',
-          estornoSolicitadoEm: sql`now()`,
-          estornoErroCodigo: null,
-        })
-        .where(doPagamento)
-        .returning({ marca: sql<string>`${pagamentos.estornoSolicitadoEm}::text` });
-      await gravarEventoOutbox(tx, {
+      await pedirEstorno(tx, autorDoContexto(this.contexto.atual()), {
         tenantId,
-        tipo: EVENTO_ESTORNO_SOLICITADO,
-        agregadoId: pagamentoId,
-        // A marca (instante do pedido) faz um evento antigo não atender um pedido novo (I3).
-        dados: { pagamentoId, marca: gravado!.marca },
-        // Uma por pedido de estorno: tentar de novo depois de `falhou` gera outro evento.
-        chaveIdempotencia: `${EVENTO_ESTORNO_SOLICITADO}:${pagamentoId}:${gravado!.marca}`,
-      });
-      await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
-        acao: 'pagamento.estorno_solicitado',
-        alvo: `pagamento:${pagamentoId}`,
-        dados: {
-          provedor: pagamento.provedor,
-          motivo: pagamento.divergencia,
-          status_anterior: pagamento.estornoEstado,
-        },
+        pagamentoId,
+        provedor: pagamento.provedor,
+        motivo: motivoDivergenciaSchema.parse(pagamento.divergencia),
+        estadoAnterior: pagamento.estornoEstado,
       });
     });
   }

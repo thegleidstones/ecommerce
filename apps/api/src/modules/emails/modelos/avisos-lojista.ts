@@ -53,6 +53,9 @@ function textosDaDivergencia(
       return `O ${pedido} recebeu um pagamento de ${valor} depois de encerrado.`;
     case 'sem_saldo':
       return `O ${pedido} recebeu um pagamento de ${valor} depois de expirar, e não há estoque para reservar os produtos de novo.`;
+    // Quem cancela é a própria loja: hoje nenhum evento leva a este aviso (etapa 5, fatia 9a).
+    case 'pedido_cancelado':
+      return `O ${pedido} foi cancelado pela loja depois de pago, com ${valor} a devolver.`;
   }
 }
 
