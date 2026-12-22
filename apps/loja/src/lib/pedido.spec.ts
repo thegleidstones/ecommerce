@@ -28,6 +28,7 @@ function pedido(mudancas: Partial<PedidoResposta> = {}): PedidoResposta {
     expiraEm: '2026-12-17T12:30:00.000Z',
     criadoEm: '2026-12-17T12:00:00.000Z',
     pagamento: null,
+    envio: null,
     ...mudancas,
   };
 }

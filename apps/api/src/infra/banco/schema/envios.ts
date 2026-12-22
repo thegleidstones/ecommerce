@@ -20,7 +20,7 @@ import { tenants } from './tenants.js';
 /*
  * Etiqueta de envio dos pedidos (etapa 5, fatia 8d; decisão 0009). Um envio por pedido (fora os
  * cancelados), uma etiqueta por volume. Só o papel app, com RLS forçado; sem DELETE; UPDATE só por
- * coluna (migração 0027). Regras de transição no EnviosService, nunca em trigger.
+ * coluna (migrações 0027 e 0028). Regras de transição no EnviosService, nunca em trigger.
  */
 
 const tenantId = () =>
@@ -52,6 +52,8 @@ export const envios = pgTable(
     solicitadoEm: instante('solicitado_em').notNull(),
     /** Instante do pedido de cancelamento: a marca do evento `envio.cancelamento_solicitado`. */
     cancelamentoSolicitadoEm: instante('cancelamento_solicitado_em'),
+    /** Última tentativa de rastreio (fatia 8e): a varredura consulta uma vez por dia. */
+    rastreadoEm: instante('rastreado_em'),
     ...marcasDeTempo,
   },
   (t) => [
@@ -68,6 +70,10 @@ export const envios = pgTable(
     index('envios_cancelamento_idx')
       .on(t.cancelamentoSolicitadoEm)
       .where(sql`${t.estado} = 'cancelamento_solicitado'`),
+    // Rastreio (função envios_a_rastrear), entre lojas.
+    index('envios_rastreio_idx')
+      .on(sql`coalesce(${t.rastreadoEm}, ${t.solicitadoEm})`)
+      .where(sql`${t.estado} in ('comprado', 'gerado', 'postado', 'nao_entregue')`),
     foreignKey({
       name: 'envios_pedido_fk',
       columns: [t.tenantId, t.pedidoId],
@@ -122,7 +128,8 @@ export const envioEtiquetas = pgTable(
     check('envio_etiquetas_volume', sql`${t.volume} between 0 and 99`),
     check(
       'envio_etiquetas_estado_valido',
-      sql`${t.estado} in ('pendente', 'no_carrinho', 'comprada', 'gerada', 'cancelada')`,
+      sql`${t.estado} in ('pendente', 'no_carrinho', 'comprada', 'gerada', 'cancelada',
+        'postada', 'entregue', 'nao_entregue')`,
     ),
     check(
       'envio_etiquetas_externo_coerente',

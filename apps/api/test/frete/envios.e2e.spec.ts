@@ -26,6 +26,7 @@ import {
   EVENTO_ENVIO_SOLICITADO,
 } from '../../src/modules/frete/envios.js';
 import { type DesfechoEnvio, EnviosService } from '../../src/modules/frete/envios.service.js';
+import { RastreioEnviosService } from '../../src/modules/frete/rastreio-envios.service.js';
 import { comoLojista, criarApp } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 import {
@@ -533,6 +534,33 @@ describe('etiqueta: compra', () => {
     expect(envio!.etiquetas.map((e) => e.estado)).toEqual(['gerada', 'gerada']);
   });
 
+  it('nova tentativa com um volume já postado: não o recompra nem regride, e o envio fica postado', async () => {
+    const loja = await novaLoja();
+    provedor.volumesPac = 2;
+    const pedidoId = await novoPedido(loja);
+    expect((await comprar(loja, pedidoId)).statusCode).toBe(202);
+    provedor.saldoPara = 1;
+    const job = await evento(loja, EVENTO_ENVIO_SOLICITADO);
+    expect(await processar(loja, job)).toBe('falhou');
+    const [primeira] = await etiquetasDe(loja, pedidoId);
+    provedor.postar(primeira!.id_externo!);
+    // Envio que falhou: só a etiqueta avança (o lojista ainda tem um volume por comprar).
+    const rastreio = app.get(RastreioEnviosService, { strict: false });
+    expect(await naLojaDoJob(loja, () => rastreio.rastrear(job.agregadoId))).toBe('falhou');
+    expect((await etiquetasDe(loja, pedidoId)).map((e) => e.estado)).toEqual([
+      'postada',
+      'no_carrinho',
+    ]);
+    provedor.saldoPara = null;
+    expect((await comprar(loja, pedidoId)).statusCode).toBe(202);
+    expect(await processar(loja, await evento(loja, EVENTO_ENVIO_SOLICITADO))).toBe('gerado');
+    // Uma recusada por saldo e uma por etiqueta.
+    expect(provedor.chamadasDe('checkout')).toHaveLength(3);
+    const { envio } = await detalhe(loja, pedidoId);
+    expect(envio!.estado).toBe('postado');
+    expect(envio!.etiquetas.map((e) => e.estado)).toEqual(['postada', 'gerada']);
+  });
+
   it('recusa definitiva com a etiqueta paga: grava o estado real e a nova tentativa não compra de novo', async () => {
     const loja = await novaLoja();
     const pedidoId = await novoPedido(loja);
@@ -684,7 +712,7 @@ describe('etiqueta: cancelamento', () => {
     expect((await detalhe(loja, pedidoId)).envio!.estado).toBe('gerado');
   });
 
-  it('cancelamento recusado (já postada): o envio volta a gerado com o código', async () => {
+  it('cancelamento recusado (já postada): o envio fica postado, com o código', async () => {
     const loja = await novaLoja();
     const pedidoId = await novoPedido(loja);
     await comprarEProcessar(loja, pedidoId);
@@ -695,7 +723,8 @@ describe('etiqueta: cancelamento', () => {
     ).toBe(202);
     expect(await processarCancelamento(loja)).toBe('voltou');
     expect((await detalhe(loja, pedidoId)).envio).toMatchObject({
-      estado: 'gerado',
+      estado: 'postado',
+      etiquetas: [{ estado: 'postada' }],
       erroCodigo: 'cancelamento_recusado',
     });
     // Recusa do provedor (422) também volta.

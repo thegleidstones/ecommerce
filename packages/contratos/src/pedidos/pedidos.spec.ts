@@ -149,7 +149,26 @@ describe('contrato do pedido: pagamento', () => {
     totalCentavos: 7000,
     expiraEm: '2026-12-17T12:30:00.000Z',
     criadoEm: '2026-12-17T12:00:00.000Z',
+    envio: null,
   };
+
+  it('envio é obrigatório na resposta e só tem situação, transportadora e rastreios', () => {
+    const com = (envio: unknown) =>
+      pedidoRespostaSchema.safeParse({ ...pedido, pagamento: null, envio });
+    expect(com(undefined).success).toBe(false);
+    expect(com({ situacao: 'gerado', transportadora: null, rastreios: [] }).success).toBe(false);
+    const lido = com({
+      situacao: 'postado',
+      transportadora: 'Correios',
+      rastreios: [{ codigo: 'ME1BR', url: 'https://www.melhorrastreio.com.br/rastreio/ME1BR' }],
+      protocolo: 'ORD-1',
+    });
+    expect(Object.keys(lido.data!.envio!).sort()).toEqual([
+      'rastreios',
+      'situacao',
+      'transportadora',
+    ]);
+  });
 
   it('pagamento é obrigatório na resposta, nulo enquanto não há cobrança', () => {
     expect(pedidoRespostaSchema.safeParse(pedido).success).toBe(false);

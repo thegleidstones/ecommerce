@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { listaPaginadaSchema, paginacaoConsultaSchema } from '../catalogo/comum.js';
-import { envioPainelSchema } from '../envios/envios.js';
+import { envioPainelSchema, estadoEnvioSchema } from '../envios/envios.js';
 import { enderecoEntregaSchema } from './checkout.js';
 import {
   estadoContestacaoSchema,
@@ -24,11 +24,13 @@ import {
 export const FUSO_PEDIDOS_PAINEL = 'America/Sao_Paulo';
 
 /**
- * GET /painel/pedidos?status=&numero=&de=&ate=&aDevolver=&problemaPagamento=&contestacaoAberta=&pagina=&porPagina=
+ * GET /painel/pedidos?status=&numero=&de=&ate=&aDevolver=&problemaPagamento=&contestacaoAberta=&aEnviar=&pagina=&porPagina=
  * `de` e `ate` são dias (AAAA-MM-DD), ambos inclusivos, no fuso `FUSO_PEDIDOS_PAINEL`.
  * `aDevolver=true` (etapa 5, fatia 5a): só pedidos com pagamento divergente ainda não devolvido.
  * `problemaPagamento=true` (fatia 6b): só pedidos com contestação aberta ou estornados por fora do
  * painel. `contestacaoAberta=true`: só os com contestação aberta (a contagem da faixa do painel).
+ * `aEnviar=true` (fatia 8e): só pedidos pagos, sem pagamento estornado ou contestado, cujo envio
+ * ainda não foi postado (ou nem existe).
  */
 export const listarPedidosConsultaSchema = paginacaoConsultaSchema
   .extend({
@@ -45,6 +47,10 @@ export const listarPedidosConsultaSchema = paginacaoConsultaSchema
       .transform((v) => v === 'true')
       .optional(),
     contestacaoAberta: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
+    aEnviar: z
       .enum(['true', 'false'])
       .transform((v) => v === 'true')
       .optional(),
@@ -75,6 +81,11 @@ export const pedidoResumoPainelSchema = z.object({
   contestacaoAberta: z.boolean(),
   /** Algum pagamento do pedido foi estornado por fora do painel, na conta do provedor (fatia 6b). */
   estornadoFora: z.boolean(),
+  /**
+   * Estado do envio vigente ou, sem ele, do último cancelado (fatia 8e). null: nenhuma etiqueta
+   * pedida.
+   */
+  envioEstado: estadoEnvioSchema.nullable(),
 });
 export type PedidoResumoPainel = z.infer<typeof pedidoResumoPainelSchema>;
 

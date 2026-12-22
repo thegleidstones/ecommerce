@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { CredenciaisIlegiveisError } from '../../integracoes/credenciais.js';
 import type {
@@ -142,5 +143,35 @@ describe('FabricasFrete e ResolvedorProvedorFrete', () => {
       fabricas.montar(integracao({ categoria: 'pagamento', provedor: 'melhor_envio' })),
     ).toBeNull();
     expect(fabricas.disponiveis()).toEqual(['melhor_envio']);
+  });
+});
+
+describe('assinatura do webhook do Melhor Envio', () => {
+  const corpo = Buffer.from('{"event":"order.posted"}');
+  const assinar = (segredo: string, formato: 'base64' | 'hex' = 'base64') =>
+    createHmac('sha256', segredo).update(corpo).digest(formato);
+
+  it('aceita o segredo de cada ambiente que vale aqui, só em base64 e sobre o mesmo corpo', () => {
+    const fabrica = melhorEnvio();
+    expect(fabrica.assinaturaValida(assinar('segredo-producao'), corpo)).toBe(true);
+    expect(fabrica.assinaturaValida(assinar('segredo-sandbox'), corpo)).toBe(true);
+    for (const errada of [
+      assinar('outro'),
+      assinar('segredo-producao', 'hex'),
+      assinar('segredo-producao').slice(0, -1),
+      Buffer.from('curta').toString('base64'),
+      '',
+      undefined,
+      [assinar('segredo-producao')],
+    ]) {
+      expect(fabrica.assinaturaValida(errada, corpo), String(errada)).toBe(false);
+    }
+    expect(fabrica.assinaturaValida(assinar('segredo-producao'), Buffer.from('{}'))).toBe(false);
+  });
+
+  it('em produção, o segredo do sandbox não vale', () => {
+    const fabrica = melhorEnvio({ NODE_ENV: 'production' });
+    expect(fabrica.assinaturaValida(assinar('segredo-sandbox'), corpo)).toBe(false);
+    expect(fabrica.assinaturaValida(assinar('segredo-producao'), corpo)).toBe(true);
   });
 });

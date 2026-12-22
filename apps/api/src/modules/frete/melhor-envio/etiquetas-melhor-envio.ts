@@ -36,8 +36,10 @@ const pedidoSchema = z.object({
   paid_at: dataSchema,
   generated_at: dataSchema,
   posted_at: dataSchema,
+  delivered_at: dataSchema,
   canceled_at: dataSchema,
   tracking: codigoSchema,
+  self_tracking: codigoSchema,
   protocol: codigoSchema,
 });
 
@@ -147,10 +149,22 @@ export class EtiquetasMelhorEnvio implements OperacoesEtiqueta {
     );
     const status = p.status ?? '';
     const cancelado = Boolean(p.canceled_at) || status === 'canceled';
-    const postado = Boolean(p.posted_at) || POSTADO.has(status);
+    const entregue = Boolean(p.delivered_at) || status === 'delivered';
+    const naoEntregue = !entregue && status === 'undelivered';
+    const postado = Boolean(p.posted_at) || entregue || POSTADO.has(status);
     const gerado = Boolean(p.generated_at) || postado || status === 'generated';
     const pago = Boolean(p.paid_at) || gerado || status === 'paid' || status === 'released';
-    return { pago, gerado, cancelado, postado, rastreio: p.tracking, protocolo: p.protocol };
+    return {
+      pago,
+      gerado,
+      cancelado,
+      postado,
+      entregue,
+      naoEntregue,
+      // O da transportadora pode chegar depois da postagem; até lá, o do próprio Melhor Envio.
+      rastreio: p.tracking ?? p.self_tracking,
+      protocolo: p.protocol,
+    };
   }
 
   async comprar(idExterno: string): Promise<void> {

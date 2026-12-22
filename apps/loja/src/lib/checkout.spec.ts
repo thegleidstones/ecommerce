@@ -32,6 +32,7 @@ const pedido = {
   expiraEm: '2026-12-16T12:30:00.000Z',
   criadoEm: '2026-12-16T12:00:00.000Z',
   pagamento: null,
+  envio: null,
 };
 
 describe('interpretarCheckout: resposta da API → o que a página faz', () => {

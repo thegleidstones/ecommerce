@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { envioCompradorSchema } from '../envios/rastreio.js';
 
 /*
  * Pedidos (etapa 4b, fatia 2; decisão 0006). As transições de status ficam num só lugar, na API
@@ -153,6 +154,8 @@ export const pedidoRespostaSchema = z.object({
   criadoEm: z.iso.datetime(),
   /** Cobrança viva mais recente, ou null enquanto o worker não a criou. */
   pagamento: pagamentoPedidoSchema.nullable(),
+  /** Entrega (etapa 5, fatia 8e): null até a postagem. */
+  envio: envioCompradorSchema.nullable(),
 });
 export type PedidoResposta = z.infer<typeof pedidoRespostaSchema>;
 

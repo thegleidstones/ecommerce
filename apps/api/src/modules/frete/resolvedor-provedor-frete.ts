@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { CredenciaisIlegiveisError } from '../integracoes/credenciais.js';
-import { IntegracoesLeitura } from '../integracoes/integracoes.leitura.js';
+import {
+  type IntegracaoParaAdaptador,
+  IntegracoesLeitura,
+} from '../integracoes/integracoes.leitura.js';
 import { FabricasFrete } from './fabricas-frete.js';
 import type { ProvedorFrete } from './provedor-frete.js';
 
@@ -25,9 +28,24 @@ export class ResolvedorProvedorFrete {
     private readonly fabricas: FabricasFrete,
   ) {}
 
-  async daLoja(tenantId: string): Promise<FreteAtivo | null> {
+  daLoja(tenantId: string): Promise<FreteAtivo | null> {
+    return this.montar(() => this.leitura.ativa(tenantId, 'frete'));
+  }
+
+  /**
+   * O adaptador do provedor na loja, com a integração ativa ou não: desativar o frete (ou trocar de
+   * provedor) não para o rastreio dos envios já postados. null como em `daLoja`.
+   */
+  async doProvedor(tenantId: string, provedor: string): Promise<ProvedorFrete | null> {
+    const frete = await this.montar(() => this.leitura.doProvedor(tenantId, 'frete', provedor));
+    return frete?.adaptador ?? null;
+  }
+
+  private async montar(
+    ler: () => Promise<IntegracaoParaAdaptador | null>,
+  ): Promise<FreteAtivo | null> {
     try {
-      const integracao = await this.leitura.ativa(tenantId, 'frete');
+      const integracao = await ler();
       if (!integracao) return null;
       const adaptador = this.fabricas.fabrica(integracao.provedor)?.cotacaoDisponivel
         ? this.fabricas.montar(integracao)

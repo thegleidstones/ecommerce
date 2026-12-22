@@ -111,6 +111,9 @@ export const TAREFA_RENOVAR_INTEGRACAO = 'renovar-integracao';
  */
 export const TAREFA_VARRER_ENVIOS = 'varrer-envios';
 export const TAREFA_RECONSULTAR_ENVIO = 'reconsultar-envio';
+/** Rastreio (fatia 8e): mesma fila, outro scheduler; um job por envio em trânsito, uma vez por dia. */
+export const TAREFA_VARRER_RASTREIO = 'varrer-rastreio';
+export const TAREFA_RASTREAR_ENVIO = 'rastrear-envio';
 
 export const dadosJobReconsultarEnvioSchema = z.object({ tenantId: z.uuid(), envioId: z.uuid() });
 

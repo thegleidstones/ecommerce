@@ -233,7 +233,14 @@ describe('isolamento: estrutura do banco', () => {
     const esperado: Record<string, string[]> = {
       // Nunca as credenciais, nem cifradas.
       // Etiqueta (fatia 8d): nunca documento, chave da NF-e ou volumes.
-      envios: ['cancelamento_solicitado_em', 'estado', 'id', 'solicitado_em', 'tenant_id'],
+      envios: [
+        'cancelamento_solicitado_em',
+        'estado',
+        'id',
+        'rastreado_em',
+        'solicitado_em',
+        'tenant_id',
+      ],
       integracoes_loja: ['credencial_expira_em', 'erro_codigo', 'id', 'tenant_id'],
       pedidos: ['encerrado_em', 'expira_em', 'id', 'status', 'tenant_id'],
       pagamentos: [
@@ -311,7 +318,13 @@ describe('isolamento: estrutura do banco', () => {
         'remetente_telefone',
       ],
       // Serviço, volumes e documento não mudam depois de criados (a troca cria um envio novo).
-      envios: ['cancelamento_solicitado_em', 'erro_codigo', 'estado', 'solicitado_em'],
+      envios: [
+        'cancelamento_solicitado_em',
+        'erro_codigo',
+        'estado',
+        'rastreado_em',
+        'solicitado_em',
+      ],
       envio_etiquetas: ['estado', 'id_externo', 'protocolo', 'rastreio'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
@@ -395,6 +408,7 @@ describe('isolamento: estrutura do banco', () => {
       'cobrancas_a_reconsultar:app',
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
+      'envios_a_rastrear:app',
       'envios_a_reconsultar:app',
       'estornos_a_reconsultar:app',
       'f_unaccent:app',

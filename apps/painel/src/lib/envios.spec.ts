@@ -24,7 +24,9 @@ const ENVIO: EnvioPainel = {
   transportadora: 'Correios',
   documento: { tipo: 'declaracao', finalChave: null },
   erroCodigo: null,
-  etiquetas: [{ volume: 0, estado: 'pendente', rastreio: null, protocolo: null }],
+  etiquetas: [
+    { volume: 0, estado: 'pendente', rastreio: null, urlRastreio: null, protocolo: null },
+  ],
   solicitadoEm: '2026-12-21T12:00:00.000Z',
 };
 

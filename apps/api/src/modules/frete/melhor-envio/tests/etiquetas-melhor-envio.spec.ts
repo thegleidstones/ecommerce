@@ -151,12 +151,41 @@ describe('EtiquetasMelhorEnvio: consulta, compra, geração, impressão e cancel
       gerado: true,
       cancelado: false,
       postado: false,
+      entregue: false,
+      naoEntregue: false,
       rastreio: 'ME220021P96BR',
       protocolo: 'ORD-20220395517',
     });
     expect(busca.mock.calls[0]![0]).toBe(`https://provedor.exemplo/api/v2/me/orders/${ID}`);
     expect(busca.mock.calls[0]![1]!.method).toBe('GET');
     expect(busca.mock.calls[0]![1]!.body).toBeUndefined();
+  });
+
+  it('entrega: delivered_at e o status; sem o código da transportadora, o do Melhor Envio', async () => {
+    const { etiquetas } = montar(
+      { corpo: { status: 'posted', tracking: null, self_tracking: 'ME1BR' } },
+      { corpo: { status: 'undelivered', tracking: 'AA1BR', self_tracking: 'ME1BR' } },
+      { corpo: { status: 'posted', delivered_at: '2026-12-21 10:00:00' } },
+      { corpo: { status: 'paused', posted_at: null, tracking: 'a b' } },
+    );
+    expect(await etiquetas.consultar(ID)).toMatchObject({
+      postado: true,
+      entregue: false,
+      naoEntregue: false,
+      rastreio: 'ME1BR',
+    });
+    expect(await etiquetas.consultar(ID)).toMatchObject({
+      postado: true,
+      naoEntregue: true,
+      rastreio: 'AA1BR',
+    });
+    expect(await etiquetas.consultar(ID)).toMatchObject({ postado: true, entregue: true });
+    expect(await etiquetas.consultar(ID)).toMatchObject({
+      pago: false,
+      postado: false,
+      cancelado: false,
+      rastreio: null,
+    });
   });
 
   it('pendente no carrinho: nada pago', async () => {

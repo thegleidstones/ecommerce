@@ -74,6 +74,26 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Etiqueta) e no plano `do
 | Serviço diferente da foto | Com `servicoId` diferente do escolhido no checkout, a API cota de novo e usa o pedido. | O lojista pode mudar de ideia; o preço é o da cotação nova. |
 | Impressão | URL pedida na hora, do host do ambiente, nunca guardada; teto por loja. | A URL abre a etiqueta com dados pessoais. |
 
+## Fatia 8e-a: rastreio na API
+Detalhes em `docs/integracoes/melhor-envio.md` (seção Rastreio) e no plano `docs/planos/etapa-5-fatia-8e-rastreio.md`. As telas ficam na 8e-b.
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Divisão | 8e-a (API e worker) e 8e-b (painel e loja). | Decidido com o usuário em 21/12/2026. |
+| Loja do webhook | Sai da `tag` da etiqueta, depois da assinatura, e só escolhe o contexto: a etiqueta precisa existir nessa loja, sob RLS. | Há um webhook por aplicativo, sem loja no caminho. |
+| Teto por IP | Só para assinatura inválida, depois da conferência. | Todos os avisos vêm dos mesmos IPs: um teto geral barraria uma rajada legítima. |
+| Estado | Vale a consulta ao provedor, nunca o aviso, e só avança. | Aviso repetido, atrasado ou fora de ordem não muda o resultado. |
+| Concorrência | O rastreio não usa a trava do Redis: grava com o envio travado no banco e ignora compra e cancelamento em andamento. | Nada é comprado no rastreio. |
+| Falta comprar um volume | O envio fica `falhou` mesmo com outro volume já postado. | O lojista ainda precisa agir; `postado` esconderia o volume que falta. |
+| Volume cancelado por fora com outro postado | O envio segue (`postado`, `entregue`), com `etiqueta_cancelada` em `erroCodigo` até o fim. | O pedido não foi completo e o lojista precisa saber. |
+| Impressão | Aceita também envio `postado` e `nao_entregue`, só com as etiquetas ainda não postadas. | Com dois volumes, postar um não pode impedir a impressão do outro. |
+| Filtro "A enviar" | Pedido pago, sem pagamento estornado ou contestado, e sem envio postado. Pedido enviado sem etiqueta da plataforma continua nele. | "Marcar como enviado" à mão fica para uma fatia própria. Decidido com o usuário. |
+
+**Limitação aceita na implementação, a confirmar com o usuário:** com um volume postado, o envio sai de "A enviar" e os volumes restantes não se cancelam pelo painel (só na conta do Melhor Envio).
+
+## Revisão de segurança da 8e-a (21/12/2026)
+Nada crítico nem alto. Corrigidos o médio (com um volume postado, os outros não se imprimiam) e os três baixos (etiqueta postada e cancelada na mesma resposta podia liberar nova compra; volume cancelado sumia quando outro era postado; envio que o provedor não responde segurava a vez dos outros na varredura).
+
 ## Revisão de segurança da 8c (21/12/2026)
 Nada crítico nem alto. Corrigidos os dois médios (recusa definitiva do provedor caía na contingência e podia ser provocada pelo comprador; sem teto por loja, quem variasse CEP e carrinho esgotava a cota do Melhor Envio da loja e abria o disjuntor para todos) e os baixos (remoção do cookie `__Host-` sem `Secure`; ids estranhos e listas sem teto nos volumes; limites de texto e valor na opção de frete, com aviso de frete zerado; teste do disjuntor entre lojas; aviso de variação sem medida uma vez a cada 15 min). A verificação achou também que o serviço de cotação subia no worker sem os tetos: ele passou a existir só na API (módulo da vitrine).
 

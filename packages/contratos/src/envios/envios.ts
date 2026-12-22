@@ -68,7 +68,7 @@ export type ImpressaoEnvioResposta = z.infer<typeof impressaoEnvioRespostaSchema
  * `solicitado`: a compra está no worker. `comprado`: etiquetas pagas, nem todas geradas. `gerado`:
  * pronta para imprimir. `cancelamento_solicitado` → `cancelado` (o pedido pode comprar de novo).
  * `falhou`: ver `erroCodigo` (as etiquetas já pagas continuam pagas; tentar de novo não as compra
- * outra vez). `postado`, `entregue` e `nao_entregue` vêm com o rastreio (fatia 8e).
+ * outra vez). `postado`, `entregue` e `nao_entregue` vêm do rastreio (fatia 8e): só avançam.
  */
 export const estadoEnvioSchema = z.enum([
   'solicitado',
@@ -89,6 +89,9 @@ export const estadoEtiquetaSchema = z.enum([
   'comprada',
   'gerada',
   'cancelada',
+  'postada',
+  'entregue',
+  'nao_entregue',
 ]);
 export type EstadoEtiqueta = z.infer<typeof estadoEtiquetaSchema>;
 
@@ -103,6 +106,8 @@ export const etiquetaPainelSchema = z.object({
   volume: z.int().min(0),
   estado: estadoEtiquetaSchema,
   rastreio: z.string().nullable(),
+  /** Página pública do rastreio (ver `urlRastreio`); null sem código. */
+  urlRastreio: z.url({ protocol: /^https$/ }).nullable(),
   protocolo: z.string().nullable(),
 });
 export type EtiquetaPainel = z.infer<typeof etiquetaPainelSchema>;

@@ -59,7 +59,10 @@ export interface SituacaoEtiqueta {
   pago: boolean;
   gerado: boolean;
   cancelado: boolean;
+  /** A transportadora recebeu (vale também depois da entrega ou da tentativa frustrada). */
   postado: boolean;
+  entregue: boolean;
+  naoEntregue: boolean;
   rastreio: string | null;
   protocolo: string | null;
 }

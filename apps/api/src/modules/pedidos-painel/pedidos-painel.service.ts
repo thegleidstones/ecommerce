@@ -4,6 +4,7 @@ import {
   type EnvioPainel,
   enderecoEntregaSchema,
   estadoContestacaoSchema,
+  estadoEnvioSchema,
   estadoEstornoSchema,
   FUSO_PEDIDOS_PAINEL,
   mascararCpf,
@@ -67,6 +68,23 @@ const ESTORNADO_FORA = sql`exists (select 1 from pagamentos g
 const PROBLEMA_PAGAMENTO = sql`exists (select 1 from pagamentos g
   where g.tenant_id = p.tenant_id and g.pedido_id = p.id
     and (g.contestacao = 'aberta' or g.estornado_fora_em is not null))`;
+
+/** Estado do envio vigente ou, sem ele, do último cancelado (como EnviosService.doPedido). */
+const ENVIO_ESTADO = sql`(select e.estado from envios e
+  where e.tenant_id = p.tenant_id and e.pedido_id = p.id
+  order by (e.estado <> 'cancelado') desc, e.created_at desc limit 1)`;
+
+/**
+ * Falta enviar (etapa 5, fatia 8e): pago, sem pagamento estornado nem contestação aberta (o mesmo
+ * critério de EnviosService.pendenciaPagamento) e sem envio já postado.
+ */
+const A_ENVIAR = sql`(p.status = 'pago'
+  and not exists (select 1 from pagamentos g
+    where g.tenant_id = p.tenant_id and g.pedido_id = p.id
+      and (g.contestacao = 'aberta' or (g.divergencia is null and g.status = 'estornado')))
+  and not exists (select 1 from envios e
+    where e.tenant_id = p.tenant_id and e.pedido_id = p.id
+      and e.estado in ('postado', 'entregue', 'nao_entregue')))`;
 
 /** Colunas do pagamento que saem no painel: nada de pix_copia_cola ou chave de idempotência. */
 const COLUNAS_PAGAMENTO = {
@@ -136,6 +154,8 @@ export class PedidosPainelService {
     if (consulta.problemaPagamento === false) filtros.push(sql`not ${PROBLEMA_PAGAMENTO}`);
     if (consulta.contestacaoAberta === true) filtros.push(CONTESTACAO_ABERTA);
     if (consulta.contestacaoAberta === false) filtros.push(sql`not ${CONTESTACAO_ABERTA}`);
+    if (consulta.aEnviar === true) filtros.push(A_ENVIAR);
+    if (consulta.aEnviar === false) filtros.push(sql`not ${A_ENVIAR}`);
     // Dias inteiros no fuso da plataforma: `de` 00:00 até o fim de `ate`.
     if (consulta.de) {
       filtros.push(
@@ -165,6 +185,7 @@ export class PedidosPainelService {
             a_devolver: boolean;
             contestacao_aberta: boolean;
             estornado_fora: boolean;
+            envio_estado: string | null;
             total: number;
           }>(sql`
           select p.id, p.numero, p.status, p.metodo_pagamento, p.total_centavos, p.cliente_nome,
@@ -174,6 +195,7 @@ export class PedidosPainelService {
                  ${A_DEVOLVER} as a_devolver,
                  ${CONTESTACAO_ABERTA} as contestacao_aberta,
                  ${ESTORNADO_FORA} as estornado_fora,
+                 ${ENVIO_ESTADO} as envio_estado,
                  (count(*) over ())::int as total
           from pedidos p
           where ${sql.join(filtros, sql` and `)}
@@ -196,6 +218,7 @@ export class PedidosPainelService {
         aDevolver: l.a_devolver,
         contestacaoAberta: l.contestacao_aberta,
         estornadoFora: l.estornado_fora,
+        envioEstado: l.envio_estado ? estadoEnvioSchema.parse(l.envio_estado) : null,
       })),
       total: linhas[0]?.total ?? 0,
       pagina: consulta.pagina,
@@ -284,6 +307,7 @@ export class PedidosPainelService {
       ),
       contestacaoAberta: pagamentosPainel.some((g) => g.contestacao === 'aberta'),
       estornadoFora: pagamentosPainel.some((g) => g.estornadoForaEm !== null),
+      envioEstado: envio?.estado ?? null,
       pagamentos: pagamentosPainel,
       cliente: {
         nome: pedido.clienteNome,

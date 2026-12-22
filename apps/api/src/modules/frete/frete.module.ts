@@ -4,6 +4,7 @@ import { EnviosService } from './envios.service.js';
 import { FABRICAS_FRETE, type FabricaProvedorFrete, FabricasFrete } from './fabricas-frete.js';
 import { FreteFixoFalso } from './frete-fixo-falso.js';
 import { FabricaFreteMelhorEnvio } from './melhor-envio/fabrica-frete-melhor-envio.js';
+import { RastreioEnviosService } from './rastreio-envios.service.js';
 import { ResolvedorProvedorFrete } from './resolvedor-provedor-frete.js';
 
 /**
@@ -25,7 +26,15 @@ import { ResolvedorProvedorFrete } from './resolvedor-provedor-frete.js';
     ResolvedorProvedorFrete,
     // Etiqueta (fatia 8d): rotas na API, consumidores e varredura no worker.
     EnviosService,
+    // Rastreio (fatia 8e): consumidor do webhook e varredura no worker.
+    RastreioEnviosService,
   ],
-  exports: [FabricasFrete, FabricaFreteMelhorEnvio, ResolvedorProvedorFrete, EnviosService],
+  exports: [
+    FabricasFrete,
+    FabricaFreteMelhorEnvio,
+    ResolvedorProvedorFrete,
+    EnviosService,
+    RastreioEnviosService,
+  ],
 })
 export class FreteModule {}

@@ -85,6 +85,9 @@ export const ROTULO_ESTADO_ETIQUETA: Record<EstadoEtiqueta, string> = {
   comprada: 'Comprada',
   gerada: 'Gerada',
   cancelada: 'Cancelada',
+  postada: 'Postada',
+  entregue: 'Entregue',
+  nao_entregue: 'Não entregue',
 };
 
 export interface AcoesEnvio {

@@ -114,6 +114,13 @@ describe('estorno de divergentes', () => {
     expect(listarPedidosConsultaSchema.safeParse({ aDevolver: '1' }).success).toBe(false);
   });
 
+  it('o filtro aEnviar só aceita true ou false', () => {
+    expect(listarPedidosConsultaSchema.parse({ aEnviar: 'true' }).aEnviar).toBe(true);
+    expect(listarPedidosConsultaSchema.parse({ aEnviar: 'false' }).aEnviar).toBe(false);
+    expect(listarPedidosConsultaSchema.parse({}).aEnviar).toBeUndefined();
+    expect(listarPedidosConsultaSchema.safeParse({ aEnviar: '1' }).success).toBe(false);
+  });
+
   it('os filtros de conciliação só aceitam true ou false', () => {
     const c = listarPedidosConsultaSchema.parse({
       problemaPagamento: 'true',

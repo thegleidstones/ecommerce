@@ -16,22 +16,27 @@ import {
   dadosJobRenovarIntegracaoSchema,
   FILA_RENOVACAO_FRETE,
   NOME_FILA_RENOVACAO_FRETE,
+  TAREFA_RASTREAR_ENVIO,
   TAREFA_RECONSULTAR_ENVIO,
   TAREFA_RENOVAR_INTEGRACAO,
   TAREFA_VARRER_ENVIOS,
+  TAREFA_VARRER_RASTREIO,
   TAREFA_VARRER_RENOVACAO,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
 import { diaConciliacao, FUSO_CONCILIACAO } from '../pagamentos/tarefas-conciliacao.js';
 import { EnviosService } from './envios.service.js';
+import { RastreioEnviosService } from './rastreio-envios.service.js';
 import { RenovacaoFreteService } from './renovacao-frete.service.js';
 
 /** Integrações por rodada (o teto da função integracoes_a_renovar). */
 const LOTE_RENOVACAO = 1_000;
-/** Envios por rodada (o teto da função envios_a_reconsultar). */
+/** Envios por rodada (o teto das funções envios_a_reconsultar e envios_a_rastrear). */
 const LOTE_ENVIOS = 1_000;
 /** A varredura dos envios roda a cada 5 min. */
 export const INTERVALO_VARREDURA_ENVIOS_MS = 5 * 60_000;
+/** A varredura do rastreio roda a cada 30 min; cada envio é consultado no máximo uma vez por dia. */
+export const INTERVALO_VARREDURA_RASTREIO_MS = 30 * 60_000;
 /** Cada envio é reconsultado no máximo uma vez por janela: o id do job leva a janela. */
 export const JANELA_RECONSULTA_ENVIO_MS = 15 * 60_000;
 export const idJobReconsultarEnvio = (envioId: string, agora = Date.now()) =>
@@ -43,6 +48,8 @@ export const idJobReconsultarEnvio = (envioId: string, agora = Date.now()) =>
  * varredura lista as integrações que vencem em menos de 10 dias e enfileira um job por integração,
  * com id do dia. Na mesma fila, um segundo scheduler (`varrer-envios`, a cada 5 min; etapa 5, fatia
  * 8d) reconsulta as etiquetas em compra ou cancelamento sem conclusão há 15 min, um job por envio.
+ * Um terceiro (`varrer-rastreio`, a cada 30 min; fatia 8e) consulta os envios em trânsito sem consulta
+ * há 24 h: cobre aviso perdido e código de rastreio que chega depois da postagem.
  * RENOVACAO_FRETE_LIGADA=nao não registra os schedulers nem consome a fila (os e2e chamam direto).
  */
 @Injectable()
@@ -57,6 +64,7 @@ export class TarefasRenovacao implements OnApplicationBootstrap, BeforeApplicati
     private readonly varredor: VarredorPedidos,
     private readonly renovacao: RenovacaoFreteService,
     private readonly envios: EnviosService,
+    private readonly rastreio: RastreioEnviosService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -64,6 +72,7 @@ export class TarefasRenovacao implements OnApplicationBootstrap, BeforeApplicati
       this.logger.warn('renovação dos tokens de frete desligada (RENOVACAO_FRETE_LIGADA=nao)');
       await this.fila.removeJobScheduler(TAREFA_VARRER_RENOVACAO).catch(() => undefined);
       await this.fila.removeJobScheduler(TAREFA_VARRER_ENVIOS).catch(() => undefined);
+      await this.fila.removeJobScheduler(TAREFA_VARRER_RASTREIO).catch(() => undefined);
       return;
     }
     await this.fila.upsertJobScheduler(
@@ -71,6 +80,15 @@ export class TarefasRenovacao implements OnApplicationBootstrap, BeforeApplicati
       { every: INTERVALO_VARREDURA_ENVIOS_MS },
       {
         name: TAREFA_VARRER_ENVIOS,
+        data: {},
+        opts: { attempts: 1, removeOnComplete: true, removeOnFail: { count: 100 } },
+      },
+    );
+    await this.fila.upsertJobScheduler(
+      TAREFA_VARRER_RASTREIO,
+      { every: INTERVALO_VARREDURA_RASTREIO_MS },
+      {
+        name: TAREFA_VARRER_RASTREIO,
         data: {},
         opts: { attempts: 1, removeOnComplete: true, removeOnFail: { count: 100 } },
       },
@@ -104,6 +122,15 @@ export class TarefasRenovacao implements OnApplicationBootstrap, BeforeApplicati
           return await this.varrer();
         case TAREFA_VARRER_ENVIOS:
           return await this.varrerEnvios();
+        case TAREFA_VARRER_RASTREIO:
+          return await this.varrerRastreio();
+        case TAREFA_RASTREAR_ENVIO: {
+          const dados = dadosJobReconsultarEnvioSchema.safeParse(job.data);
+          if (!dados.success) throw new UnrecoverableError('tarefa inválida');
+          return await executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
+            this.rastreio.rastrear(dados.data.envioId),
+          );
+        }
         case TAREFA_RECONSULTAR_ENVIO: {
           const dados = dadosJobReconsultarEnvioSchema.safeParse(job.data);
           if (!dados.success) throw new UnrecoverableError('tarefa inválida');
@@ -168,6 +195,27 @@ export class TarefasRenovacao implements OnApplicationBootstrap, BeforeApplicati
       })),
     );
     return aReconsultar.length;
+  }
+
+  /** Enfileira a consulta de rastreio de cada envio em trânsito; devolve quantos. */
+  async varrerRastreio(agora = new Date()): Promise<number> {
+    const aRastrear = await this.varredor.enviosARastrear(LOTE_ENVIOS);
+    if (aRastrear.length === 0) return 0;
+    await this.fila.addBulk(
+      aRastrear.map((dados) => ({
+        name: TAREFA_RASTREAR_ENVIO,
+        data: dados,
+        opts: {
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 60_000 },
+          // Guardado por um dia: o id do dia segura a varredura repetida.
+          removeOnComplete: { age: 24 * 3600 },
+          removeOnFail: { age: 24 * 3600 },
+          jobId: `rastrear_envio_${dados.envioId}_${diaConciliacao(agora)}`,
+        },
+      })),
+    );
+    return aRastrear.length;
   }
 
   /** Antes de fechar os pools: espera as tarefas em andamento terminarem. */

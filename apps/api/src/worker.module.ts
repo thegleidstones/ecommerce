@@ -12,6 +12,7 @@ import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
 import { EnvioCancelamentoConsumidor } from './modules/frete/envio-cancelamento.consumidor.js';
+import { EnvioRastreioConsumidor } from './modules/frete/envio-rastreio.consumidor.js';
 import { EnvioSolicitadoConsumidor } from './modules/frete/envio-solicitado.consumidor.js';
 import { FreteModule } from './modules/frete/frete.module.js';
 import { FreteWorkerModule } from './modules/frete/frete-worker.module.js';
@@ -61,6 +62,7 @@ export class WorkerModule {
             TesteConexaoConsumidor,
             EnvioSolicitadoConsumidor,
             EnvioCancelamentoConsumidor,
+            EnvioRastreioConsumidor,
           ],
           [PagamentosModule, PagamentosWorkerModule, FreteModule, IntegracoesModule],
         ),

@@ -16,8 +16,8 @@ O único frete que existe é o falso (`fixo-falso`, valor único), e a produçã
 | **8a** | Base na API: categoria `frete`, dados de envio da loja, OAuth e renovação | Aplicativo no sandbox (só para o teste manual) |
 | **8b** | Painel: conectar o Melhor Envio e preencher os dados de envio | 8a |
 | **8c** | Cotação real na API e escolha no checkout. **Libera a produção** (feita em 21/12/2026; próxima: 8d) | 8a, 8b |
-| **8d** | Etiqueta: comprar, gerar, imprimir e cancelar (API e painel). 8d-a (API) e 8d-b (painel) feitas em 21/12/2026; próxima: 8e | 8c |
-| **8e** | Rastreio: webhook, reconsulta e exibição ao comprador | 8d |
+| **8d** | Etiqueta: comprar, gerar, imprimir e cancelar (API e painel). 8d-a (API) e 8d-b (painel) feitas em 21/12/2026 | 8c |
+| **8e** | Rastreio: webhook, reconsulta e exibição ao comprador. 8e-a (API) feita em 21/12/2026; próxima: 8e-b (painel e loja) | 8d |
 
 Cada fatia ganha o detalhamento em `docs/planos/etapa-5-fatia-8x-*.md` ao começar.
 
@@ -107,6 +107,7 @@ Plano detalhado: [`etapa-5-fatia-8d-etiqueta.md`](etapa-5-fatia-8d-etiqueta.md).
 - Nome, CPF e endereço do comprador vão ao Melhor Envio, mas nunca a evento, log ou erro.
 
 ## Fatia 8e: rastreio
+Plano detalhado: [`etapa-5-fatia-8e-rastreio.md`](etapa-5-fatia-8e-rastreio.md), que vale onde difere deste resumo. 8e-a (contrato, banco, API e worker) feita em 21/12/2026; próxima: 8e-b (painel e loja).
 - `POST /webhooks/frete/melhor_envio`, sem loja no caminho. Assinatura conferida em tempo constante sobre o `rawBody`, com os tetos de `LimitesService` antes.
 - A loja vem da `tag` que a 8d grava na etiqueta. Ela só escolhe o contexto: o envio precisa existir nessa loja, sob RLS, com o mesmo id externo.
 - Dedupe em `webhooks_recebidos`. O evento não traz id próprio: usar etiqueta + evento + status.

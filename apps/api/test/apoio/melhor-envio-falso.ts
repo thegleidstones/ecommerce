@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -64,8 +64,10 @@ export type ModoCotacao =
 
 /** Uma etiqueta no falso. */
 export interface EtiquetaFalsa {
-  status: 'pending' | 'paid' | 'generated' | 'posted' | 'canceled';
+  status: 'pending' | 'paid' | 'generated' | 'posted' | 'delivered' | 'undelivered' | 'canceled';
   tracking: string | null;
+  /** Código do próprio Melhor Envio, antes do da transportadora. */
+  selfTracking?: string | null;
   protocol: string;
   /** Corpo recebido no carrinho. */
   corpo: Record<string, unknown>;
@@ -203,6 +205,11 @@ export class MelhorEnvioFalso {
     this.proxima = { status, corpo };
   }
 
+  /** Nenhum token de acesso emitido vale mais (401). */
+  revogarAcessos(): void {
+    this.acessos.clear();
+  }
+
   chamadasDeToken(): ChamadaMelhorEnvio[] {
     return this.chamadas.filter((c) => c.caminho === '/oauth/token');
   }
@@ -213,6 +220,33 @@ export class MelhorEnvioFalso {
 
   chamadasDe(rota: RotaEtiqueta): ChamadaMelhorEnvio[] {
     return this.chamadas.filter((c) => rotaDe(c.caminho) === rota);
+  }
+
+  /**
+   * Aviso de rastreio como o provedor o envia, assinado com o segredo do aplicativo (fatia 8e).
+   * Não muda a etiqueta: o aviso pode dizer uma coisa e a consulta, outra.
+   */
+  webhook(
+    id: string,
+    evento: string,
+    mudancas: Record<string, unknown> = {},
+  ): { corpo: string; assinatura: string } {
+    const e = this.etiquetas.get(id);
+    const opcoes = e?.corpo.options as { tags?: unknown } | undefined;
+    const corpo = JSON.stringify({
+      event: `order.${evento}`,
+      data: {
+        id,
+        protocol: e?.protocol ?? null,
+        status: evento,
+        tracking: e?.tracking ?? null,
+        self_tracking: e?.selfTracking ?? null,
+        tags: opcoes?.tags ?? [],
+        tracking_url: 'https://rastreio.invalid/nunca-usar',
+        ...mudancas,
+      },
+    });
+    return { corpo, assinatura: assinarWebhook(corpo) };
   }
 
   /** A transportadora recebeu o pacote: não cancela mais. */
@@ -345,7 +379,7 @@ export class MelhorEnvioFalso {
         const id = (corpo.order as { id: string }).id;
         const e = this.etiquetas.get(id);
         if (!e) return naoAchou;
-        if (this.recusarCancelamento || e.status === 'posted') {
+        if (this.recusarCancelamento || ['posted', 'delivered', 'undelivered'].includes(e.status)) {
           return { status: 422, corpo: { error: { message: 'Não foi possível cancelar.' } } };
         }
         e.status = 'canceled';
@@ -365,9 +399,11 @@ export class MelhorEnvioFalso {
             protocol: e.protocol,
             status: e.status === 'generated' ? 'released' : e.status,
             tracking: e.tracking,
-            paid_at: passou('paid', 'generated', 'posted'),
-            generated_at: passou('generated', 'posted'),
-            posted_at: passou('posted'),
+            self_tracking: e.selfTracking ?? null,
+            paid_at: passou('paid', 'generated', 'posted', 'delivered', 'undelivered'),
+            generated_at: passou('generated', 'posted', 'delivered', 'undelivered'),
+            posted_at: passou('posted', 'delivered', 'undelivered'),
+            delivered_at: passou('delivered'),
             canceled_at: passou('canceled'),
             to: e.corpo.to,
           },
@@ -408,6 +444,10 @@ export class MelhorEnvioFalso {
     };
   }
 }
+
+/** `X-ME-Signature`: HMAC-SHA256 do corpo com o segredo do aplicativo, em base64. */
+export const assinarWebhook = (corpo: string, segredo = APLICATIVO_FALSO.clientSecret): string =>
+  createHmac('sha256', segredo).update(corpo).digest('base64');
 
 function rotaDe(caminho: string): RotaEtiqueta | null {
   if (caminho === '/api/v2/me/cart') return 'cart';

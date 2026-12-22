@@ -9,6 +9,7 @@ import {
   estadoEnvioSchema,
   type EstadoEtiqueta,
   estadoEtiquetaSchema,
+  urlRastreio,
 } from '@ecommerce/contratos';
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
@@ -28,12 +29,16 @@ import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 import {
+  codigosDaSituacao,
   conflitoEnvio,
   estadoPelasEtiquetas,
+  estadoPelaSituacao,
   EVENTO_ENVIO_CANCELAMENTO,
   EVENTO_ENVIO_SOLICITADO,
   COMPROMETIDAS,
+  GERADAS,
   PAGAS,
+  POSTADAS,
 } from './envios.js';
 import { freteDoPedidoSchema, type VolumeFrete, volumeFreteSchema } from './frete-do-pedido.js';
 import {
@@ -41,7 +46,6 @@ import {
   ErroProvedorFrete,
   type OpcaoCotada,
   type OperacoesEtiqueta,
-  type SituacaoEtiqueta,
 } from './provedor-frete.js';
 import { ResolvedorProvedorFrete } from './resolvedor-provedor-frete.js';
 
@@ -82,6 +86,9 @@ interface Escolha {
 /** O que a rota precisa de uma cotação nova (só na API, com os tetos da loja). */
 export type CotarDeNovo = () => Promise<OpcaoCotada[]>;
 
+/** Envios que ainda podem ter etiqueta a imprimir. */
+const IMPRIMIVEIS: readonly EstadoEnvio[] = ['gerado', 'postado', 'nao_entregue'];
+
 /** Mais volumes que isso num envio: o serviço não serve para a etiqueta. */
 export const MAX_VOLUMES_ENVIO = 100;
 
@@ -90,14 +97,6 @@ export const servicoGeraEtiqueta = (opcao: Pick<OpcaoCotada, 'volumes'>): boolea
   opcao.volumes.length > 0 && opcao.volumes.length <= MAX_VOLUMES_ENVIO;
 
 const volumesSchema = z.array(volumeFreteSchema).min(1).max(MAX_VOLUMES_ENVIO);
-
-/** Situação do provedor que a etiqueta já alcançou (só avança). */
-function estadoPelaSituacao(atual: EstadoEtiqueta, s: SituacaoEtiqueta): EstadoEtiqueta {
-  if (s.cancelado) return 'cancelada';
-  if (s.gerado) return 'gerada';
-  if (s.pago && atual !== 'gerada') return 'comprada';
-  return atual;
-}
 
 const mesmoDocumento = (
   envio: { documentoTipo: string; nfeChave: string | null },
@@ -188,6 +187,7 @@ export class EnviosService {
         volume: e.volume,
         estado: estadoEtiquetaSchema.parse(e.estado),
         rastreio: e.rastreio,
+        urlRastreio: e.rastreio ? urlRastreio(e.rastreio) : null,
         protocolo: e.protocolo,
       })),
       solicitadoEm: envio.solicitadoEm.toISOString(),
@@ -368,7 +368,7 @@ export class EnviosService {
   }
 
   /**
-   * URL de impressão das etiquetas de um envio `gerado`, pedida ao provedor na hora (não é
+   * URL de impressão das etiquetas geradas e ainda não postadas do envio, pedida ao provedor na hora (não é
    * guardada). 409 `sem_envio` sem etiqueta pronta; `frete_indisponivel` se o provedor do envio não
    * é mais o ativo. Erro do provedor sobe como ErroProvedorFrete.
    */
@@ -381,7 +381,8 @@ export class EnviosService {
         .where(and(eq(pedidos.tenantId, tenantId), eq(pedidos.id, pedidoId)));
       if (!pedido) throw new NotFoundException();
       const atual = await this.vigente(tx, tenantId, pedidoId);
-      if (!atual || atual.estado !== 'gerado') return null;
+      // Com um volume já postado, os outros ainda se imprimem (só as etiquetas `gerada`).
+      if (!atual || !IMPRIMIVEIS.includes(atual.estado)) return null;
       const ids = await tx
         .select({ id: envioEtiquetas.idExterno })
         .from(envioEtiquetas)
@@ -405,7 +406,7 @@ export class EnviosService {
    * Consumidor de `envio.solicitado` (worker). Só age com o envio `solicitado` e a mesma marca
    * (evento antigo não atende um pedido novo). Para cada etiqueta, em ordem: carrinho (o id é gravado
    * logo em seguida), consulta, compra só se não está paga, consulta, geração só se não está gerada,
-   * consulta. Todas geradas: `gerado`. Recusa definitiva (saldo insuficiente, dados recusados):
+   * consulta. Todas geradas (ou já postadas): `gerado` em diante. Recusa definitiva (saldo insuficiente, dados recusados):
    * `falhou` com o código, e as pagas continuam pagas. Erro repetível sobe e a fila repete.
    */
   async processar(envioId: string, marca?: string): Promise<DesfechoEnvio> {
@@ -464,7 +465,8 @@ export class EnviosService {
     let emCurso: { etiquetaId: string; id: string; estado: EstadoEtiqueta } | null = null;
     try {
       for (const etiqueta of dados.etiquetas) {
-        if (etiqueta.estado === 'gerada') continue;
+        // Gerada ou já com a transportadora: nada a comprar.
+        if (GERADAS.includes(etiqueta.estado)) continue;
         // A nova tentativa com volume cancelado é recusada na rota; aqui só por segurança.
         if (etiqueta.estado === 'cancelada') {
           return this.falhar(tenantId, envioId, envio.marca, 'etiqueta_cancelada');
@@ -489,7 +491,7 @@ export class EnviosService {
           estado: etiqueta.idExterno ? etiqueta.estado : 'no_carrinho',
         };
         let situacao = await ops.consultar(id);
-        if (situacao.cancelado) {
+        if (estadoPelaSituacao(emCurso.estado, situacao) === 'cancelada') {
           await this.gravarEtiqueta(tenantId, etiqueta.id, { estado: 'cancelada' });
           return this.falhar(tenantId, envioId, envio.marca, 'etiqueta_cancelada');
         }
@@ -509,11 +511,14 @@ export class EnviosService {
           situacao = await ops.consultar(id);
           if (!situacao.gerado) throw this.naoConfirmado('geracao_nao_confirmada');
         }
+        const estado = estadoPelaSituacao('comprada', situacao);
         await this.gravarEtiqueta(tenantId, etiqueta.id, {
-          estado: 'gerada',
-          rastreio: situacao.rastreio,
-          protocolo: situacao.protocolo,
+          estado,
+          ...codigosDaSituacao(situacao),
         });
+        if (estado === 'cancelada') {
+          return this.falhar(tenantId, envioId, envio.marca, 'etiqueta_cancelada');
+        }
         emCurso = null;
       }
     } catch (erro) {
@@ -544,12 +549,18 @@ export class EnviosService {
         if (!COMPROMETIDAS.includes(etiqueta.estado) || !etiqueta.idExterno) continue;
         const id = etiqueta.idExterno;
         let situacao = await ops.consultar(id);
+        // Já com a transportadora: não cancela (nem se o provedor disser as duas coisas). O aviso de
+        // postagem que chegou durante o cancelamento foi ignorado, então grava aqui.
+        if (situacao.postado || POSTADAS.includes(etiqueta.estado)) {
+          await this.gravarEtiqueta(tenantId, etiqueta.id, {
+            estado: estadoPelaSituacao(etiqueta.estado, situacao),
+            ...codigosDaSituacao(situacao),
+          });
+          return this.voltar(tenantId, envioId, marcaAtual, 'cancelamento_recusado');
+        }
         // No carrinho e não paga: nada a cancelar (o worker não compra etiqueta de envio cancelado).
         if (!situacao.cancelado && !situacao.pago) continue;
         if (!situacao.cancelado) {
-          if (situacao.postado) {
-            return this.voltar(tenantId, envioId, marcaAtual, 'cancelamento_recusado');
-          }
           // Recusa do provedor chega como erro definitivo (422); sem confirmação, a fila repete.
           await ops.cancelar(id);
           situacao = await ops.consultar(id);
@@ -588,7 +599,7 @@ export class EnviosService {
     const estados: EstadoEtiqueta[] = [];
     for (const etiqueta of dados.etiquetas) {
       let estado = etiqueta.estado;
-      const consultar = cancelando ? COMPROMETIDAS.includes(estado) : estado !== 'gerada';
+      const consultar = cancelando ? COMPROMETIDAS.includes(estado) : !GERADAS.includes(estado);
       if (etiqueta.idExterno && estado !== 'cancelada' && consultar) {
         const situacao = await ops.consultar(etiqueta.idExterno);
         const novo = estadoPelaSituacao(estado, situacao);
@@ -596,9 +607,7 @@ export class EnviosService {
           estado = novo;
           await this.gravarEtiqueta(tenantId, etiqueta.id, {
             estado,
-            ...(estado === 'gerada'
-              ? { rastreio: situacao.rastreio, protocolo: situacao.protocolo }
-              : {}),
+            ...codigosDaSituacao(situacao),
           });
         }
       }
@@ -609,7 +618,7 @@ export class EnviosService {
         ? this.voltar(tenantId, envioId, marca, 'sem_confirmacao')
         : this.concluirCancelamento(tenantId, envioId, marca);
     }
-    return estados.every((e) => e === 'gerada')
+    return estados.every((e) => GERADAS.includes(e))
       ? this.concluirCompra(tenantId, envioId, marca)
       : this.falhar(tenantId, envioId, marca, 'sem_confirmacao');
   }
@@ -892,7 +901,7 @@ export class EnviosService {
     if (novo === etiqueta.estado) return;
     await this.gravarEtiqueta(tenantId, etiqueta.etiquetaId, {
       estado: novo,
-      ...(novo === 'gerada' ? { rastreio: situacao.rastreio, protocolo: situacao.protocolo } : {}),
+      ...codigosDaSituacao(situacao),
     });
   }
 
@@ -948,22 +957,24 @@ export class EnviosService {
     }
   }
 
+  /** Todas as etiquetas geradas ou além: o envio fica no estado delas (`gerado`, em geral). */
   private async concluirCompra(
     tenantId: string,
     envioId: string,
     marca: string,
   ): Promise<DesfechoEnvio> {
     return this.banco.transacao(async (tx) => {
+      const estado = await this.estadoGravado(tx, tenantId, envioId);
       const [gerado] = await tx
         .update(envios)
-        .set({ estado: 'gerado', erroCodigo: null })
+        .set({ estado, erroCodigo: null })
         .where(this.naMarca(tenantId, envioId, 'solicitado', marca))
         .returning({ pedidoId: envios.pedidoId, provedor: envios.provedor });
       if (!gerado) return 'ignorado';
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: 'envio.gerado',
         alvo: `pedido:${gerado.pedidoId}`,
-        dados: { provedor: gerado.provedor, status_novo: 'gerado' },
+        dados: { provedor: gerado.provedor, status_novo: estado },
       });
       return 'gerado';
     });
@@ -1028,13 +1039,7 @@ export class EnviosService {
     const codigo = CODIGO.test(codigoRecebido) ? codigoRecebido : 'erro_desconhecido';
     this.logger.warn({ envioId, codigo }, 'cancelamento da etiqueta não concluído');
     return this.banco.transacao(async (tx) => {
-      const etiquetas = await tx
-        .select({ estado: envioEtiquetas.estado })
-        .from(envioEtiquetas)
-        .where(and(eq(envioEtiquetas.tenantId, tenantId), eq(envioEtiquetas.envioId, envioId)));
-      const estado: EstadoEnvio = estadoPelasEtiquetas(
-        etiquetas.map((e) => estadoEtiquetaSchema.parse(e.estado)),
-      );
+      const estado = await this.estadoGravado(tx, tenantId, envioId);
       const [voltou] = await tx
         .update(envios)
         .set({
@@ -1052,6 +1057,19 @@ export class EnviosService {
       });
       return estado === 'cancelado' ? 'cancelado' : 'voltou';
     });
+  }
+
+  /** Estado do envio pelas etiquetas gravadas (ver estadoPelasEtiquetas). */
+  private async estadoGravado(
+    tx: Transacao,
+    tenantId: string,
+    envioId: string,
+  ): Promise<EstadoEnvio> {
+    const etiquetas = await tx
+      .select({ estado: envioEtiquetas.estado })
+      .from(envioEtiquetas)
+      .where(and(eq(envioEtiquetas.tenantId, tenantId), eq(envioEtiquetas.envioId, envioId)));
+    return estadoPelasEtiquetas(etiquetas.map((e) => estadoEtiquetaSchema.parse(e.estado)));
   }
 
   private naMarca(

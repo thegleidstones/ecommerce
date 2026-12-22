@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { AmbienteIntegracao } from '@ecommerce/contratos';
 import {
@@ -50,6 +51,9 @@ type ConfiguracaoMelhorEnvio = Pick<
   | 'MELHOR_ENVIO_CONTATO'
   | 'MELHOR_ENVIO_TIMEOUT_MS'
 >;
+
+/** HMAC-SHA256 em base64: 32 bytes, 44 caracteres. */
+const ASSINATURA = /^[A-Za-z0-9+/]{43}=$/;
 
 /** O que a autorização e a renovação usam de um ambiente configurado. */
 export interface AcessoMelhorEnvio {
@@ -127,6 +131,20 @@ export class FabricaFreteMelhorEnvio implements FabricaProvedorFrete {
   /** null se o ambiente não está configurado (ou não vale) aqui. */
   acesso(ambiente: AmbienteIntegracao): AcessoMelhorEnvio | null {
     return this.acessos[ambiente];
+  }
+
+  /**
+   * Assinatura do webhook (`X-ME-Signature`; fatia 8e): HMAC-SHA256 do corpo, em base64, com o
+   * segredo do aplicativo de algum ambiente que vale aqui. Tempo constante, sem banco nem Redis.
+   */
+  assinaturaValida(assinatura: unknown, corpo: Buffer): boolean {
+    if (typeof assinatura !== 'string' || !ASSINATURA.test(assinatura)) return false;
+    const recebida = Buffer.from(assinatura, 'base64');
+    return Object.values(this.acessos).some((acesso) => {
+      if (!acesso) return false;
+      const esperada = createHmac('sha256', acesso.aplicativo.clientSecret).update(corpo).digest();
+      return recebida.length === esperada.length && timingSafeEqual(recebida, esperada);
+    });
   }
 
   /** Página em que o lojista autoriza a plataforma, ou null sem o ambiente. */

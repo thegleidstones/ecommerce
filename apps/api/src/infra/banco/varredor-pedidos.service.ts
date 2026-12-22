@@ -88,4 +88,13 @@ export class VarredorPedidos {
     );
     return rows.map((r) => ({ tenantId: r.tenant_id, envioId: r.envio_id }));
   }
+
+  /** Envios em trânsito sem consulta de rastreio há mais de 24 h (etapa 5, fatia 8e). */
+  async enviosARastrear(limite: number): Promise<EnvioAReconsultar[]> {
+    const { rows } = await this.pool.query<{ tenant_id: string; envio_id: string }>(
+      'select tenant_id, envio_id from envios_a_rastrear($1)',
+      [limite],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, envioId: r.envio_id }));
+  }
 }

@@ -1,6 +1,6 @@
 # Melhor Envio (frete)
 
-Adaptador de `ProvedorFrete` para o Melhor Envio (`apps/api/src/modules/frete/melhor-envio/`). A etapa 5, fatia 8a, entregou a conexão da conta do lojista (OAuth), o teste de conexão e a renovação dos tokens; a 8b, as telas no painel e a ação de desconectar; a 8c, a cotação real com cache, disjuntor e contingência, e a escolha do frete no checkout. Etiqueta e rastreio ficam nas fatias 8d e 8e. Decisões em `docs/decisoes/0009-frete.md`. Documentação oficial: docs.melhorenvio.com.br, lida em 21/12/2026.
+Adaptador de `ProvedorFrete` para o Melhor Envio (`apps/api/src/modules/frete/melhor-envio/`). A etapa 5, fatia 8a, entregou a conexão da conta do lojista (OAuth), o teste de conexão e a renovação dos tokens; a 8b, as telas no painel e a ação de desconectar; a 8c, a cotação real com cache, disjuntor e contingência, e a escolha do frete no checkout. A 8d trouxe a etiqueta e a 8e-a, o rastreio na API (as telas ficam na 8e-b). Decisões em `docs/decisoes/0009-frete.md`. Documentação oficial: docs.melhorenvio.com.br, lida em 21/12/2026.
 
 **Nada aqui foi conferido contra o Melhor Envio real.** Os testes usam um servidor falso (`apps/api/test/apoio/melhor-envio-falso.ts`). As dúvidas estão em "A conferir no sandbox".
 
@@ -80,6 +80,21 @@ Em produção o sandbox não vale, salvo com `PERMITIR_ADAPTADORES_FALSOS=sim` (
 - **Dados pessoais:** só vão ao Melhor Envio. Evento com id e marca; auditoria e log só com códigos; a chave da NF-e volta ao painel só com os 4 últimos dígitos.
 - **Falso:** o frete falso não gera etiqueta (estado em memória não serve com réplicas); a demonstração local usa o servidor falso dos testes (`apps/api/test/apoio/melhor-envio-falso.ts`): `pnpm --filter @ecommerce/api demo:melhor-envio` sobe-o na porta `DEMO_MELHOR_ENVIO_PORTA` (padrão 3998) e escreve as variáveis para o `apps/api/.env`. A autorização volta ao painel sem tela, a impressão abre uma página de demonstração e o terminal aceita `saldo N`, `saldo livre` e `recusar-cancelamento sim|nao`. Só desenvolvimento (fica em `test/`, fora do build).
 
+## Rastreio (fatia 8e-a)
+`WebhooksFreteService`, `RastreioEnviosService` e `EnvioRastreioConsumidor` (`apps/api/src/modules/frete/`). O estado só vem da consulta (`GET /api/v2/me/orders/{id}`), nunca do aviso.
+- **Webhook:** `POST /webhooks/frete/melhor_envio`, um por aplicativo, sem loja no caminho. `X-ME-Signature` = HMAC-SHA256 do corpo com o segredo do aplicativo, em base64, conferido em tempo constante com o segredo de cada ambiente que vale aqui, antes de tocar no banco ou no Redis.
+- **Assinatura inválida:** 401, e 429 acima de 30 por IP em 15 min. O teto conta só as inválidas: os avisos vêm todos dos mesmos IPs, sem lista publicada.
+- **Assinado, mas sem utilidade:** 200 sem gravar. Vale para corpo desconhecido (o teste do cadastro), evento fora de `posted`, `delivered`, `undelivered` e `cancelled`, `tag` ausente e etiqueta que não existe na loja da `tag` com o mesmo envio, volume e id.
+- **Aceito:** `webhooks_recebidos` (uma vez por etiqueta e evento, só com o aviso normalizado) e `envio.rastreio_notificado` no outbox, na mesma transação.
+- **Estados:** a etiqueta só avança: `gerada` → `postada` → `nao_entregue` → `entregue`. Postada ignora cancelamento. Pausada, suspensa ou status desconhecido não mudam nada. O envio segue as etiquetas: `entregue` só com todas entregues.
+- **Cancelada fora da plataforma:** todas, o envio vira `cancelado` e o pedido pode comprar de novo; parte, com nenhuma postada, `falhou`; parte, com outra postada, o envio segue. Nos dois últimos fica `etiqueta_cancelada` em `erroCodigo`.
+- **Código:** `tracking` ou, sem ele, `self_tracking`. Um código gravado nunca é apagado. O link (`melhorrastreio.com.br`) é montado por nós; o `tracking_url` do aviso não é usado.
+- **Reconsulta:** a cada 30 min (`varrer-rastreio`, fila `renovacao-frete`), os envios em trânsito sem consulta há 24 h e pedidos há menos de 60 dias, até 100 por loja por rodada (a cota é a mesma da cotação do checkout). Usa a integração do provedor do envio, ativa ou não.
+- **Comprador:** a resposta do pedido ganha `envio` a partir da postagem, só com situação, transportadora e códigos.
+
+### Cadastrar o webhook
+Na Área Dev do Melhor Envio, em **cada** aplicativo (sandbox e produção): `<API_URL_PUBLICA>/webhooks/frete/melhor_envio`. No sandbox com a API local, exige um túnel https. Sem o cadastro, só a reconsulta diária atualiza os envios.
+
 ## Criar o aplicativo
 1. Crie uma conta no ambiente (o sandbox tem conta separada da de produção).
 2. Cadastre o aplicativo da plataforma, com a URL de retorno `${PAINEL_URL}/integracoes/melhor-envio/retorno`. Ela precisa ser idêntica à que a API manda.
@@ -102,3 +117,7 @@ Em produção o sandbox não vale, salvo com `PERMITIR_ADAPTADORES_FALSOS=sim` (
 - **Id do carrinho:** a documentação mostra número no exemplo; na prática vem UUID (a API aceita os dois).
 - **Impressão `private`:** se abre para o lojista logado no Melhor Envio, e se o host da URL é o mesmo da API em produção (`melhorenvio.com.br`).
 - **Status do `GET /orders/{id}`:** a lista completa (a API usa as datas `paid_at`, `generated_at`, `posted_at` e `canceled_at` e os status `paid`, `released`, `posted`, `delivered`, `undelivered` e `canceled`).
+- **Teste do cadastro do webhook (8e):** se a requisição de teste vem assinada. Se não vier, respondemos 401 e o Melhor Envio recusa a URL (`E-WBH-0002`): será preciso tratar esse caso.
+- **Assinatura do webhook (8e):** base64, pelo exemplo da documentação (44 caracteres terminando em `=`); a página não diz.
+- **`delivered_at` e `self_tracking` no `GET /orders/{id}` (8e)**, e se o link do Melhor Rastreio abre com os nossos códigos.
+- **Etiqueta vencida (`expired_at`, 8e):** nada muda sozinho; o lojista cancela pelo painel.
