@@ -452,6 +452,23 @@ main.conteudo {
 .pedido__confirmado {
   margin: 0 0 var(--ui-espaco-3);
 }
+.pedido__entrega {
+  display: grid;
+  gap: var(--ui-espaco-2);
+  margin: 0 0 var(--ui-espaco-3);
+}
+.pedido__entrega h2,
+.pedido__entrega p,
+.pedido__entrega ul {
+  margin: 0;
+}
+.pedido__entrega ul {
+  padding: 0;
+  list-style: none;
+}
+.pedido__entrega a {
+  overflow-wrap: anywhere;
+}
 .pedido__pix textarea {
   width: 100%;
   min-height: 6rem;

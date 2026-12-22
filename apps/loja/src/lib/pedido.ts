@@ -57,3 +57,28 @@ export function estadoPagamento(pedido: PedidoResposta, agora: number): EstadoPa
   }
   return { tipo: 'gerando' };
 }
+
+export interface Entrega {
+  titulo: string;
+  transportadora: string | null;
+  rastreios: { codigo: string; url: string }[];
+  /** Postado e ainda sem código: ele pode chegar até 1 dia útil depois. */
+  aguardandoCodigo: boolean;
+}
+
+const TITULOS_ENTREGA = {
+  postado: 'Postado',
+  entregue: 'Entregue',
+  nao_entregue: 'Não entregue: fale com a loja',
+} as const;
+
+/** O bloco "Entrega" (etapa 5, fatia 8e-b), ou null até a postagem. */
+export function entregaDoPedido({ envio }: Pick<PedidoResposta, 'envio'>): Entrega | null {
+  if (!envio) return null;
+  return {
+    titulo: TITULOS_ENTREGA[envio.situacao],
+    transportadora: envio.transportadora,
+    rastreios: envio.rastreios,
+    aguardandoCodigo: envio.situacao === 'postado' && envio.rastreios.length === 0,
+  };
+}

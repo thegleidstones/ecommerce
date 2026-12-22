@@ -27,7 +27,7 @@ import {
   envioTerminou,
   imprimirEnvio,
   mensagemConflitoEnvio,
-  mensagemErroEnvio,
+  mensagemErroDoEnvio,
   motivoConflitoEnvio,
   opcoesEnvio,
 } from '../../../../lib/envios';
@@ -435,15 +435,22 @@ export function DetalhePedido() {
     if (!ativa(de)) return;
     if (!agora) {
       setResultado({ tipo: 'alerta', mensagem: MENSAGEM_ENVIO_EM_ANDAMENTO });
+      // O erro vem antes: o cancelamento recusado devolve o envio a `gerado`, com o código.
+    } else if (agora.estado === 'falhou' || agora.erroCodigo) {
+      setResultado({
+        tipo: 'erro',
+        mensagem: `${antes.estado === 'solicitado' ? 'A compra falhou' : 'O cancelamento falhou'}: ${mensagemErroDoEnvio(agora)}`,
+      });
     } else if (agora.estado === 'gerado') {
       setResultado({ tipo: 'sucesso', mensagem: 'Etiqueta pronta para imprimir.' });
     } else if (agora.estado === 'cancelado') {
       setResultado({ tipo: 'sucesso', mensagem: 'Etiquetas canceladas.' });
-    } else if (agora.estado === 'falhou' || agora.erroCodigo) {
-      setResultado({
-        tipo: 'erro',
-        mensagem: `${antes.estado === 'solicitado' ? 'A compra falhou' : 'O cancelamento falhou'}: ${mensagemErroEnvio(agora.erroCodigo)}`,
-      });
+    } else if (
+      agora.estado === 'postado' ||
+      agora.estado === 'entregue' ||
+      agora.estado === 'nao_entregue'
+    ) {
+      setResultado({ tipo: 'alerta', mensagem: 'A etiqueta já foi postada.' });
     } else {
       setResultado({ tipo: 'alerta', mensagem: MENSAGEM_ENVIO_EM_ANDAMENTO });
     }

@@ -1,6 +1,6 @@
 import type { PedidoResposta } from '@ecommerce/contratos';
 import { describe, expect, it } from 'vitest';
-import { estadoPagamento, segundosAteAtualizar } from './pedido';
+import { entregaDoPedido, estadoPagamento, segundosAteAtualizar } from './pedido';
 
 const AGORA = Date.parse('2026-12-17T12:10:00.000Z');
 const PIX = 'PIX-DE-TESTE-NAO-PAGAR.falso_x.7000';
@@ -130,6 +130,43 @@ describe('segundosAteAtualizar', () => {
       ),
     ).toBeNull();
     expect(segundosAteAtualizar({ ...comPix(), status: 'pago' }, AGORA)).toBeNull();
+  });
+});
+
+describe('entregaDoPedido', () => {
+  const rastreio = (codigo: string) => ({
+    codigo,
+    url: `https://www.melhorrastreio.com.br/rastreio/${codigo}`,
+  });
+
+  it('nada até a postagem', () => {
+    expect(entregaDoPedido(pedido({ status: 'pago' }))).toBeNull();
+  });
+
+  it('as três situações, com a transportadora e os códigos', () => {
+    const rastreios = [rastreio('ME1BR'), rastreio('ME2BR')];
+    const titulos = {
+      postado: 'Postado',
+      entregue: 'Entregue',
+      nao_entregue: 'Não entregue: fale com a loja',
+    } as const;
+    for (const situacao of ['postado', 'entregue', 'nao_entregue'] as const) {
+      expect(
+        entregaDoPedido(pedido({ envio: { situacao, transportadora: 'Correios', rastreios } })),
+      ).toEqual({
+        titulo: titulos[situacao],
+        transportadora: 'Correios',
+        rastreios,
+        aguardandoCodigo: false,
+      });
+    }
+  });
+
+  it('sem código: só o postado diz que ele ainda chega', () => {
+    const semCodigo = (situacao: 'postado' | 'entregue') =>
+      entregaDoPedido(pedido({ envio: { situacao, transportadora: null, rastreios: [] } }));
+    expect(semCodigo('postado')).toMatchObject({ rastreios: [], aguardandoCodigo: true });
+    expect(semCodigo('entregue')).toMatchObject({ aguardandoCodigo: false });
   });
 });
 

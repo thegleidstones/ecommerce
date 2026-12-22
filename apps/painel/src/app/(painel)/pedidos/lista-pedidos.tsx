@@ -20,6 +20,7 @@ import {
   SELO_ESTORNADO_FORA,
   textoFaixaContestacoes,
 } from '../../../lib/conciliacao';
+import { CLASSE_ESTADO_ENVIO, SELO_ENVIO } from '../../../lib/envios';
 import { formatarDataHora, formatarNumero, formatarReais } from '../../../lib/formatos';
 import { CLASSE_STATUS_PEDIDO, ROTULO_STATUS_PEDIDO } from '../../../lib/textos';
 
@@ -33,6 +34,7 @@ interface Filtros {
   ate?: string;
   aDevolver?: string;
   problemaPagamento?: string;
+  aEnviar?: string;
   pagina?: number;
 }
 
@@ -52,15 +54,33 @@ function lerConsulta(parametros: URLSearchParams) {
     ate: dia('ate'),
     aDevolver: parametros.get('aDevolver') === 'true' ? true : undefined,
     problemaPagamento: parametros.get('problemaPagamento') === 'true' ? true : undefined,
+    aEnviar: parametros.get('aEnviar') === 'true' ? true : undefined,
     pagina: Number.isInteger(pagina) && pagina > 0 ? pagina : 1,
   };
+}
+
+/** Texto da lista vazia: específico só quando há um único filtro ligado. */
+function textoVazio(consulta: ReturnType<typeof lerConsulta>): string {
+  const { aDevolver, problemaPagamento, aEnviar, status, numero, de, ate } = consulta;
+  const ligados = [aDevolver, problemaPagamento, aEnviar, status, numero, de, ate].filter(Boolean);
+  if (ligados.length === 0) return 'Nenhum pedido ainda.';
+  if (ligados.length === 1) {
+    if (aDevolver) return 'Nenhum pedido com dinheiro a devolver.';
+    if (problemaPagamento) return 'Nenhum pedido com problema no pagamento.';
+    if (aEnviar) return 'Nenhum pedido a enviar.';
+  }
+  return 'Nenhum pedido encontrado.';
 }
 
 function SeloStatus({
   pedido,
 }: {
-  pedido: Pick<PedidoResumoPainel, 'status' | 'aDevolver' | 'contestacaoAberta' | 'estornadoFora'>;
+  pedido: Pick<
+    PedidoResumoPainel,
+    'status' | 'aDevolver' | 'contestacaoAberta' | 'estornadoFora' | 'envioEstado'
+  >;
 }) {
+  const seloEnvio = pedido.envioEstado ? SELO_ENVIO[pedido.envioEstado] : null;
   return (
     <span
       className="linha"
@@ -69,6 +89,9 @@ function SeloStatus({
       <span className={CLASSE_STATUS_PEDIDO[pedido.status]}>
         {ROTULO_STATUS_PEDIDO[pedido.status]}
       </span>
+      {pedido.envioEstado && seloEnvio ? (
+        <span className={CLASSE_ESTADO_ENVIO[pedido.envioEstado]}>{seloEnvio}</span>
+      ) : null}
       {pedido.aDevolver ? <span className="etiqueta etiqueta-alerta">A devolver</span> : null}
       {pedido.contestacaoAberta ? (
         <span className="etiqueta etiqueta-alerta">{SELO_CONTESTADO}</span>
@@ -117,7 +140,7 @@ export function ListaPedidos() {
     return () => controle.abort();
   }, []);
 
-  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.aDevolver ?? ''}|${consulta.problemaPagamento ?? ''}|${consulta.pagina}`;
+  const chave = `${consulta.status ?? ''}|${consulta.numero ?? ''}|${consulta.de ?? ''}|${consulta.ate ?? ''}|${consulta.aDevolver ?? ''}|${consulta.problemaPagamento ?? ''}|${consulta.aEnviar ?? ''}|${consulta.pagina}`;
   useEffect(() => {
     const controle = new AbortController();
     setErro(null);
@@ -162,9 +185,9 @@ export function ListaPedidos() {
     consulta.de ||
     consulta.ate ||
     consulta.aDevolver ||
-    consulta.problemaPagamento,
+    consulta.problemaPagamento ||
+    consulta.aEnviar,
   );
-  const soFiltroBasico = !consulta.status && !consulta.numero && !consulta.de && !consulta.ate;
   const periodoInvertido = Boolean(de && ate && de > ate);
 
   return (
@@ -253,6 +276,14 @@ export function ListaPedidos() {
         <label className="caixa">
           <input
             type="checkbox"
+            checked={consulta.aEnviar === true}
+            onChange={(e) => navegar({ aEnviar: e.target.checked ? 'true' : undefined, pagina: 1 })}
+          />
+          Só a enviar
+        </label>
+        <label className="caixa">
+          <input
+            type="checkbox"
             checked={consulta.aDevolver === true}
             onChange={(e) =>
               navegar({ aDevolver: e.target.checked ? 'true' : undefined, pagina: 1 })
@@ -288,15 +319,7 @@ export function ListaPedidos() {
             itens={dados.itens}
             chave={(p) => p.id}
             legenda="Pedidos"
-            vazio={
-              consulta.aDevolver && !consulta.problemaPagamento && soFiltroBasico
-                ? 'Nenhum pedido com dinheiro a devolver.'
-                : consulta.problemaPagamento && !consulta.aDevolver && soFiltroBasico
-                  ? 'Nenhum pedido com problema no pagamento.'
-                  : filtrando
-                    ? 'Nenhum pedido encontrado.'
-                    : 'Nenhum pedido ainda.'
-            }
+            vazio={textoVazio(consulta)}
             cartao={(p) => (
               <div className="pilha" style={{ gap: 'var(--espaco-1)', minWidth: 0 }}>
                 <span className="linha" style={{ justifyContent: 'space-between' }}>

@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { exigirLoja, lerPedido } from '../../../../lib/api-vitrine';
 import { tokenDoCarrinho } from '../../../../lib/carrinho';
-import { estadoPagamento, segundosAteAtualizar } from '../../../../lib/pedido';
+import { entregaDoPedido, estadoPagamento, segundosAteAtualizar } from '../../../../lib/pedido';
 import { simularPagamentoAcao } from './acoes';
 
 export const metadata: Metadata = { title: 'Pedido recebido', robots: { index: false } };
@@ -44,6 +44,7 @@ export default async function Pedido({ params }: Props) {
   const agora = Date.now();
   const atualizarEm = segundosAteAtualizar(pedido, agora);
   const estado = estadoPagamento(pedido, agora);
+  const entrega = entregaDoPedido(pedido);
   const cartao = pedido.metodoPagamento === 'cartao';
   const botaoSimular = (
     // Só com o provedor de pagamento de teste: nenhum dinheiro de verdade.
@@ -115,6 +116,40 @@ export default async function Pedido({ params }: Props) {
             ? 'Não foi possível gerar a cobrança deste pedido. Fale com a loja.'
             : 'Não foi possível gerar o código Pix deste pedido. Fale com a loja.'}
         </p>
+      ) : null}
+      {entrega ? (
+        <section className="pedido__entrega" aria-labelledby="entrega">
+          <h2 id="entrega">Entrega</h2>
+          <p>
+            <strong>{entrega.titulo}</strong>
+            {entrega.transportadora ? ` · ${entrega.transportadora}` : null}
+          </p>
+          {entrega.rastreios.length > 0 ? (
+            <>
+              <p>
+                {entrega.rastreios.length === 1 ? 'Código de rastreio:' : 'Códigos de rastreio:'}
+              </p>
+              <ul>
+                {entrega.rastreios.map(({ codigo, url }) => (
+                  <li key={codigo}>
+                    {/* noreferrer: o endereço desta página tem o id do pedido. */}
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`${codigo} (abre em outra aba)`}
+                    >
+                      {codigo}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {entrega.aguardandoCodigo ? (
+            <p className="aviso">O código de rastreio aparece aqui em até 1 dia útil.</p>
+          ) : null}
+        </section>
       ) : null}
       <ul className="checkout__itens">
         {pedido.itens.map((item) => (

@@ -13,10 +13,11 @@ import { Campo } from '../../../../componentes/campo';
 import {
   acoesEnvio,
   CLASSE_ESTADO_ENVIO,
-  mensagemErroEnvio,
+  mensagemErroDoEnvio,
   ROTULO_ESTADO_ENVIO,
   ROTULO_ESTADO_ETIQUETA,
   validarChaveNfe,
+  volumesAPostar,
 } from '../../../../lib/envios';
 import { formatarDataHora, formatarNumero, formatarReais } from '../../../../lib/formatos';
 
@@ -84,6 +85,7 @@ export function Envio({ pedido, podeGerir, ...props }: PropsEnvio) {
 
 function CartaoEnvio({ envio }: { envio: EnvioPainel }) {
   const total = envio.etiquetas.length;
+  const aPostar = volumesAPostar(envio);
   return (
     <div className="cartao">
       <div className="integracao-topo">
@@ -107,7 +109,12 @@ function CartaoEnvio({ envio }: { envio: EnvioPainel }) {
       </dl>
       {envio.erroCodigo ? (
         <Aviso tipo={envio.estado === 'falhou' ? 'erro' : 'alerta'}>
-          {mensagemErroEnvio(envio.erroCodigo)}
+          {mensagemErroDoEnvio(envio)}
+        </Aviso>
+      ) : null}
+      {aPostar > 0 ? (
+        <Aviso tipo="alerta">
+          Falta postar {formatarNumero(aPostar)} {aPostar === 1 ? 'volume' : 'volumes'}.
         </Aviso>
       ) : null}
       {total > 0 ? (
@@ -123,7 +130,21 @@ function CartaoEnvio({ envio }: { envio: EnvioPainel }) {
                 {etiqueta.rastreio ? (
                   <>
                     <dt>Rastreio</dt>
-                    <dd>{etiqueta.rastreio}</dd>
+                    <dd>
+                      {etiqueta.urlRastreio ? (
+                        <a href={etiqueta.urlRastreio} target="_blank" rel="noopener noreferrer">
+                          {etiqueta.rastreio}
+                          <span className="so-leitor"> (abre em outra aba)</span>
+                        </a>
+                      ) : (
+                        etiqueta.rastreio
+                      )}
+                    </dd>
+                  </>
+                ) : etiqueta.estado === 'postada' ? (
+                  <>
+                    <dt>Rastreio</dt>
+                    <dd>O código pode levar até 1 dia útil.</dd>
                   </>
                 ) : null}
                 {etiqueta.protocolo ? (

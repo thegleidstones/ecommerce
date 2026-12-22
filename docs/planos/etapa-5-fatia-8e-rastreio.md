@@ -98,6 +98,8 @@ Em `tarefas-renovacao.ts`, mesma fila `renovacao-frete`: scheduler `varrer-rastr
 ---
 
 ## 8e-b: painel e loja (sessão própria)
+Plano detalhado: [`etapa-5-fatia-8e-b-telas-rastreio.md`](etapa-5-fatia-8e-b-telas-rastreio.md), que vale onde difere deste resumo. Feita em 21/12/2026.
+
 **Painel**
 - `lib/envios.ts` e `detalhe/envio.tsx`: código de rastreio como link (nova aba, `noopener noreferrer`) e situação por volume.
 - Corrigir uma lacuna da 8d-b: a API aceita cancelar um envio `falhou` com etiquetas no provedor, mas `acoesEnvio` não mostra o botão. Com o cancelamento por fora, o caso fica mais comum. Ajustar também o texto de `etiqueta_cancelada` ("cancele o envio e compre de novo").

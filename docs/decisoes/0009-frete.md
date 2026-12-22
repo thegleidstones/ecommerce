@@ -75,7 +75,7 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Etiqueta) e no plano `do
 | Impressão | URL pedida na hora, do host do ambiente, nunca guardada; teto por loja. | A URL abre a etiqueta com dados pessoais. |
 
 ## Fatia 8e-a: rastreio na API
-Detalhes em `docs/integracoes/melhor-envio.md` (seção Rastreio) e no plano `docs/planos/etapa-5-fatia-8e-rastreio.md`. As telas ficam na 8e-b.
+Detalhes em `docs/integracoes/melhor-envio.md` (seção Rastreio) e no plano `docs/planos/etapa-5-fatia-8e-rastreio.md`. As telas vieram na 8e-b (abaixo).
 
 | Decisão | Escolha | Por quê |
 |---|---|---|
@@ -89,7 +89,21 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Rastreio) e no plano `do
 | Impressão | Aceita também envio `postado` e `nao_entregue`, só com as etiquetas ainda não postadas. | Com dois volumes, postar um não pode impedir a impressão do outro. |
 | Filtro "A enviar" | Pedido pago, sem pagamento estornado ou contestado, e sem envio postado. Pedido enviado sem etiqueta da plataforma continua nele. | "Marcar como enviado" à mão fica para uma fatia própria. Decidido com o usuário. |
 
-**Limitação aceita na implementação, a confirmar com o usuário:** com um volume postado, o envio sai de "A enviar" e os volumes restantes não se cancelam pelo painel (só na conta do Melhor Envio).
+**Limitação confirmada com o usuário em 21/12/2026:** com um volume postado, o envio sai de "A enviar" e os volumes restantes não se cancelam pelo painel (só na conta do Melhor Envio). O detalhe do pedido avisa quantos volumes falta postar.
+
+## Fatia 8e-b: rastreio no painel e na loja
+Plano: `docs/planos/etapa-5-fatia-8e-b-telas-rastreio.md`. Contrato, banco, API e worker não mudam. Publicar a API da 8e-a antes da loja e do painel.
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Cancelar um envio `falhou` | O botão aparece com etiqueta no provedor e nenhuma postada. | Com uma postada, a API aceita o pedido, mas o worker sempre recusa e pode cancelar outro volume antes disso. |
+| Tentar de novo com etiqueta cancelada por fora | Só quando nenhuma outra etiqueta está no provedor. | A API responde 409; o caminho é cancelar e comprar de novo. |
+| Texto de `etiqueta_cancelada` | Depende das outras etiquetas: resolver na conta do Melhor Envio, cancelar e comprar de novo, ou tentar de novo. | Um texto único mandaria o lojista a uma ação que a API recusa. |
+| Selo na lista | Textos próprios ("Etiqueta pronta", "Etiqueta com falha"); envio cancelado não tem selo. | Ao lado do status do pedido, "Cancelado" ou "Falhou" pareceria do pedido. |
+| Entrega na loja | Situação, transportadora e links em nova aba com `noopener noreferrer`, sem JavaScript, sem atualização automática e sem dado pessoal. | O endereço da página tem o id do pedido e não pode ir ao site de rastreio. |
+
+## Revisão de segurança da 8e-b (21/12/2026)
+Nada crítico, alto nem médio. Corrigido o único baixo, que vinha da 8d-b: o cancelamento recusado devolve o envio a `gerado` com o código do erro, e a tela dizia "Etiqueta pronta para imprimir" em vez da recusa.
 
 ## Revisão de segurança da 8e-a (21/12/2026)
 Nada crítico nem alto. Corrigidos o médio (com um volume postado, os outros não se imprimiam) e os três baixos (etiqueta postada e cancelada na mesma resposta podia liberar nova compra; volume cancelado sumia quando outro era postado; envio que o provedor não responde segurava a vez dos outros na varredura).

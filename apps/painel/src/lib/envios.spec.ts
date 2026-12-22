@@ -1,4 +1,4 @@
-import { type EnvioPainel, estadoEnvioSchema } from '@ecommerce/contratos';
+import { type EnvioPainel, estadoEnvioSchema, type EstadoEtiqueta } from '@ecommerce/contratos';
 import { describe, expect, it, vi } from 'vitest';
 import { criarClienteApi } from './api';
 import {
@@ -8,10 +8,13 @@ import {
   envioTerminou,
   imprimirEnvio,
   mensagemConflitoEnvio,
+  mensagemErroDoEnvio,
   mensagemErroEnvio,
   motivoConflitoEnvio,
   opcoesEnvio,
+  SELO_ENVIO,
   validarChaveNfe,
+  volumesAPostar,
 } from './envios';
 
 const CHAVE_VALIDA = '35261212345678000199550010000001231000000124';
@@ -29,6 +32,15 @@ const ENVIO: EnvioPainel = {
   ],
   solicitadoEm: '2026-12-21T12:00:00.000Z',
 };
+
+const etiquetas = (...estados: EstadoEtiqueta[]): EnvioPainel['etiquetas'] =>
+  estados.map((estado, volume) => ({
+    volume,
+    estado,
+    rastreio: null,
+    urlRastreio: null,
+    protocolo: null,
+  }));
 
 function clienteGravando(status: number, resposta: unknown) {
   const chamadas: { metodo: string | undefined; caminho: string; corpo: unknown }[] = [];
@@ -85,8 +97,19 @@ describe('acoesEnvio', () => {
       comprado: { cancelar: true },
       gerado: { imprimir: true, cancelar: true },
     };
+    // Etiqueta coerente com cada estado do envio (as combinações ficam nos testes abaixo).
+    const etiqueta: Partial<Record<string, EstadoEtiqueta>> = {
+      comprado: 'comprada',
+      gerado: 'gerada',
+      cancelamento_solicitado: 'gerada',
+      cancelado: 'cancelada',
+      postado: 'postada',
+      entregue: 'entregue',
+      nao_entregue: 'nao_entregue',
+    };
     for (const estado of estadoEnvioSchema.options) {
-      expect(acoesEnvio({ estado }, true, true), estado).toEqual({
+      const envio = { estado, etiquetas: etiquetas(etiqueta[estado] ?? 'pendente') };
+      expect(acoesEnvio(envio, true, true), estado).toEqual({
         ...nada,
         ...esperado[estado],
       });
@@ -96,18 +119,69 @@ describe('acoesEnvio', () => {
   it('sem envios.gerir: nada', () => {
     expect(acoesEnvio(null, true, false)).toEqual(nada);
     for (const estado of estadoEnvioSchema.options) {
-      expect(acoesEnvio({ estado }, true, false)).toEqual(nada);
+      expect(acoesEnvio({ estado, etiquetas: etiquetas('gerada') }, true, false)).toEqual(nada);
     }
   });
 
   it('pedido não apto: não compra nem tenta de novo, mas imprime e cancela', () => {
     expect(acoesEnvio(null, false, true)).toEqual(nada);
-    expect(acoesEnvio({ estado: 'falhou' }, false, true)).toEqual(nada);
-    expect(acoesEnvio({ estado: 'gerado' }, false, true)).toEqual({
+    expect(acoesEnvio({ estado: 'falhou', etiquetas: etiquetas('pendente') }, false, true)).toEqual(
+      nada,
+    );
+    expect(acoesEnvio({ estado: 'gerado', etiquetas: etiquetas('gerada') }, false, true)).toEqual({
       ...nada,
       imprimir: true,
       cancelar: true,
     });
+  });
+
+  it('falhou: cancela só com etiqueta no provedor e nenhuma postada', () => {
+    const acoes = (...estados: EstadoEtiqueta[]) =>
+      acoesEnvio({ estado: 'falhou', etiquetas: etiquetas(...estados) }, true, true);
+    const tentar = { ...nada, tentarDeNovo: true };
+    expect(acoes('pendente', 'pendente')).toEqual(tentar);
+    expect(acoes('no_carrinho')).toEqual({ ...tentar, cancelar: true });
+    expect(acoes('gerada', 'pendente')).toEqual({ ...tentar, cancelar: true });
+    expect(acoes('postada', 'pendente')).toEqual(tentar);
+    // Cancelada junto de outra no provedor: a API recusa a nova tentativa.
+    expect(acoes('cancelada', 'comprada')).toEqual({ ...nada, cancelar: true });
+    expect(acoes('cancelada', 'postada')).toEqual(nada);
+    expect(acoes('cancelada')).toEqual(tentar);
+  });
+
+  it('postado ou não entregue: imprime só com etiqueta gerada; entregue nunca', () => {
+    for (const estado of ['postado', 'nao_entregue'] as const) {
+      expect(
+        acoesEnvio({ estado, etiquetas: etiquetas('postada', 'gerada') }, true, true),
+        estado,
+      ).toEqual({ ...nada, imprimir: true });
+      expect(
+        acoesEnvio({ estado, etiquetas: etiquetas('postada', 'comprada') }, true, true),
+        estado,
+      ).toEqual(nada);
+    }
+    expect(
+      acoesEnvio({ estado: 'entregue', etiquetas: etiquetas('entregue') }, true, true),
+    ).toEqual(nada);
+  });
+});
+
+describe('volumesAPostar', () => {
+  it('conta as pagas e não postadas, só depois da primeira postagem', () => {
+    const lista = etiquetas('postada', 'gerada', 'comprada', 'cancelada');
+    expect(volumesAPostar({ estado: 'postado', etiquetas: lista })).toBe(2);
+    expect(volumesAPostar({ estado: 'nao_entregue', etiquetas: lista })).toBe(2);
+    expect(volumesAPostar({ estado: 'postado', etiquetas: etiquetas('postada') })).toBe(0);
+    expect(volumesAPostar({ estado: 'gerado', etiquetas: etiquetas('gerada') })).toBe(0);
+  });
+});
+
+describe('SELO_ENVIO', () => {
+  it('todo estado tem selo, menos o cancelado', () => {
+    for (const estado of estadoEnvioSchema.options) {
+      if (estado === 'cancelado') expect(SELO_ENVIO[estado]).toBeNull();
+      else expect(SELO_ENVIO[estado], estado).toBeTruthy();
+    }
   });
 });
 
@@ -138,6 +212,18 @@ describe('mensagens', () => {
     expect(mensagemErroEnvio('xyz_novo')).toBe('Falha na etiqueta (código xyz_novo).');
     expect(mensagemErroEnvio('toString')).toBe('Falha na etiqueta (código toString).');
     expect(mensagemErroEnvio(null)).toBe('Falha na etiqueta.');
+  });
+
+  it('etiqueta_cancelada: o que fazer depende das outras etiquetas', () => {
+    const texto = (...estados: EstadoEtiqueta[]) =>
+      mensagemErroDoEnvio({ erroCodigo: 'etiqueta_cancelada', etiquetas: etiquetas(...estados) });
+    expect(texto('cancelada', 'postada', 'gerada')).toContain('na sua conta do Melhor Envio');
+    expect(texto('cancelada', 'gerada')).toContain('Cancele as etiquetas e compre de novo.');
+    expect(texto('cancelada')).toContain('Tente de novo.');
+    // Os outros códigos não mudam.
+    expect(
+      mensagemErroDoEnvio({ erroCodigo: 'sem_confirmacao', etiquetas: etiquetas('gerada') }),
+    ).toBe(mensagemErroEnvio('sem_confirmacao'));
   });
 
   it('conflito: motivo conhecido e corpo fora do esperado', () => {

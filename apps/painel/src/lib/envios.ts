@@ -79,6 +79,22 @@ export const CLASSE_ESTADO_ENVIO: Record<EstadoEnvio, string> = {
   nao_entregue: 'etiqueta etiqueta-alerta',
 };
 
+/**
+ * Selo do envio na lista de pedidos, ao lado do status do pedido ("Pago", "Cancelado"): por isso
+ * diz "etiqueta" onde o rótulo do detalhe ficaria ambíguo. null: sem selo.
+ */
+export const SELO_ENVIO: Record<EstadoEnvio, string | null> = {
+  solicitado: 'Etiqueta solicitada',
+  comprado: 'Etiqueta comprada',
+  gerado: 'Etiqueta pronta',
+  cancelamento_solicitado: 'Cancelando etiqueta',
+  cancelado: null,
+  falhou: 'Etiqueta com falha',
+  postado: 'Postado',
+  entregue: 'Entregue',
+  nao_entregue: 'Não entregue',
+};
+
 export const ROTULO_ESTADO_ETIQUETA: Record<EstadoEtiqueta, string> = {
   pendente: 'Pendente',
   no_carrinho: 'No carrinho',
@@ -90,6 +106,19 @@ export const ROTULO_ESTADO_ETIQUETA: Record<EstadoEtiqueta, string> = {
   nao_entregue: 'Não entregue',
 };
 
+/** Etiquetas que a transportadora já recebeu (o mesmo conjunto da API). */
+const POSTADAS: ReadonlySet<EstadoEtiqueta> = new Set(['postada', 'nao_entregue', 'entregue']);
+/** Etiquetas que já estão no provedor, pagas ou não (o mesmo conjunto da API). */
+const NO_PROVEDOR: ReadonlySet<EstadoEtiqueta> = new Set([
+  'no_carrinho',
+  'comprada',
+  'gerada',
+  ...POSTADAS,
+]);
+
+const algumaEm = (envio: Pick<EnvioPainel, 'etiquetas'>, estados: ReadonlySet<EstadoEtiqueta>) =>
+  envio.etiquetas.some((e) => estados.has(e.estado));
+
 export interface AcoesEnvio {
   comprar: boolean;
   tentarDeNovo: boolean;
@@ -100,20 +129,40 @@ export interface AcoesEnvio {
 /**
  * Botões do envio. `podeGerirEnvio` (calculado pela API: pedido pago, sem pendência de pagamento,
  * frete com etiqueta) libera comprar e tentar de novo; `podeGerir` é a permissão `envios.gerir`.
+ *
+ * Um envio `falhou` com volume postado não mostra o cancelamento: a API aceitaria o pedido, mas o
+ * worker sempre recusa e pode cancelar outro volume antes disso. Com uma etiqueta cancelada junto de
+ * outra ainda no provedor, a API recusa a nova tentativa (409): só resta cancelar.
  */
 export function acoesEnvio(
-  envio: Pick<EnvioPainel, 'estado'> | null,
+  envio: Pick<EnvioPainel, 'estado' | 'etiquetas'> | null,
   podeGerirEnvio: boolean,
   podeGerir: boolean,
 ): AcoesEnvio {
-  const estado = envio?.estado ?? null;
   const compra = podeGerir && podeGerirEnvio;
+  if (!envio) return { comprar: compra, tentarDeNovo: false, imprimir: false, cancelar: false };
+  const { estado, etiquetas } = envio;
+  const noProvedor = algumaEm(envio, NO_PROVEDOR);
+  const comCancelada = etiquetas.some((e) => e.estado === 'cancelada');
   return {
-    comprar: compra && (estado === null || estado === 'cancelado'),
-    tentarDeNovo: compra && estado === 'falhou',
-    imprimir: podeGerir && estado === 'gerado',
-    cancelar: podeGerir && (estado === 'comprado' || estado === 'gerado'),
+    comprar: compra && estado === 'cancelado',
+    tentarDeNovo: compra && estado === 'falhou' && !(comCancelada && noProvedor),
+    imprimir:
+      podeGerir &&
+      (estado === 'gerado' || estado === 'postado' || estado === 'nao_entregue') &&
+      etiquetas.some((e) => e.estado === 'gerada'),
+    cancelar:
+      podeGerir &&
+      (estado === 'comprado' ||
+        estado === 'gerado' ||
+        (estado === 'falhou' && noProvedor && !algumaEm(envio, POSTADAS))),
   };
+}
+
+/** Volumes pagos que ainda não foram postados num envio que já saiu. */
+export function volumesAPostar(envio: Pick<EnvioPainel, 'estado' | 'etiquetas'>): number {
+  if (envio.estado !== 'postado' && envio.estado !== 'nao_entregue') return 0;
+  return envio.etiquetas.filter((e) => e.estado === 'comprada' || e.estado === 'gerada').length;
 }
 
 const EM_ANDAMENTO: ReadonlySet<EstadoEnvio> = new Set(['solicitado', 'cancelamento_solicitado']);
@@ -152,7 +201,6 @@ const MENSAGENS_ERRO_ENVIO: Record<string, string> = {
   provedor_indisponivel:
     'O Melhor Envio não está disponível na loja. Confira em Integrações e tente de novo.',
   limite_provedor: 'O Melhor Envio pediu uma pausa. Aguarde alguns minutos e tente de novo.',
-  etiqueta_cancelada: 'Uma etiqueta foi cancelada no Melhor Envio. Tente de novo.',
   volume_sem_produtos: 'Um volume ficou sem produtos. Tente de novo.',
   envio_concorrente: 'Outra operação mexeu nesta etiqueta ao mesmo tempo. Tente de novo.',
   requisicao_recusada:
@@ -166,6 +214,21 @@ export function mensagemErroEnvio(codigo: string | null): string {
   return Object.hasOwn(MENSAGENS_ERRO_ENVIO, codigo)
     ? MENSAGENS_ERRO_ENVIO[codigo]!
     : `Falha na etiqueta (código ${codigo}).`;
+}
+
+/**
+ * Texto da falha deste envio. Em `etiqueta_cancelada`, o que fazer depende das outras etiquetas (as
+ * mesmas regras de `acoesEnvio`).
+ */
+export function mensagemErroDoEnvio(envio: Pick<EnvioPainel, 'erroCodigo' | 'etiquetas'>): string {
+  if (envio.erroCodigo !== 'etiqueta_cancelada') return mensagemErroEnvio(envio.erroCodigo);
+  const cancelada = 'Uma etiqueta foi cancelada no Melhor Envio.';
+  if (algumaEm(envio, POSTADAS)) {
+    return `${cancelada} Outro volume já foi postado: resolva o que falta na sua conta do Melhor Envio.`;
+  }
+  return algumaEm(envio, NO_PROVEDOR)
+    ? `${cancelada} Cancele as etiquetas e compre de novo.`
+    : `${cancelada} Tente de novo.`;
 }
 
 const MENSAGENS_CONFLITO: Record<EnvioConflito['motivo'], string> = {
