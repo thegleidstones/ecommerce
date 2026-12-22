@@ -13,13 +13,18 @@ import { conexaoFila } from '../../infra/filas/filas.module.js';
 import {
   dadosJobEmailConviteSchema,
   dadosJobEmailPedidoSchema,
+  dadosJobEmailRedefinicaoSchema,
+  dadosJobEmailSenhaAlteradaSchema,
   NOME_FILA_EMAILS,
   TAREFA_ENVIAR_EMAIL_CONVITE,
   TAREFA_ENVIAR_EMAIL_PEDIDO,
+  TAREFA_ENVIAR_EMAIL_REDEFINICAO,
+  TAREFA_ENVIAR_EMAIL_SENHA_ALTERADA,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
 import { EmailsConviteService } from './emails-convite.service.js';
 import { type DesfechoEmail, EmailsPedidoService } from './emails-pedido.service.js';
+import { EmailsSenhaService } from './emails-senha.service.js';
 import { ErroProvedorEmail } from './provedor-email.js';
 
 /** 12 tentativas a partir de 10 s, dobrando a espera: cerca de 6 h até desistir. */
@@ -52,6 +57,7 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
     private readonly contexto: ContextoRequisicao,
     private readonly emails: EmailsPedidoService,
     private readonly convites: EmailsConviteService,
+    private readonly senhas: EmailsSenhaService,
   ) {}
 
   /** Tarefa desconhecida ou dados fora do formato: null. */
@@ -77,6 +83,28 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
           registro: { conviteId },
           enviar: () => this.convites.enviar(conviteId),
           desistir: (codigo) => this.convites.desistir(conviteId, codigo),
+        };
+      }
+      case TAREFA_ENVIAR_EMAIL_REDEFINICAO: {
+        const dados = dadosJobEmailRedefinicaoSchema.safeParse(data).data;
+        if (!dados) return null;
+        const { redefinicaoId } = dados;
+        return {
+          dados,
+          registro: { redefinicaoId },
+          enviar: () => this.senhas.enviarRedefinicao(redefinicaoId),
+          desistir: (codigo) => this.senhas.desistir('redefinir_senha', redefinicaoId, codigo),
+        };
+      }
+      case TAREFA_ENVIAR_EMAIL_SENHA_ALTERADA: {
+        const dados = dadosJobEmailSenhaAlteradaSchema.safeParse(data).data;
+        if (!dados) return null;
+        const { usuarioId, eventoId } = dados;
+        return {
+          dados,
+          registro: { usuarioId, eventoId },
+          enviar: () => this.senhas.enviarSenhaAlterada(usuarioId, eventoId),
+          desistir: (codigo) => this.senhas.desistir('senha_alterada', eventoId, codigo),
         };
       }
       default:

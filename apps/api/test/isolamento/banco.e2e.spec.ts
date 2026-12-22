@@ -42,6 +42,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   // Só privilégios de coluna (plataforma: usuario_id; resolvedor: usuario_id e hash_senha).
   credenciais_lojista: {},
   convites_lojista: { plataforma: ['SELECT', 'INSERT'] },
+  // Links de redefinição (etapa 6, fatia 3b): só o resolvedor, por coluna.
+  redefinicoes_senha: {},
   credenciais_equipe: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
   codigos_recuperacao_equipe: { plataforma: ['SELECT', 'INSERT', 'DELETE'] },
   // Catálogo (decisão 0004): exclusão lógica em produtos, variações e imagens (sem DELETE);
@@ -233,6 +235,36 @@ describe('isolamento: estrutura do banco', () => {
         and has_column_privilege('resolvedor_acesso', 'public.usuarios_lojista', attname, 'SELECT')
       order by attname`);
     expect(resolvedor.map((r) => r.coluna)).toEqual(['email', 'id', 'nome']);
+
+    const { rows: senha } = await poolApp.query<{ acesso: string }>(`
+      select c.relname || ':' || p.privilegio || ':' || string_agg(a.attname, ',' order by a.attname) as acesso
+      from pg_class c
+      join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+      cross join unnest(array['SELECT', 'INSERT', 'UPDATE']) p(privilegio)
+      where c.oid in ('public.credenciais_lojista'::regclass, 'public.redefinicoes_senha'::regclass,
+                      'public.outbox_eventos'::regclass)
+        and has_column_privilege('resolvedor_acesso', c.oid, a.attnum, p.privilegio)
+      group by c.relname, p.privilegio order by 1`);
+    expect(senha.map((r) => r.acesso)).toEqual([
+      'credenciais_lojista:INSERT:hash_senha,usuario_id',
+      'credenciais_lojista:SELECT:hash_senha,updated_at,usuario_id',
+      'credenciais_lojista:UPDATE:hash_senha',
+      'outbox_eventos:INSERT:agregado_id,chave_idempotencia,dados,tenant_id,tipo',
+      'redefinicoes_senha:INSERT:expira_em,id,token_hash,usuario_id',
+      'redefinicoes_senha:SELECT:criado_em,expira_em,id,revogado_em,token_hash,usado_em,usuario_id',
+      'redefinicoes_senha:UPDATE:revogado_em,usado_em',
+    ]);
+    // No outbox, a política só deixa passar os dois eventos de senha.
+    const { rows: politicas } = await poolApp.query<{ cmd: string; with_check: string }>(
+      `select cmd, with_check from pg_policies
+       where tablename = 'outbox_eventos' and 'resolvedor_acesso' = any(roles)`,
+    );
+    expect(politicas).toHaveLength(1);
+    expect(politicas[0]!.cmd).toBe('INSERT');
+    expect(politicas[0]!.with_check.match(/'[^']+'/g)).toEqual([
+      "'senha.redefinicao_solicitada'",
+      "'senha.alterada'",
+    ]);
   });
 
   it('privilégios de coluna: o varredor só lê ids, status e prazos de pedidos e pagamentos', async () => {
@@ -439,8 +471,12 @@ describe('isolamento: estrutura do banco', () => {
       'lojista_por_id:login_lojista',
       'painel_lojas_do_usuario:login_lojista',
       'pedidos_a_expirar:app',
+      'redefinicao_para_envio:sistema',
+      'redefinir_senha_por_link:login_lojista',
       'registrar_auth_lojista:login_lojista',
       'registrar_negacao_lojista:app',
+      'senha_alterada_para_envio:sistema',
+      'solicitar_redefinicao_senha:login_lojista',
     ]);
   });
 });
@@ -1203,6 +1239,53 @@ describe('isolamento: papéis plataforma e sistema', () => {
         await codigoDoErro(naLoja(poolSistema, null, (c) => c.query(`select * from ${tabela}`))),
         tabela,
       ).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('sistema só lê o destinatário dos e-mails de senha com a loja e o hash certos', async () => {
+    const { donoAurora } = SEMENTE.lojistas;
+    const poolLogin = new pg.Pool({ connectionString: inject('bancoE2E').urlLogin, max: 1 });
+    try {
+      const hash = randomUUID().replaceAll('-', '').repeat(2);
+      const id = randomUUID();
+      await poolLogin.query('select solicitar_redefinicao_senha($1, $2, $3, null, null)', [
+        donoAurora.email,
+        id,
+        hash,
+      ]);
+      const ler = async (loja: string, redefinicao: string, h: string) =>
+        (
+          await poolSistema.query<{ email: string }>(
+            'select email from redefinicao_para_envio($1, $2, $3)',
+            [loja, redefinicao, h],
+          )
+        ).rows;
+      expect(await ler(A, id, hash)).toEqual([{ email: donoAurora.email }]);
+      expect(await ler(B, id, hash)).toEqual([]);
+      expect(await ler(A, id, 'f'.repeat(64))).toEqual([]);
+      expect(await ler(A, randomUUID(), hash)).toEqual([]);
+
+      const alterada = async (loja: string) =>
+        (
+          await poolSistema.query<{ email: string }>(
+            'select email from senha_alterada_para_envio($1, $2)',
+            [loja, donoAurora.id],
+          )
+        ).rows;
+      expect(await alterada(A)).toEqual([{ email: donoAurora.email }]);
+      expect(await alterada(B)).toEqual([]);
+
+      // Direto, nada: nem as tabelas nem a função interna das trocas.
+      for (const pool of [poolSistema, poolLogin, poolApp, poolPlataforma]) {
+        for (const sql of [
+          'select * from redefinicoes_senha',
+          "select aplicar_troca_senha(gen_random_uuid(), 'x', 'link', null, null)",
+        ]) {
+          expect(await codigoDoErro(pool.query(sql)), sql).toBe(SEM_PERMISSAO);
+        }
+      }
+    } finally {
+      await poolLogin.end();
     }
   });
 

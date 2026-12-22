@@ -7,6 +7,7 @@ import {
   type SessaoLojistaResposta,
 } from '@ecommerce/contratos';
 import { zodResolver } from '@hookform/resolvers/zod';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -14,7 +15,7 @@ import { Aviso, Carregando } from '../../componentes/aviso';
 import { Botao } from '../../componentes/botao';
 import { Campo } from '../../componentes/campo';
 import { api, ErroApi, guardarLojaEscolhida, mensagemDeErro } from '../../lib/api';
-import { CONSULTA_SENHA_CRIADA } from '../../lib/senha';
+import { AVISOS_DE_SENHA } from '../../lib/senha';
 import { buscarSessao, sair } from '../../lib/sessao';
 import { ROTULO_PAPEL, ROTULO_STATUS_LOJA } from '../../lib/textos';
 import '../../lib/validacao';
@@ -28,7 +29,7 @@ export function Entrar() {
   const router = useRouter();
   const [etapa, setEtapa] = useState<Etapa>({ tipo: 'verificando' });
   const [erro, setErro] = useState<string | null>(null);
-  const [senhaCriada, setSenhaCriada] = useState(false);
+  const [avisoSenha, setAvisoSenha] = useState<string | null>(null);
   const tituloEscolha = useRef<HTMLHeadingElement>(null);
 
   const formulario = useForm<EntrarEntrada>({
@@ -49,9 +50,11 @@ export function Entrar() {
   // Já entrou? Vai direto para a escolha da loja.
   useEffect(() => {
     let ativo = true;
-    // Quem acabou de criar a senha sempre entra: se o "sair" falhou, a sessão aqui é de outra pessoa.
-    if (window.location.search === CONSULTA_SENHA_CRIADA) {
-      setSenhaCriada(true);
+    // Quem acabou de criar ou redefinir a senha sempre faz o login: se o "sair" falhou, a sessão
+    // aqui pode ser de outra pessoa.
+    const aviso = AVISOS_DE_SENHA.get(window.location.search);
+    if (aviso) {
+      setAvisoSenha(aviso);
       setEtapa({ tipo: 'formulario' });
       return;
     }
@@ -143,9 +146,7 @@ export function Entrar() {
       onSubmit={(evento) => void formulario.handleSubmit(enviar)(evento)}
     >
       {erro ? <Aviso tipo="erro">{erro}</Aviso> : null}
-      {senhaCriada && !erro ? (
-        <Aviso tipo="sucesso">Senha criada. Entre com o seu e-mail e a senha nova.</Aviso>
-      ) : null}
+      {avisoSenha && !erro ? <Aviso tipo="sucesso">{avisoSenha}</Aviso> : null}
       <Campo id="email" rotulo="E-mail" erro={errors.email?.message}>
         {(atributos) => (
           <input
@@ -170,6 +171,9 @@ export function Entrar() {
       <Botao type="submit" variante="primario" ocupado={isSubmitting}>
         {isSubmitting ? 'Entrando…' : 'Entrar'}
       </Botao>
+      <p>
+        <Link href="/esqueci-senha">Esqueci a senha</Link>
+      </p>
     </form>
   );
 }

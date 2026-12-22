@@ -6,6 +6,8 @@ import { pedidoEnviado } from '../modelos/pedido-enviado.js';
 import { pedidoExpirado } from '../modelos/pedido-expirado.js';
 import { pedidoPago } from '../modelos/pedido-pago.js';
 import { type DadosPedidoRecebido, pedidoRecebido } from '../modelos/pedido-recebido.js';
+import { redefinirSenha } from '../modelos/redefinir-senha.js';
+import { senhaAlterada } from '../modelos/senha-alterada.js';
 import type { DadosEntrega } from '../modelos/rastreio.js';
 
 const PIX = '00020126580014br.gov.bcb.pix<teste>&6304ABCD';
@@ -220,5 +222,32 @@ describe('convite do dono', () => {
     expect(texto).toContain(link);
     expect(texto).toMatch(/25\/12\/2026,? 12:00/);
     expect(texto).not.toContain('Pedido');
+  });
+});
+
+describe('senha do lojista', () => {
+  it('redefinir: link, vencimento e o que fazer se não foi você', () => {
+    const link = 'https://painel.exemplo/redefinir-senha#token=abc';
+    const { assunto, html, texto } = redefinirSenha({
+      plataforma: 'Plataforma <b>X</b>',
+      link,
+      expiraEm: new Date('2026-12-25T15:00:00Z'),
+    });
+    expect(assunto).toBe('Crie uma senha nova para o painel');
+    expect(html).toContain(`href="${link}"`);
+    expect(html).not.toContain('<b>');
+    expect(texto).toContain(link);
+    expect(texto).toMatch(/25\/12\/2026,? 12:00/);
+    expect(texto).toContain('Se não foi você quem pediu, ignore');
+  });
+
+  it('alterada: data e orientação, sem nenhum link', () => {
+    const { html, texto } = senhaAlterada({
+      plataforma: 'Plataforma',
+      alteradaEm: new Date('2026-12-25T15:00:00Z'),
+    });
+    expect(texto).toMatch(/foi alterada em 25\/12\/2026,? 12:00/);
+    expect(texto).toContain('"Esqueci a senha"');
+    expect(html).not.toMatch(/<a |https?:/);
   });
 });

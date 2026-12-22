@@ -5,6 +5,10 @@ import {
   type EntrarEntrada,
   entrarEntradaSchema,
   type EntrarResposta,
+  type PedirRedefinicaoEntrada,
+  pedirRedefinicaoEntradaSchema,
+  type RedefinirSenhaEntrada,
+  redefinirSenhaEntradaSchema,
   type SessaoLojistaResposta,
 } from '@ecommerce/contratos';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -66,5 +70,28 @@ export class AuthLojistaController {
     @Req() requisicao: FastifyRequest,
   ): Promise<void> {
     await this.auth.definirSenha(entrada, origem(requisicao));
+  }
+
+  /** Sempre 204, com ou sem conta. */
+  @Post('esqueci-senha')
+  @Publica()
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async esqueciSenha(
+    @Body(new ValidacaoZod(pedirRedefinicaoEntradaSchema)) entrada: PedirRedefinicaoEntrada,
+    @Req() requisicao: FastifyRequest,
+  ): Promise<void> {
+    await this.auth.pedirRedefinicao(entrada, origem(requisicao));
+  }
+
+  @Post('redefinir-senha')
+  @Publica()
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async redefinirSenha(
+    @Body(new ValidacaoZod(redefinirSenhaEntradaSchema)) entrada: RedefinirSenhaEntrada,
+    @Req() requisicao: FastifyRequest,
+  ): Promise<void> {
+    await this.auth.redefinirSenha(entrada, origem(requisicao));
   }
 }

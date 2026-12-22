@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lerConvite, senhaNovaSchema } from './senha';
+import { lerTokenDoLink, senhaNovaSchema } from './senha';
 
 describe('senha nova', () => {
   const senha = 'blusa-de-linho-azul';
@@ -14,11 +14,13 @@ describe('senha nova', () => {
     expect(curta.error?.issues[0]?.path).toEqual(['senha']);
   });
 
-  it('lê o convite do fragmento; ausente ou malformado vira null', () => {
+  it('lê o token do fragmento; ausente, com outro nome ou malformado vira null', () => {
     const token = `${'aB3_-'.repeat(8)}xyz`;
-    expect(lerConvite(`#convite=${token}`)).toBe(token);
+    expect(lerTokenDoLink(`#convite=${token}`, 'convite')).toBe(token);
+    expect(lerTokenDoLink(`#token=${token}`, 'token')).toBe(token);
+    expect(lerTokenDoLink(`#convite=${token}`, 'token')).toBeNull();
     for (const fragmento of ['', '#', '#convite=', '#convite=curto', `#outro=${token}`]) {
-      expect(lerConvite(fragmento), fragmento).toBeNull();
+      expect(lerTokenDoLink(fragmento, 'convite'), fragmento).toBeNull();
     }
   });
 });

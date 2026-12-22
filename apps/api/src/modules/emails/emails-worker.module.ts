@@ -6,6 +6,8 @@ import { conexaoFila, registrarErrosFila } from '../../infra/filas/filas.module.
 import { FILA_EMAILS, NOME_FILA_EMAILS } from '../../infra/filas/filas.js';
 import { EmailsConviteService } from './emails-convite.service.js';
 import { EmailsPedidoService } from './emails-pedido.service.js';
+import { EmailsSenhaService } from './emails-senha.service.js';
+import { EnvioPlataforma } from './envio-plataforma.service.js';
 import { PROVEDOR_EMAIL, type ProvedorEmail } from './provedor-email.js';
 import { ProvedorEmailFalso } from './provedor-email-falso.js';
 import { ProvedorEmailResend } from './provedor-email-resend.js';
@@ -69,7 +71,9 @@ import { ESPERA_INICIAL_EMAIL_MS, TarefasEmails, TENTATIVAS_EMAIL } from './tare
     },
     EmailsPedidoService,
     DestinatariosLojista,
+    EnvioPlataforma,
     EmailsConviteService,
+    EmailsSenhaService,
     TarefasEmails,
   ],
   exports: [FILA_EMAILS],

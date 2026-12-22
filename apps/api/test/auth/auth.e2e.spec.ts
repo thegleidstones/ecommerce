@@ -11,12 +11,14 @@ import {
 import { Redis } from 'ioredis';
 import { Secret, TOTP } from 'otpauth';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { SessoesService } from '../../src/infra/auth/sessoes.service.js';
 import { gerarHashSenha } from '../../src/infra/auth/senhas.js';
-import { tokenDoConvite } from '../../src/infra/auth/token-link.js';
+import { tokenDaRedefinicao, tokenDoConvite } from '../../src/infra/auth/token-link.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { criarApp, ORIGEM_MASTER, ORIGEM_PAINEL } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
+import { eventosDeSenha, mudarComoDono } from '../apoio/senha.js';
 
 // Login real (cookies e Redis): lojista, equipe com segundo fator e convite do dono (decisão 0003).
 const SENHA = SEMENTE.senha;
@@ -320,6 +322,181 @@ describe('convite do dono', () => {
   it('suporte não gera convite (403)', async () => {
     const { cookie } = await cadastrarEquipe(suporte.email);
     expect((await post(`/master/lojas/${A}/convite`, {}, cookie)).statusCode).toBe(403);
+  });
+});
+
+describe('redefinir a senha pelo link', () => {
+  const PRIMEIRA = 'blusa-de-linho-azul';
+  const NOVA = 'saia-midi-estampada';
+
+  /** Loja nova com o dono já com senha. */
+  async function donoComSenha() {
+    const email = `dona-${randomUUID().slice(0, 8)}@redefinir.exemplo`;
+    const { id } = await cadastrarLoja(email);
+    const convite = await tokenDoConviteAberto(id);
+    const definir = { convite, senha: PRIMEIRA };
+    const { statusCode } = await post(
+      '/painel/auth/definir-senha',
+      definir,
+      undefined,
+      ORIGEM_PAINEL,
+    );
+    expect(statusCode).toBe(204);
+    return { loja: id, email };
+  }
+
+  const pedir = (email: string) =>
+    post('/painel/auth/esqueci-senha', { email }, undefined, ORIGEM_PAINEL);
+  const redefinir = (token: string, senha = NOVA) =>
+    post('/painel/auth/redefinir-senha', { token, senha }, undefined, ORIGEM_PAINEL);
+  const entrar = (email: string, senha: string) =>
+    post('/painel/auth/entrar', { email, senha }, undefined, ORIGEM_PAINEL);
+
+  /** O link só sai por e-mail (test/emails/senha): aqui, os tokens vêm dos ids dos eventos. */
+  async function tokens(loja: string): Promise<string[]> {
+    const eventos = await eventosDeSenha(poolPlataforma, loja, 'senha.redefinicao_solicitada');
+    return eventos.map((e) => tokenDaRedefinicao(process.env.CHAVE_SEGREDOS!, e.agregado_id));
+  }
+
+  it('responde igual com conta, sem conta e só com convite, nunca antes de 500 ms', async () => {
+    const { loja, email } = await donoComSenha();
+    const soConvite = `dona-${randomUUID().slice(0, 8)}@redefinir.exemplo`;
+    const { id: lojaConvite } = await cadastrarLoja(soConvite);
+    for (const endereco of [email, 'ninguem@redefinir.exemplo', soConvite]) {
+      const inicio = performance.now();
+      const resposta = await pedir(endereco);
+      // O temporizador do Node pode adiantar 1 ms.
+      expect(performance.now() - inicio, endereco).toBeGreaterThanOrEqual(498);
+      expect([resposta.statusCode, resposta.body], endereco).toEqual([204, '']);
+    }
+    expect(await tokens(loja)).toHaveLength(1);
+    expect(await tokens(lojaConvite)).toEqual([]);
+  });
+
+  it('só 3 links por hora, mesmo com pedidos simultâneos; usar um invalida os outros', async () => {
+    const { loja, email } = await donoComSenha();
+    const respostas = await Promise.all(Array.from({ length: 5 }, () => pedir(email)));
+    expect(respostas.map((r) => r.statusCode)).toEqual([204, 204, 204, 204, 204]);
+    const [primeiro, segundo, terceiro, ...outros] = await tokens(loja);
+    expect(outros).toEqual([]);
+    // O mais antigo ainda vale: um pedido novo não derruba os anteriores.
+    expect((await redefinir(primeiro!)).statusCode).toBe(204);
+    for (const token of [primeiro!, segundo!, terceiro!]) {
+      const recusado = await redefinir(token);
+      expect(recusado.statusCode).toBe(400);
+      expect(recusado.json()).not.toHaveProperty('problemas');
+    }
+    // Usados e revogados não contam no teto: quem teve a senha trocada por outro recupera a conta.
+    await pedir(email);
+    const novo = (await tokens(loja))[3];
+    expect((await redefinir(novo!, PRIMEIRA)).statusCode).toBe(204);
+  });
+
+  it('duas trocas simultâneas: com o mesmo link ou com links diferentes, só uma vale', async () => {
+    const { loja, email } = await donoComSenha();
+    await pedir(email);
+    const [unico] = await tokens(loja);
+    const mesmo = await Promise.all([redefinir(unico!), redefinir(unico!)]);
+    expect(mesmo.map((r) => r.statusCode).sort()).toEqual([204, 400]);
+
+    await pedir(email);
+    await pedir(email);
+    const [, a, b] = await tokens(loja);
+    const diferentes = await Promise.all([redefinir(a!), redefinir(b!)]);
+    expect(diferentes.map((r) => r.statusCode).sort()).toEqual([204, 400]);
+  });
+
+  it('link vencido não vale; token de convite não redefine, e o contrário', async () => {
+    const { loja, email } = await donoComSenha();
+    await pedir(email);
+    const [token] = await tokens(loja);
+    const convite = { convite: token, senha: NOVA };
+    expect(
+      (await post('/painel/auth/definir-senha', convite, undefined, ORIGEM_PAINEL)).statusCode,
+    ).toBe(400);
+    const { id: outra } = await cadastrarLoja(`dona-${randomUUID().slice(0, 8)}@redefinir.exemplo`);
+    expect((await redefinir(await tokenDoConviteAberto(outra))).statusCode).toBe(400);
+
+    await mudarComoDono(
+      'redefinicoes_senha',
+      "update redefinicoes_senha set expira_em = now() - interval '1 second' where usuario_id = (select usuario_id from membros_loja where tenant_id = $1 limit 1)",
+      [loja],
+    );
+    expect((await redefinir(token!)).statusCode).toBe(400);
+    expect((await entrar(email, PRIMEIRA)).statusCode).toBe(200);
+  });
+
+  it('derruba as sessões abertas e tira a conta do atraso', async () => {
+    const { loja, email } = await donoComSenha();
+    const cookie = await entrarLojista(email, PRIMEIRA);
+    const chaves = () => redis.keys('limite:login:lojista:*');
+    const antes = new Set(await chaves());
+    for (let i = 0; i < 5; i++) await entrar(email, 'senha-errada-qualquer');
+    const daConta = (await chaves()).filter((c) => !antes.has(c) && /:(falhas|atraso):/.test(c));
+    expect(daConta).toHaveLength(2);
+    // O atraso real é de 1 s: alongado, só a limpeza deixa a senha nova entrar.
+    for (const chave of daConta) await redis.pexpire(chave, 60_000);
+    expect((await entrar(email, PRIMEIRA)).statusCode).toBe(429);
+
+    await pedir(email);
+    const [token] = await tokens(loja);
+    expect((await redefinir(token!)).statusCode).toBe(204);
+    expect(await redis.exists(...daConta)).toBe(0);
+    expect((await get('/painel/auth/sessao', cookie)).statusCode).toBe(401);
+    expect((await entrar(email, NOVA)).statusCode).toBe(200);
+    expect((await entrar(email, PRIMEIRA)).statusCode).toBe(401);
+  });
+
+  it('login conferido com a senha antiga não deixa sessão se a troca terminou antes dela', async () => {
+    const { loja, email } = await donoComSenha();
+    await pedir(email);
+    const [token] = await tokens(loja);
+    const sessoes = app.get(SessoesService);
+    const criar = sessoes.criar.bind(sessoes);
+    const espiao = vi.spyOn(sessoes, 'criar').mockImplementationOnce(async (...args) => {
+      // A troca inteira (com a revogação) acontece entre a conferência da senha e a sessão.
+      expect((await redefinir(token!)).statusCode).toBe(204);
+      return criar(...args);
+    });
+    try {
+      const resposta = await entrar(email, PRIMEIRA);
+      expect(resposta.statusCode).toBe(401);
+      expect(resposta.cookies).toEqual([]);
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it('teto de 10 pedidos por IP em 15 min', async () => {
+    const chamar = () =>
+      app.inject({
+        method: 'POST',
+        url: '/painel/auth/esqueci-senha',
+        payload: { email: 'ninguem@redefinir.exemplo' },
+        remoteAddress: '10.255.255.1',
+        headers: { origin: ORIGEM_PAINEL },
+      });
+    const respostas = await Promise.all(Array.from({ length: 11 }, chamar));
+    expect(respostas.filter((r) => r.statusCode === 204)).toHaveLength(10);
+    expect(respostas.filter((r) => r.statusCode === 429)).toHaveLength(1);
+  });
+
+  it('a auditoria registra o pedido e a troca, sem e-mail nem token', async () => {
+    const { loja, email } = await donoComSenha();
+    await pedir(email);
+    const [token] = await tokens(loja);
+    await redefinir(token!);
+    const [troca] = await eventosDeSenha(poolPlataforma, loja, 'senha.alterada');
+    const { rows } = await naLoja(poolPlataforma, null, (c) =>
+      c.query<{ acao: string; dados: unknown }>(
+        "select acao, dados from auditoria_plataforma where ator_id = $1 and acao like 'senha.%' order by criado_em",
+        [troca!.agregado_id],
+      ),
+    );
+    expect(rows).toEqual([
+      { acao: 'senha.redefinicao_solicitada', dados: {} },
+      { acao: 'senha.alterada', dados: { origem: 'link' } },
+    ]);
   });
 });
 

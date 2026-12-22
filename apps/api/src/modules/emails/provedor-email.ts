@@ -3,7 +3,7 @@ import { ErroProvedorIntegracao } from '../integracoes/erro-provedor.js';
 
 export const PROVEDOR_EMAIL = Symbol('PROVEDOR_EMAIL');
 
-export type TipoEmail = TipoEmailPedido | 'convite';
+export type TipoEmail = TipoEmailPedido | 'convite' | 'redefinir_senha' | 'senha_alterada';
 
 export interface MensagemEmail {
   /** Repetir com a mesma chave não envia de novo. */

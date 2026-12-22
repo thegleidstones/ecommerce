@@ -60,6 +60,30 @@ export const convitesLojista = pgTable(
 );
 
 /**
+ * Links para redefinir a senha do lojista (etapa 6, fatia 3b). Global: a senha é do usuário, não de
+ * uma loja. Só o hash (SHA-256) do token é guardado. Vale 1 hora; usar um, ou trocar a senha, revoga
+ * os outros. Nenhum papel da aplicação acessa a tabela: só as funções SECURITY DEFINER.
+ */
+export const redefinicoesSenha = pgTable(
+  'redefinicoes_senha',
+  {
+    id: uuid('id').primaryKey(),
+    usuarioId: uuid('usuario_id')
+      .notNull()
+      .references(() => usuariosLojista.id),
+    tokenHash: text('token_hash').notNull(),
+    expiraEm: momento('expira_em').notNull(),
+    usadoEm: momento('usado_em'),
+    revogadoEm: momento('revogado_em'),
+    criadoEm: momento('criado_em').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('redefinicoes_senha_token_hash_key').on(t.tokenHash),
+    index('redefinicoes_senha_usuario_idx').on(t.usuarioId, t.criadoEm),
+  ],
+);
+
+/**
  * Senha e segundo fator da equipe. Só o papel "plataforma". O segredo do TOTP fica cifrado
  * (CofreSegredos); totp_ultimo_passo impede reusar o mesmo código. O primeiro cadastro do TOTP só
  * é aceito com cadastro_2fa_liberado (definido por um administrador ou pela semente).

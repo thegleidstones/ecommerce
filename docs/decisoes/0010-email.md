@@ -87,7 +87,27 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Etiquetas | Nenhuma: o webhook ignora a devolução. | Não há linha onde gravar. |
 | Tela | `/definir-senha` tira o convite da barra de endereço ao abrir e, no sucesso, encerra a sessão que houver no navegador. `/entrar` sempre pede o login depois disso, mesmo se o encerramento falhar. | O navegador pode estar com a conta de outra pessoa. |
 
+## Fatia 3b: senha do lojista
+
+**Decidido com o usuário em 22/12/2026:** a fatia inclui a troca logado; um e-mail avisa que a senha foi alterada; o link vale 1 hora. As regras de senha, sessão e limites estão na decisão 0003.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Gatilhos | `senha.redefinicao_solicitada` (agregado: o link) e `senha.alterada` (agregado: o usuário), gravados pelas funções do banco na transação do dado. Consumidor `email-senha`, tarefas `enviar-email-redefinicao` e `enviar-email-senha-alterada`, só com ids. | |
+| Token do link | Como no convite, com outra subchave (`link-redefinicao`). | Um token de convite não serve aqui, nem o contrário. |
+| Destinatários | `redefinicao_para_envio(loja, id, hash)` e `senha_alterada_para_envio(loja, usuario)` (migração `0034_redefinicao_senha`), só para o papel `sistema`. O usuário precisa ser membro da loja do job. | Mesmo desenho da 3a. |
+| Prazos | O link só sai aberto e no prazo; o aviso, até 12 h depois da troca. | Mesma regra dos outros e-mails. |
+| Não repetir | `Idempotency-Key`: o id do link ou o do evento. | |
+| Textos | Sem o nome do usuário nem o da loja. O aviso não tem link: manda abrir o painel. | Não ensina a clicar em aviso falso. |
+| Convite | Criar a primeira senha não gera aviso. | |
+| Envio | `EnvioPlataforma` reúne o que o convite e estes e-mails têm em comum: remetente, sem resposta, sem etiquetas e desfecho só no log. | |
+
 ## Consequências e limites conhecidos
+
+- **E-mails provocados por terceiros (3b):** quem conhece o e-mail de um lojista pode fazer chegar até 3 links por hora a ele.
+- **Redis fora do ar na troca (3b):** se ele cair entre a troca e a revogação, as sessões antigas continuam abertas, e a resposta é erro.
+- **Bloqueio e senha (3b):** um lojista na lista de bloqueio do Resend não recebe o link. A equipe precisa liberar o endereço no painel do Resend.
+- **Deploy da 3b:** migração, depois todos os workers, depois a API e o painel. Um worker antigo descarta os eventos novos.
 
 - **Convite sem e-mail real (3a):** com `EMAIL_PROVEDOR=falso`, o link não aparece em lugar nenhum. No desenvolvimento, usar `demo:resend`. Os pilotos dependem da conta no Resend.
 - **Convite que volta (3a):** ninguém é avisado. Fica para as telas do Master.
@@ -121,7 +141,6 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 | Fatia | Conteúdo |
 |---|---|
-| 3b | Redefinir senha |
 | 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
 
 ## Dúvidas para o jurídico

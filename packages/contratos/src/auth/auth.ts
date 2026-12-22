@@ -133,10 +133,11 @@ export const sessaoEquipeRespostaSchema = z.object({
 });
 export type SessaoEquipeResposta = z.infer<typeof sessaoEquipeRespostaSchema>;
 
-/** Token do convite: 32 bytes em base64url (43 caracteres). */
-export const tokenConviteSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, {
-  message: 'Convite inválido.',
-});
+/** Token de um link enviado por e-mail: 32 bytes em base64url (43 caracteres). */
+const tokenDeLink = (message: string) => z.string().regex(/^[A-Za-z0-9_-]{43}$/, { message });
+
+export const tokenConviteSchema = tokenDeLink('Convite inválido.');
+export const tokenRedefinicaoSchema = tokenDeLink('Link inválido.');
 
 /** POST /painel/auth/definir-senha: primeira senha do dono, pelo link do convite. */
 export const definirSenhaEntradaSchema = z.object({
@@ -144,3 +145,14 @@ export const definirSenhaEntradaSchema = z.object({
   senha: senhaSchema,
 });
 export type DefinirSenhaEntrada = z.infer<typeof definirSenhaEntradaSchema>;
+
+/** POST /painel/auth/esqueci-senha: responde 204 com ou sem conta. */
+export const pedirRedefinicaoEntradaSchema = z.object({ email: emailSchema });
+export type PedirRedefinicaoEntrada = z.infer<typeof pedirRedefinicaoEntradaSchema>;
+
+/** POST /painel/auth/redefinir-senha: senha nova pelo link do e-mail. */
+export const redefinirSenhaEntradaSchema = z.object({
+  token: tokenRedefinicaoSchema,
+  senha: senhaSchema,
+});
+export type RedefinirSenhaEntrada = z.infer<typeof redefinirSenhaEntradaSchema>;

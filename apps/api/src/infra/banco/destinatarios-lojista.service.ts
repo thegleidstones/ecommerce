@@ -8,6 +8,16 @@ export interface ConviteParaEnvio {
   expiraEm: Date;
 }
 
+export interface RedefinicaoParaEnvio {
+  email: string;
+  expiraEm: Date;
+}
+
+export interface SenhaAlteradaParaEnvio {
+  email: string;
+  alteradaEm: Date;
+}
+
 /**
  * E-mail de login do lojista para as mensagens da plataforma, pelo papel "sistema" (só no worker) e
  * por função SECURITY DEFINER de forma fixa: o papel "app" não lê e-mail de usuário (decisão 0003).
@@ -36,5 +46,32 @@ export class DestinatariosLojista {
     return linha
       ? { email: linha.email, lojaNome: linha.loja_nome, expiraEm: linha.expira_em }
       : null;
+  }
+
+  /** Só com o link aberto, no prazo, com este hash e o usuário membro da loja; senão, null. */
+  async daRedefinicao(
+    tenantId: string,
+    redefinicaoId: string,
+    tokenHash: string,
+  ): Promise<RedefinicaoParaEnvio | null> {
+    const { rows } = await this.pool.query<{ email: string; expira_em: Date }>(
+      'select email, expira_em from redefinicao_para_envio($1, $2, $3)',
+      [tenantId, redefinicaoId, tokenHash],
+    );
+    const linha = rows[0];
+    return linha ? { email: linha.email, expiraEm: linha.expira_em } : null;
+  }
+
+  /** Só até 12 h depois da troca e com o usuário membro da loja; senão, null. */
+  async daSenhaAlterada(
+    tenantId: string,
+    usuarioId: string,
+  ): Promise<SenhaAlteradaParaEnvio | null> {
+    const { rows } = await this.pool.query<{ email: string; alterada_em: Date }>(
+      'select email, alterada_em from senha_alterada_para_envio($1, $2)',
+      [tenantId, usuarioId],
+    );
+    const linha = rows[0];
+    return linha ? { email: linha.email, alteradaEm: linha.alterada_em } : null;
   }
 }

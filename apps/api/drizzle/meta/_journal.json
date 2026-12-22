@@ -239,6 +239,13 @@
       "when": 1797937732677,
       "tag": "0033_convite_envio",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797940117642,
+      "tag": "0034_redefinicao_senha",
+      "breakpoints": true
     }
   ]
 }

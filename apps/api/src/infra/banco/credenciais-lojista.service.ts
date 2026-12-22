@@ -66,6 +66,38 @@ export class CredenciaisLojista {
     return rows[0]?.usuario ?? null;
   }
 
+  /**
+   * Grava o pedido de link (1 h) e o evento que o envia, se o e-mail tem conta com senha e está
+   * abaixo do teto. Não diz se gravou: a resposta da API é a mesma nos dois casos.
+   */
+  async solicitarRedefinicao(
+    email: string,
+    redefinicaoId: string,
+    tokenHash: string,
+    origem: Origem,
+  ): Promise<void> {
+    await this.pool.query('select solicitar_redefinicao_senha($1, $2, $3, $4, $5)', [
+      email,
+      redefinicaoId,
+      tokenHash,
+      origem.requestId,
+      origem.ip,
+    ]);
+  }
+
+  /** Consome o link (uso único, atômico) e troca a senha. Null se o link não vale. */
+  async redefinirSenhaPorLink(
+    tokenHash: string,
+    hashSenha: string,
+    origem: Origem,
+  ): Promise<string | null> {
+    const { rows } = await this.pool.query<{ usuario: string | null }>(
+      'select redefinir_senha_por_link($1, $2, $3, $4) as usuario',
+      [tokenHash, hashSenha, origem.requestId, origem.ip],
+    );
+    return rows[0]?.usuario ?? null;
+  }
+
   async registrar(
     usuarioId: string,
     acao: 'auth.entrou' | 'auth.falhou' | 'auth.saiu',

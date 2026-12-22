@@ -124,7 +124,8 @@ export const dadosJobRenovarIntegracaoSchema = z.object({
 export type DadosJobRenovarIntegracao = z.infer<typeof dadosJobRenovarIntegracaoSchema>;
 
 /*
- * Fila `emails` (etapa 6; decisão 0010): e-mails do pedido ao comprador e convite do dono. Fila própria: o
+ * Fila `emails` (etapa 6; decisão 0010): e-mails do pedido ao comprador, convite do dono e
+ * senha do lojista. Fila própria: o
  * provedor de e-mail lento ou fora do ar não atrasa os eventos (pagamento, frete). O consumidor do
  * outbox só enfileira. Mesma exceção das outras filas: as chaves são da plataforma, a loja vai nos
  * dados. Só ids: o endereço é relido no envio, nunca passa pelo Redis.
@@ -163,4 +164,37 @@ export type DadosJobEmailConvite = z.infer<typeof dadosJobEmailConviteSchema>;
 
 export function idJobEmailConvite({ tenantId, conviteId }: DadosJobEmailConvite): string {
   return `convite_${tenantId}_${conviteId}`;
+}
+
+/** Link para redefinir a senha (fatia 3b): mesmas regras do convite. */
+export const TAREFA_ENVIAR_EMAIL_REDEFINICAO = 'enviar-email-redefinicao';
+
+export const dadosJobEmailRedefinicaoSchema = z.object({
+  tenantId: z.uuid(),
+  redefinicaoId: z.uuid(),
+});
+export type DadosJobEmailRedefinicao = z.infer<typeof dadosJobEmailRedefinicaoSchema>;
+
+export function idJobEmailRedefinicao({
+  tenantId,
+  redefinicaoId,
+}: DadosJobEmailRedefinicao): string {
+  return `redefinicao_${tenantId}_${redefinicaoId}`;
+}
+
+/** Aviso de senha alterada (fatia 3b): um por troca, por isso o id do evento. */
+export const TAREFA_ENVIAR_EMAIL_SENHA_ALTERADA = 'enviar-email-senha-alterada';
+
+export const dadosJobEmailSenhaAlteradaSchema = z.object({
+  tenantId: z.uuid(),
+  usuarioId: z.uuid(),
+  eventoId: z.uuid(),
+});
+export type DadosJobEmailSenhaAlterada = z.infer<typeof dadosJobEmailSenhaAlteradaSchema>;
+
+export function idJobEmailSenhaAlterada({
+  tenantId,
+  eventoId,
+}: DadosJobEmailSenhaAlterada): string {
+  return `senha-alterada_${tenantId}_${eventoId}`;
 }

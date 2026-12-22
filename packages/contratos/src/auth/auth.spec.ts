@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   definirSenhaEntradaSchema,
+  pedirRedefinicaoEntradaSchema,
+  redefinirSenhaEntradaSchema,
   entrarEntradaSchema,
   segundoFatorEntradaSchema,
   senhaSchema,
@@ -47,5 +49,22 @@ describe('definirSenhaEntradaSchema', () => {
     expect(definirSenhaEntradaSchema.safeParse({ convite: 'a'.repeat(42), senha }).success).toBe(
       false,
     );
+  });
+});
+
+describe('redefinição de senha', () => {
+  it('normaliza o e-mail do pedido e recusa o malformado', () => {
+    expect(pedirRedefinicaoEntradaSchema.parse({ email: ' Ana@Aurora.Exemplo ' })).toEqual({
+      email: 'ana@aurora.exemplo',
+    });
+    expect(pedirRedefinicaoEntradaSchema.safeParse({ email: 'ana' }).success).toBe(false);
+  });
+
+  it('exige o token no formato do link e a política de senha nova', () => {
+    const token = 'a'.repeat(43);
+    const valida = (entrada: unknown) => redefinirSenhaEntradaSchema.safeParse(entrada).success;
+    expect(valida({ token, senha: 'vestido-azul-de-linho' })).toBe(true);
+    expect(valida({ token: `${token}a`, senha: 'vestido-azul-de-linho' })).toBe(false);
+    expect(valida({ token, senha: 'curta' })).toBe(false);
   });
 });

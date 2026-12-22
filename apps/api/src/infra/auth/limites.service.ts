@@ -153,6 +153,15 @@ export class LimitesService {
     );
   }
 
+  /** Senha redefinida pelo link: as falhas e o atraso da senha antiga não valem para a nova. */
+  async liberarConta(dominio: string, email: string): Promise<void> {
+    const conta = this.resumo('email', email);
+    await this.redis.del(
+      chaveRedisGlobal('limite', 'login', dominio, 'falhas', conta),
+      chaveRedisGlobal('limite', 'login', dominio, 'atraso', conta),
+    );
+  }
+
   /** Cada código de segundo fator conta, certo ou errado. */
   async tentativaSegundoFator(usuarioId: string): Promise<void> {
     if ((await this.contar(chaveRedisGlobal('limite', '2fa', usuarioId))) > MAX_2FA_POR_USUARIO) {
