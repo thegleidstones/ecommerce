@@ -82,7 +82,14 @@ interface Escolha {
 /** O que a rota precisa de uma cotação nova (só na API, com os tetos da loja). */
 export type CotarDeNovo = () => Promise<OpcaoCotada[]>;
 
-const volumesSchema = z.array(volumeFreteSchema).min(1).max(100);
+/** Mais volumes que isso num envio: o serviço não serve para a etiqueta. */
+export const MAX_VOLUMES_ENVIO = 100;
+
+/** O serviço cotado gera etiqueta: tem volumes, até o teto. */
+export const servicoGeraEtiqueta = (opcao: Pick<OpcaoCotada, 'volumes'>): boolean =>
+  opcao.volumes.length > 0 && opcao.volumes.length <= MAX_VOLUMES_ENVIO;
+
+const volumesSchema = z.array(volumeFreteSchema).min(1).max(MAX_VOLUMES_ENVIO);
 
 /** Situação do provedor que a etiqueta já alcançou (só avança). */
 function estadoPelaSituacao(atual: EstadoEtiqueta, s: SituacaoEtiqueta): EstadoEtiqueta {
@@ -230,7 +237,7 @@ export class EnviosService {
         throw conflitoEnvio('servico_obrigatorio');
       } else {
         const opcao = (await cotarDeNovo()).find((o) => o.id === entrada.servicoId);
-        if (!opcao || opcao.volumes.length === 0) throw conflitoEnvio('servico_indisponivel');
+        if (!opcao || !servicoGeraEtiqueta(opcao)) throw conflitoEnvio('servico_indisponivel');
         escolha = { ...opcao, servicoId: opcao.id };
       }
       escolha = { ...escolha, volumes: volumesSchema.parse(escolha.volumes) };

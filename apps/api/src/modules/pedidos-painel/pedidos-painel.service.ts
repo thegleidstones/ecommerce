@@ -16,6 +16,7 @@ import {
   type PagamentoPainel,
   type PedidoDetalhePainel,
   lojistaPode,
+  type OpcaoFrete,
 } from '@ecommerce/contratos';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { LimitesService } from '../../infra/auth/limites.service.js';
@@ -24,7 +25,7 @@ import { pagamentos, pedidoItens, pedidos, variacoes } from '../../infra/banco/s
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { CotacaoFreteService, FreteIndisponivelError } from '../frete/cotacao-frete.service.js';
 import { conflitoEnvio } from '../frete/envios.js';
-import { EnviosService } from '../frete/envios.service.js';
+import { EnviosService, servicoGeraEtiqueta } from '../frete/envios.service.js';
 import { ErroProvedorFrete, type OpcaoCotada } from '../frete/provedor-frete.js';
 import { EstornoPagamentoService } from '../pagamentos/estorno-pagamento.service.js';
 
@@ -301,9 +302,20 @@ export class PedidosPainelService {
   /**
    * Cotação nova com os itens do pedido (etapa 5, fatia 8d), para escolher o serviço da etiqueta.
    * Teto por loja (429); 409 `frete_indisponivel` sem frete ativo; 503 com o provedor fora do ar.
+   * Só os serviços que geram etiqueta (com volumes, até o teto): sem eles a compra recusa (`servico_indisponivel`). Os volumes não
+   * saem daqui: só os campos do contrato.
    */
-  async opcoesEnvio(pedidoId: string): Promise<OpcaoCotada[]> {
-    return this.cotarComTeto(pedidoId);
+  async opcoesEnvio(pedidoId: string): Promise<OpcaoFrete[]> {
+    const opcoes = await this.cotarComTeto(pedidoId);
+    return opcoes
+      .filter(servicoGeraEtiqueta)
+      .map(({ id, nome, transportadora, prazoDias, valorCentavos }) => ({
+        id,
+        nome,
+        transportadora,
+        prazoDias,
+        valorCentavos,
+      }));
   }
 
   /** Pede a compra das etiquetas (202) e devolve o envio `solicitado`. */

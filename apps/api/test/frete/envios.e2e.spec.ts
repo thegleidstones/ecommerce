@@ -621,18 +621,25 @@ describe('etiqueta: compra', () => {
     expect(await totalEnvios(loja, pedidoId)).toBe(2);
   });
 
-  it('pedido em contingência exige serviço: cotação nova, serviço sem volumes ou sumido é recusado', async () => {
+  it('pedido em contingência exige serviço: cotação nova só com serviços que geram etiqueta, serviço sem volumes ou sumido é recusado', async () => {
     const loja = await novaLoja();
     const pedidoId = await novoPedido(loja, { contingencia: true });
     expect(motivoDe(await comprar(loja, pedidoId))).toBe('servico_obrigatorio');
 
     const opcoes = await painel('POST', `/painel/pedidos/${pedidoId}/envio/opcoes`, loja);
     expect(opcoes.statusCode, opcoes.body).toBe(200);
-    expect(opcoesEnvioRespostaSchema.parse(opcoes.json()).opcoes.map((o) => o.id)).toEqual([
-      '3',
-      '1',
-      '2',
-    ]);
+    // .Package e SEDEX não devolvem pacotes no falso: sem volumes, fora da lista. Os volumes não
+    // saem na resposta.
+    expect(opcoesEnvioRespostaSchema.parse(opcoes.json()).opcoes.map((o) => o.id)).toEqual(['1']);
+    for (const opcao of opcoes.json<{ opcoes: object[] }>().opcoes) {
+      expect(Object.keys(opcao).sort()).toEqual([
+        'id',
+        'nome',
+        'prazoDias',
+        'transportadora',
+        'valorCentavos',
+      ]);
+    }
     expect(motivoDe(await comprar(loja, pedidoId, { ...DECLARACAO, servicoId: '99' }))).toBe(
       'servico_indisponivel',
     );
