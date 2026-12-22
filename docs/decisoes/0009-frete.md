@@ -59,7 +59,7 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Cotação) e no plano `d
 | Loja | A escolha fica no cookie `__Host-checkout-frete` (só o id); trocar o CEP apaga a escolha. Lista em `radio` com formulário próprio, sem JS. | Como o CEP: nada na URL. |
 
 ## Fatia 8d-a: etiqueta na API
-Detalhes em `docs/integracoes/melhor-envio.md` (seção Etiqueta) e no plano `docs/planos/etapa-5-fatia-8d-etiqueta.md`. A tela fica na 8d-b.
+Detalhes em `docs/integracoes/melhor-envio.md` (seção Etiqueta) e no plano `docs/planos/etapa-5-fatia-8d-etiqueta.md`. A tela veio na 8d-b (21/12/2026; plano `docs/planos/etapa-5-fatia-8d-b-painel-etiqueta.md`): seção "Envio" no detalhe do pedido; a escolha do serviço aparece só quando a API pede (409 `servico_obrigatorio`) e mostra a diferença para o frete pago pelo comprador; a aba de impressão abre no clique, sem `opener`, e a URL não é guardada.
 
 | Decisão | Escolha | Por quê |
 |---|---|---|

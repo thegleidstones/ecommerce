@@ -79,7 +79,7 @@ Espelha `EstornoPagamentoService` (`modules/pagamentos/estorno-pagamento.service
 ### Documentação
 `docs/integracoes/melhor-envio.md` (seção Etiqueta e o que conferir no sandbox: código do saldo insuficiente, formato de `tags`, se um volume por `cart` muda o preço nas transportadoras que aceitam vários, aviso do item não pago no carrinho), decisão `0009-frete.md` (tabela da 8d-a), `docs/planos/etapa-5-frete-melhor-envio.md` e o roteiro em `etapa-5-pagamentos-frete-fiscal.md`. Dúvida para o contador em `0009`: quando a declaração de conteúdo é permitida (já listada).
 
-## 8d-b: painel (resumo; plano próprio ao começar)
+## 8d-b: painel (feita em 21/12/2026; plano [`etapa-5-fatia-8d-b-painel-etiqueta.md`](etapa-5-fatia-8d-b-painel-etiqueta.md))
 No detalhe do pedido (`apps/painel/src/app/(painel)/pedidos/detalhe/detalhe-pedido.tsx`): seção "Envio" com estado e rastreio por volume; botão "Comprar etiqueta" (`podeGerirEnvio`) com documento (NF-e ou declaração) e, quando preciso, a escolha do serviço com o preço novo; "Imprimir" (abre a URL nova em outra aba, sem guardar); "Cancelar etiqueta" com confirmação em dois passos; aviso claro de saldo insuficiente ("recarregue a carteira no Melhor Envio"). Navegador a 375 px.
 
 ## Verificação (8d-a)

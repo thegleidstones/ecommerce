@@ -1,6 +1,6 @@
 # Plano da Etapa 5: pagamentos, frete e fiscal
 
-Data: 17/12/2026. Situação: **fatias 1, 2, 3a, 3b (17/12/2026), 3c, 4a e 4b (18/12/2026) feitas; 5a, 5b, 6a, 6b e 7 feitas (7 em 21/12/2026); frete: 8a, 8b, 8c e 8d-a (etiqueta na API) feitas em 21/12/2026, próxima 8d-b, o painel da etiqueta (`etapa-5-frete-melhor-envio.md`)**. Base: ARQUITETURA §8 (introdução) e §8.2–8.4, skill `novo-adaptador-integracao`, decisões 0006 (pagamento falso) e 0008 (integrações por loja).
+Data: 17/12/2026. Situação: **fatias 1, 2, 3a, 3b (17/12/2026), 3c, 4a e 4b (18/12/2026) feitas; 5a, 5b, 6a, 6b e 7 feitas (7 em 21/12/2026); frete: 8a, 8b, 8c e 8d (etiqueta na API e no painel) feitas em 21/12/2026, próxima 8e, o rastreio (`etapa-5-frete-melhor-envio.md`)**. Base: ARQUITETURA §8 (introdução) e §8.2–8.4, skill `novo-adaptador-integracao`, decisões 0006 (pagamento falso) e 0008 (integrações por loja).
 
 Decidido com o usuário em 17/12/2026: a etapa começa pela base de integrações por loja (ainda com o provedor falso); o primeiro gateway real é o **Asaas** (chave de API); os testes automáticos usam um servidor falso do Asaas.
 

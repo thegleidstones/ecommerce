@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /*
@@ -9,6 +9,8 @@ import type { AddressInfo } from 'node:net';
  * Alavancas: próxima resposta do /oauth/token, uma pausa antes de responder, o modo da cotação
  * (resposta configurável, demora além do timeout, 5xx, 429 ou 401) e, nas etiquetas, resposta
  * perdida (o provedor faz e responde 502), saldo insuficiente, cancelamento recusado e 429.
+ * Para a demonstração local (fatia 8d-b; `test/apoio/demonstracao-melhor-envio.ts`), também a
+ * tela de autorização (GET /oauth/authorize, que autoriza sem perguntar) e a página de impressão.
  */
 export const APLICATIVO_FALSO = { clientId: '4321', clientSecret: 'segredo-do-aplicativo-e2e' };
 
@@ -117,12 +119,13 @@ export class MelhorEnvioFalso {
     readonly url: string,
   ) {}
 
-  static async iniciar(): Promise<MelhorEnvioFalso> {
+  static async iniciar(porta = 0): Promise<MelhorEnvioFalso> {
     const servidor = createServer();
-    await new Promise<void>((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+    await new Promise<void>((pronto) => servidor.listen(porta, '127.0.0.1', pronto));
     const { port } = servidor.address() as AddressInfo;
     const falso = new MelhorEnvioFalso(servidor, `http://127.0.0.1:${port}`);
     servidor.on('request', (req, res) => {
+      if (req.method === 'GET' && falso.paginaDeNavegador(req.url ?? '', res)) return;
       const partes: Buffer[] = [];
       req.on('data', (parte: Buffer) => partes.push(parte));
       req.on('end', () => {
@@ -151,6 +154,48 @@ export class MelhorEnvioFalso {
     this.codigos.add(codigo);
     this.emitidos.push(codigo);
     return codigo;
+  }
+
+  /**
+   * Páginas que o navegador abre (só a demonstração local usa): a autorização volta direto ao
+   * `redirect_uri` com um código novo e o `state`; a impressão mostra uma etiqueta de mentira.
+   */
+  private paginaDeNavegador(caminho: string, res: ServerResponse): boolean {
+    const url = new URL(caminho, this.url);
+    if (url.pathname === '/oauth/authorize') {
+      const volta = url.searchParams.get('redirect_uri');
+      // Só volta para endereço local (a demonstração roda na máquina do desenvolvedor).
+      const local = (() => {
+        try {
+          const { protocol, hostname } = new URL(volta ?? '');
+          return (
+            /^https?:$/.test(protocol) && /^(localhost|127\.0\.0\.1|.+\.localhost)$/.test(hostname)
+          );
+        } catch {
+          return false;
+        }
+      })();
+      if (!volta || !local) {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('redirect_uri?');
+        return true;
+      }
+      const destino = new URL(volta);
+      destino.searchParams.set('code', this.autorizar());
+      destino.searchParams.set('state', url.searchParams.get('state') ?? '');
+      res.writeHead(302, { location: destino.toString() }).end();
+      return true;
+    }
+    if (/^\/imprimir\/[0-9a-f]+$/.test(url.pathname)) {
+      res
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        .end(
+          '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Etiqueta de demonstração</title>' +
+            '<body style="font-family:sans-serif;padding:2rem"><h1>Etiqueta de demonstração</h1>' +
+            '<p>Página do servidor falso do Melhor Envio. Nada aqui vale para postar.</p></body></html>',
+        );
+      return true;
+    }
+    return false;
   }
 
   /** A próxima chamada a /oauth/token recebe esta resposta. */

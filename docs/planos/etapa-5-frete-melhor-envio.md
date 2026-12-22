@@ -16,7 +16,7 @@ O único frete que existe é o falso (`fixo-falso`, valor único), e a produçã
 | **8a** | Base na API: categoria `frete`, dados de envio da loja, OAuth e renovação | Aplicativo no sandbox (só para o teste manual) |
 | **8b** | Painel: conectar o Melhor Envio e preencher os dados de envio | 8a |
 | **8c** | Cotação real na API e escolha no checkout. **Libera a produção** (feita em 21/12/2026; próxima: 8d) | 8a, 8b |
-| **8d** | Etiqueta: comprar, gerar, imprimir e cancelar (API e painel). 8d-a (API) feita em 21/12/2026; próxima: 8d-b (painel) | 8c |
+| **8d** | Etiqueta: comprar, gerar, imprimir e cancelar (API e painel). 8d-a (API) e 8d-b (painel) feitas em 21/12/2026; próxima: 8e | 8c |
 | **8e** | Rastreio: webhook, reconsulta e exibição ao comprador | 8d |
 
 Cada fatia ganha o detalhamento em `docs/planos/etapa-5-fatia-8x-*.md` ao começar.
@@ -93,7 +93,7 @@ Plano detalhado: [`etapa-5-fatia-8c-cotacao-frete.md`](etapa-5-fatia-8c-cotacao-
 **Ordem de publicação:** API antes da loja (o `strictObject` da API antiga recusaria o campo novo).
 
 ## Fatia 8d: etiqueta
-Plano detalhado: [`etapa-5-fatia-8d-etiqueta.md`](etapa-5-fatia-8d-etiqueta.md). 8d-a (contrato, banco, API e worker) feita em 21/12/2026; 8d-b (painel) a seguir.
+Plano detalhado: [`etapa-5-fatia-8d-etiqueta.md`](etapa-5-fatia-8d-etiqueta.md). 8d-a (contrato, banco, API e worker) e 8d-b (painel, plano [`etapa-5-fatia-8d-b-painel-etiqueta.md`](etapa-5-fatia-8d-b-painel-etiqueta.md)) feitas em 21/12/2026; próxima: 8e.
 - Migração `0027`: tabela `envios`, com um envio vivo por pedido. Estados: `solicitado`, `no_carrinho`, `comprado`, `gerado`, `postado`, `entregue`, `nao_entregue`, `cancelado` e `falhou`.
 - Permissão nova `envios.gerir`, para **dono e gerente** (gasta saldo da carteira; ajuste aqui se quiser só o dono).
 - Rota de compra (202) só para pedido `pago`, sem devolução nem contestação aberta. Grava o envio e `envio.solicitado` no outbox (skill `novo-evento-outbox`).

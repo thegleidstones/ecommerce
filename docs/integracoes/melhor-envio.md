@@ -78,7 +78,7 @@ Em produção o sandbox não vale, salvo com `PERMITIR_ADAPTADORES_FALSOS=sim` (
 - **Impressão:** `POST /shipment/print` (`mode: private`) pedida na hora; a URL só é aceita se for do host do ambiente da integração e nunca é guardada.
 - **Rede de segurança:** a cada 5 min (fila `renovacao-frete`, scheduler `varrer-envios`), envios em compra ou cancelamento há mais de 15 min são só consultados: o que o provedor diz é gravado; sem conclusão, `falhou` (ou volta) com `sem_confirmacao`.
 - **Dados pessoais:** só vão ao Melhor Envio. Evento com id e marca; auditoria e log só com códigos; a chave da NF-e volta ao painel só com os 4 últimos dígitos.
-- **Falso:** o frete falso não gera etiqueta (estado em memória não serve com réplicas); a demonstração local usa o servidor falso dos testes (`apps/api/test/apoio/melhor-envio-falso.ts`).
+- **Falso:** o frete falso não gera etiqueta (estado em memória não serve com réplicas); a demonstração local usa o servidor falso dos testes (`apps/api/test/apoio/melhor-envio-falso.ts`): `pnpm --filter @ecommerce/api demo:melhor-envio` sobe-o na porta `DEMO_MELHOR_ENVIO_PORTA` (padrão 3998) e escreve as variáveis para o `apps/api/.env`. A autorização volta ao painel sem tela, a impressão abre uma página de demonstração e o terminal aceita `saldo N`, `saldo livre` e `recusar-cancelamento sim|nao`. Só desenvolvimento (fica em `test/`, fora do build).
 
 ## Criar o aplicativo
 1. Crie uma conta no ambiente (o sandbox tem conta separada da de produção).
