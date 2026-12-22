@@ -19,6 +19,8 @@ export type PapelLojista = z.infer<typeof papelLojistaSchema>;
  * `lojas.suspender`: suspender e reativar uma loja (etapa 7, fatia 2). Só o administrador.
  * `lojas.convidar_dono`: gerar novo link para o dono definir a primeira senha.
  * `equipe.gerir`: ver e alterar a equipe do Master (etapa 7, fatia 3). Só o administrador.
+ * `eventos.reenviar`: ver os eventos que falharam e mandá-los de volta à fila (etapa 7, fatia 4).
+ * `eventos.descartar`: tirar da lista um evento, que não será mais processado. Só o administrador.
  */
 export const permissoesEquipe = [
   'lojas.ler',
@@ -28,6 +30,8 @@ export const permissoesEquipe = [
   'lojas.documento.ler',
   'lojas.convidar_dono',
   'equipe.gerir',
+  'eventos.reenviar',
+  'eventos.descartar',
 ] as const;
 export type PermissaoEquipe = (typeof permissoesEquipe)[number];
 
@@ -80,8 +84,10 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
     'lojas.documento.ler',
     'lojas.convidar_dono',
     'equipe.gerir',
+    'eventos.reenviar',
+    'eventos.descartar',
   ],
-  suporte: ['lojas.ler'],
+  suporte: ['lojas.ler', 'eventos.reenviar'],
   financeiro: ['lojas.ler', 'lojas.documento.ler'],
   somente_leitura: ['lojas.ler'],
 };

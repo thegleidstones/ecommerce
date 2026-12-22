@@ -11,6 +11,7 @@ import { ROTULO_PAPEL } from '../lib/textos';
 
 const ITENS_MENU: readonly { href: string; rotulo: string; permissao: PermissaoEquipe }[] = [
   { href: '/lojas', rotulo: 'Lojas', permissao: 'lojas.ler' },
+  { href: '/problemas', rotulo: 'Problemas', permissao: 'eventos.reenviar' },
   { href: '/equipe', rotulo: 'Equipe', permissao: 'equipe.gerir' },
 ];
 

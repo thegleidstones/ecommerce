@@ -10,18 +10,19 @@ import { z } from 'zod';
 /*
  * Fila `eventos` (decisão 0006): o publicador do outbox entrega cada evento como um job com
  * jobId = id do evento (o BullMQ não duplica um job que ainda existe) e nome = tipo. Falha esgotada
- * vai para `eventos-problema`, que fica parada até a tela do Master. Mesma exceção das imagens: as
- * chaves da fila são da plataforma, e a loja vai nos dados de cada job.
+ * fica nos `failed` da própria fila, que a tela de problemas do Master lê (decisão 0011). Mesma
+ * exceção das imagens: as chaves da fila são da plataforma, e a loja vai nos dados de cada job.
  */
 export const FILA_EVENTOS = Symbol('FILA_EVENTOS');
-export const FILA_EVENTOS_PROBLEMA = Symbol('FILA_EVENTOS_PROBLEMA');
 export const NOME_FILA_EVENTOS = 'eventos';
-export const NOME_FILA_EVENTOS_PROBLEMA = 'eventos-problema';
 
 export const dadosJobEventoSchema = z.object({
   tenantId: z.uuid(),
   eventoId: z.uuid(),
-  tipo: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/),
+  tipo: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/)
+    .max(64),
   agregadoId: z.uuid(),
   /** Só ids e valores pequenos (gravarEventoOutbox). */
   dados: z.record(z.string(), z.unknown()),

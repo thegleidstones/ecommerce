@@ -5,18 +5,18 @@ import {
   Logger,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
-import { type Job, type Queue, UnrecoverableError, Worker } from 'bullmq';
+import { type Job, UnrecoverableError, Worker } from 'bullmq';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { ContextoRequisicao } from '../contexto/contexto.js';
 import { conexaoFila } from '../filas/filas.module.js';
-import { dadosJobEventoSchema, FILA_EVENTOS_PROBLEMA, NOME_FILA_EVENTOS } from '../filas/filas.js';
+import { dadosJobEventoSchema, NOME_FILA_EVENTOS } from '../filas/filas.js';
 import { executarJobDaLoja } from '../filas/job-da-loja.js';
 import { resumoDoErro } from '../erros/filtro-excecoes.js';
 import { CONSUMIDORES_EVENTOS, type ConsumidorEvento, despachar } from './consumidores.js';
 
 /**
  * Consumidor da fila `eventos` (só no worker): valida o job, abre o contexto da loja do evento e
- * entrega aos consumidores do tipo. Falha esgotada vai para `eventos-problema`.
+ * entrega aos consumidores do tipo. Falha esgotada fica nos `failed` da fila, para a tela do Master.
  */
 @Injectable()
 export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -27,7 +27,6 @@ export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplica
     @Inject(CONFIGURACAO) private readonly config: Configuracao,
     private readonly contexto: ContextoRequisicao,
     @Inject(CONSUMIDORES_EVENTOS) private readonly consumidores: readonly ConsumidorEvento[],
-    @Inject(FILA_EVENTOS_PROBLEMA) private readonly problemas: Queue,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -42,21 +41,6 @@ export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplica
         erro.name === 'UnrecoverableError' || job.attemptsMade >= (job.opts.attempts ?? 1);
       // Só o tipo do evento e o nome do erro: nunca o objeto do erro nem os dados.
       this.logger.warn({ evento: job.name, erro: erro.name, esgotou }, 'evento falhou');
-      if (esgotou) {
-        // Só referências: o evento completo continua em outbox_eventos (sem dado pessoal no Redis).
-        const valido = dadosJobEventoSchema.safeParse(job.data);
-        const referencia = valido.success
-          ? {
-              tenantId: valido.data.tenantId,
-              eventoId: valido.data.eventoId,
-              tipo: valido.data.tipo,
-              erro: erro.name,
-            }
-          : { jobId: job.id ?? null, erro: 'evento_invalido' };
-        void this.problemas
-          .add(valido.success ? valido.data.tipo : 'invalido', referencia, { jobId: job.id })
-          .catch(() => this.logger.warn({ evento: job.name }, 'não moveu para eventos-problema'));
-      }
     });
     this.worker.on('error', (erro) => this.logger.warn({ erro: erro.name }, 'erro no despachante'));
   }
@@ -70,7 +54,7 @@ export class DespachanteEventos implements OnApplicationBootstrap, BeforeApplica
         despachar(this.consumidores, dados.data),
       );
     } catch (erro) {
-      // A mensagem vira failedReason no Redis (7 dias): erro de banco traz parâmetros e detail
+      // A mensagem vira failedReason no Redis (30 dias): erro de banco traz parâmetros e detail
       // (CPF, e-mail). Só o resumo segue adiante, com o mesmo nome para a decisão de repetir.
       throw erro instanceof UnrecoverableError ? erro : erroSaneado(erro);
     }

@@ -163,7 +163,8 @@ export class TempoLimitePublicacaoError extends Error {
   }
 }
 
-async function comTempoLimite<T>(promessa: Promise<T>, ms: number): Promise<T> {
+/** Espera a fila só até o limite. O comando já enviado ao Redis ainda pode valer. */
+export async function comTempoLimite<T>(promessa: Promise<T>, ms: number): Promise<T> {
   let temporizador: NodeJS.Timeout | undefined;
   const limite = new Promise<never>((_, rejeitar) => {
     temporizador = setTimeout(() => rejeitar(new TempoLimitePublicacaoError()), ms);

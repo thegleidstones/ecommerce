@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a e 3b feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md` e `etapa-7-fatia-3-equipe.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a, 3b e 4 feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md`, `etapa-7-fatia-3-equipe.md` e `etapa-7-fatia-4-problemas-outbox.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -116,6 +116,40 @@ Sem mudança de contrato, banco ou API.
 - Sair de "Minha conta" pelo menu com os códigos novos na tela não pede confirmação: a tela avisa que os anteriores já não valem.
 - O link copiado fica na área de transferência (e no histórico dela, se o sistema o guardar).
 
+## Fatia 4: problemas do outbox
+
+**Decidido com o usuário em 22/12/2026:** administrador e suporte veem e reenviam; só o administrador descarta; financeiro e somente leitura não veem a tela; um problema some em 30 dias, ou antes por descarte; o aviso de eventos parados antes da fila fica com o monitoramento.
+
+Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco maior de um provedor já deixa eventos parados.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Fonte da lista | Os `failed` da própria fila `eventos`. A fila `eventos-problema` deixou de existir. | Ela só copiava referências, e a cópia se perdia se o worker caísse no intervalo. |
+| Prazo | `removeOnFail` de 30 dias (eram 7), na `criarFilaEventos`, usada pelo worker e pela API. | A limpeza é do BullMQ. Os dados do evento são só ids e valores pequenos. |
+| Permissões | `eventos.reenviar` (ver e reenviar) e `eventos.descartar`. | |
+| Rotas | `GET /master/eventos-problema`; `POST /master/eventos-problema/reenviar` e `/descartar`, com 1 a 50 ids. Respondem `feitos`, `ignorados` e `naoProcessados`. | Outra pessoa pode ter agido antes, e a fila pode cair no meio. |
+| Reenviar | `job.retry('failed', { resetAttemptsMade: true })`: o mesmo job, com 8 tentativas novas. O malformado é ignorado. | Atômico e sem duplicar. Os consumidores já são idempotentes e conferem o estado. |
+| Descartar | `job.remove()`, só com o job em `failed`. A linha continua em `outbox_eventos`. | |
+| Ações simultâneas | Uma por vez, com `pg_try_advisory_xact_lock`; a segunda recebe 409. | `remove()` não confere o estado: apagaria o que outra pessoa acabou de reenviar. Esperar pela trava prenderia as poucas conexões do Master. |
+| Motivo | Código tirado do `failedReason` por uma lista de formatos. Fora dela, `desconhecido`. | Uma mensagem de erro pode trazer dado pessoal. Os dados do evento e a pilha nunca saem na resposta. |
+| Fila lenta ou sem resposta | Cada comando espera até 5 s, e a ação não começa outro evento depois de 10 s. Ela para, confirma a auditoria do que já fez e devolve o resto em `naoProcessados`. | A transação e a trava não podem ficar abertas sem fim. |
+| Conexão da API com a fila | `autoResendUnfulfilledCommands: false`. | Se a conexão caísse, o descarte abandonado seria repetido na volta e poderia apagar um evento já reenviado. |
+| Auditoria | `eventos.listados`, `evento.reenviado` e `evento.descartado` (alvo `evento:<id>`, com `tipo` e `loja_id`). | |
+| Banco | Sem migração. O nome da loja vem de `tenants`, com o papel `plataforma`. | O papel `sistema` continua fora da API. |
+
+### Limites da fatia 4
+
+- Só a fila `eventos` aparece. Falhas de `emails`, `tarefas`, `conciliacao`, `renovacao-frete` e `imagens` ficam fora.
+- Um evento parado antes da fila (publicador ou Redis fora do ar) não aparece.
+- **Cobrança recusada em definitivo não é refeita.** O consumidor cancela o pagamento, e a chave dele já está usada: o reenvio conclui sem cobrar, e o pedido expira. Vale para credenciais, requisição ou valor recusados, Pix ou fatura inválidos e provedor do pagamento desligado. Só é cobrada ao reenviar a que falhou antes de ter pagamento (loja sem integração ativa). A tela avisa. Mudar isso mexe no consumidor de cobrança (decisão 0006).
+- Reenviar tarde nem sempre tem efeito: pedido vencido não é cobrado, e e-mail fora do prazo não sai.
+- O BullMQ só limpa os vencidos quando outro evento falha. Sem falha nova, um problema passa dos 30 dias.
+- Os jobs que já estavam na fila antes do deploy mantêm o prazo de 7 dias, e a falha de um deles limpa a lista por esse prazo.
+- Se o banco falhar durante a ação, as feitas valem sem as linhas de auditoria. O log da API guarda ação, evento e quem agiu.
+- Um comando que chegue ao Redis e só execute depois dos 5 s vale sem auditoria. Se for um descarte e alguém reenviar o evento nesse intervalo, ele se perde da fila (a linha segue em `outbox_eventos`).
+- Se o Redis perder os dados, a lista se perde. Os eventos continuam em `outbox_eventos`.
+- A fila antiga `eventos-problema` pode sobrar no Redis, sem efeito.
+
 ## Limites
 
 - **Produção:** publicar o Master só com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
@@ -127,4 +161,4 @@ Sem mudança de contrato, banco ou API.
 
 ## Próximas fatias
 
-4. Problemas do outbox. 5a e 5b. Acesso assistido.
+5a e 5b. Acesso assistido.

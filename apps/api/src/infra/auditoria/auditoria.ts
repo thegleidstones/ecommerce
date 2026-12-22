@@ -33,6 +33,9 @@ const CHAVES_PERMITIDAS = new Set([
   // Equipe do Master (etapa 7, fatia 3): só o nome do papel.
   'papel',
   'papel_anterior',
+  // Problemas do outbox (etapa 7, fatia 4): tipo do evento e id da loja, nunca os dados do evento.
+  'tipo',
+  'loja_id',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

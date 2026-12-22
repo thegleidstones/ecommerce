@@ -93,7 +93,7 @@ Todo erro vira `ErroProvedorPagamento` sem `cause`, sem corpo, sem a URL com con
 | Fatura (`invoiceUrl`) ausente ou fora dos hosts | `resposta_invalida` | sim |
 | `DELETE` recusado com a cobrança pendente | `cancelamento_recusado` | sim |
 
-Não repetível na cobrança: o pagamento é cancelado e o job vai para `eventos-problema` (`provedor_pagamento:<código>`). Repetível: a fila tenta de novo com espera crescente. No log: método, caminho sem consulta, status e o `errors[].code` do Asaas (só se for um identificador `^[a-z0-9_]{1,64}$`).
+Não repetível na cobrança: o pagamento é cancelado e o evento aparece em "Problemas" no Master (`provedor_pagamento:<código>`). Repetível: a fila tenta de novo com espera crescente. No log: método, caminho sem consulta, status e o `errors[].code` do Asaas (só se for um identificador `^[a-z0-9_]{1,64}$`).
 
 ## Limites e IPs
 - Limite de requisições e prefixos de chave por ambiente: sem resposta clara na doc até agora (página "Limites da API" não conferida). O 429 já é tratado.

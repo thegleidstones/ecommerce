@@ -15,7 +15,7 @@ import {
 } from '../../src/infra/banco/publicador-outbox.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { executarTransacao } from '../../src/infra/banco/transacao.js';
-import { FILA_EVENTOS, FILA_EVENTOS_PROBLEMA } from '../../src/infra/filas/filas.js';
+import { FILA_EVENTOS } from '../../src/infra/filas/filas.js';
 import { WorkerModule } from '../../src/worker.module.js';
 import { naLoja } from '../apoio/banco.js';
 
@@ -207,9 +207,8 @@ describe('worker: fila eventos → consumidores', () => {
     expect(await (await fila.getJob(id))?.isCompleted()).toBe(true);
   });
 
-  it('job sem loja válida não toca em nada e vai para eventos-problema sem nova tentativa', async () => {
+  it('job sem loja válida não toca em nada e fica nos failed da fila sem nova tentativa', async () => {
     const fila = worker.get<symbol, Queue>(FILA_EVENTOS);
-    const problemas = worker.get<symbol, Queue>(FILA_EVENTOS_PROBLEMA);
     const id = randomUUID();
     await fila.add(
       'produto.atualizado',
@@ -217,9 +216,8 @@ describe('worker: fila eventos → consumidores', () => {
       { jobId: id },
     );
 
-    await esperar(async () => (await problemas.getJob(id)) !== undefined);
+    await esperar(async () => (await fila.getJobState(id)) === 'failed');
     const job = await fila.getJob(id);
-    expect(await job?.isFailed()).toBe(true);
     expect(job?.attemptsMade).toBe(1);
   });
 });

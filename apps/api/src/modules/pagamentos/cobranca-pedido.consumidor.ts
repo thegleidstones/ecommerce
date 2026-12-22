@@ -71,7 +71,7 @@ interface CobrancaAPedir {
  *   2. Fora de transação, pede a cobrança ao provedor (timeout e repetições com a fila `eventos`).
  *   3. Noutra transação, grava id externo, código Pix ou página de pagamento e prazo, e o evento
  *      `pagamento.criado`.
- * Erro não repetível do provedor vira UnrecoverableError (vai para `eventos-problema`).
+ * Erro não repetível do provedor vira UnrecoverableError (vai para os problemas do Master).
  */
 @Injectable()
 export class CobrancaPedidoConsumidor implements ConsumidorEvento {

@@ -38,6 +38,13 @@ describe('papéis e permissões', () => {
     expect(comPermissao).toEqual(['administrador']);
   });
 
+  it('administrador e suporte reenviam eventos; só o administrador descarta', () => {
+    const quemPode = (permissao: 'eventos.reenviar' | 'eventos.descartar') =>
+      papelEquipeSchema.options.filter((papel) => equipePode(papel, permissao));
+    expect(quemPode('eventos.reenviar')).toEqual(['administrador', 'suporte']);
+    expect(quemPode('eventos.descartar')).toEqual(['administrador']);
+  });
+
   it('operador não vê o histórico de auditoria', () => {
     expect(lojistaPode('dono', 'auditoria.ler')).toBe(true);
     expect(lojistaPode('operador', 'auditoria.ler')).toBe(false);

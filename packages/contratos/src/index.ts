@@ -2,6 +2,7 @@ export * from './acesso/acesso.js';
 export * from './auditoria/auditoria.js';
 export * from './auth/auth.js';
 export * from './equipe/equipe.js';
+export * from './eventos/eventos.js';
 export * from './lojas/lojas.js';
 export * from './lojas/contato.js';
 export * from './lojas/avisos.js';

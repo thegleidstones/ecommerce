@@ -11,6 +11,7 @@ import { RedisModule } from './infra/redis/redis.module.js';
 import { AuthLojistaModule } from './modules/auth-lojista/auth-lojista.module.js';
 import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterEquipeModule } from './modules/master-equipe/master-equipe.module.js';
+import { MasterEventosModule } from './modules/master-eventos/master-eventos.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
 import { AparenciaModule } from './modules/aparencia/aparencia.module.js';
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
@@ -44,6 +45,7 @@ export class AppModule {
         MasterAuthModule,
         MasterEquipeModule,
         MasterLojasModule,
+        MasterEventosModule,
         PainelLojaModule,
         CatalogoModule,
         AparenciaModule,
