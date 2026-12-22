@@ -106,6 +106,10 @@ Plano: `docs/planos/etapa-4c-fatia-4b-historico-tela.md`. Só painel e docs: sem
 
 `seguranca-revisor`: nada crítico, alto nem médio. Os quatro baixos entraram nesta fatia: resposta atrasada do "Ver" não passa por cima de uma escolha mais nova na prévia (contador de pedidos); erro do "Ver" separado do erro da lista; "Ver" com 404 ou 422 relê a lista; `restaurar` confere `aparencia.editar` também na função (a API confere de novo).
 
+## Cancelar pedido (etapa 5, fatia 9b, 22/12/2026)
+
+Seção "Cancelar pedido" no fim do detalhe, para dono e gerente (`pedidos.cancelar`). Regras e textos na decisão 0008.
+
 ## Pendências
 
 - **Listas paginadas (baixo, revisão da fatia 3):** página além do fim responde `total: 0` (o total vem de `count(*) over ()` das linhas da página); `pagina` sem máximo em `paginacaoConsultaSchema`. Vale para todas as listas: contar à parte quando a página vier vazia e limitar `pagina` (ex.: 10.000).

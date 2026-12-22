@@ -140,6 +140,7 @@ export const tipoEmailPedidoSchema = z.enum([
   'pedido_expirado',
   'pedido_enviado',
   'pedido_entregue',
+  'pedido_cancelado',
 ]);
 export type TipoEmailPedido = z.infer<typeof tipoEmailPedidoSchema>;
 

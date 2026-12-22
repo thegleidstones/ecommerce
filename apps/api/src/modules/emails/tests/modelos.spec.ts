@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { avisoLojista, type FatoPedido } from '../modelos/avisos-lojista.js';
 import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
 import { conviteDono } from '../modelos/convite-dono.js';
+import { type DadosPedidoCancelado, pedidoCancelado } from '../modelos/pedido-cancelado.js';
 import { pedidoEntregue } from '../modelos/pedido-entregue.js';
 import { pedidoEnviado } from '../modelos/pedido-enviado.js';
 import { pedidoExpirado } from '../modelos/pedido-expirado.js';
@@ -43,6 +44,12 @@ const entrega = (extra: Partial<DadosEntrega> = {}): DadosEntrega => ({
   ...extra,
 });
 
+const cancelado = (extra: Partial<DadosPedidoCancelado> = {}): DadosPedidoCancelado => ({
+  ...dados(),
+  jaDevolvido: false,
+  ...extra,
+});
+
 /** O Intl usa espaço não separável depois do R$. */
 const semNbsp = (texto: string) => texto.replace(/\u00a0/g, ' ');
 
@@ -61,6 +68,7 @@ describe('modelos dos e-mails do pedido', () => {
     ['expirado', () => pedidoExpirado(dados())],
     ['enviado', () => pedidoEnviado(entrega({ parcial: true }))],
     ['entregue', () => pedidoEntregue(entrega())],
+    ['cancelado', () => pedidoCancelado(cancelado({ metodo: 'cartao' }))],
   ])('%s: corpo inteiro igual ao gravado', (_nome, montar) => {
     expect(montar()).toMatchSnapshot();
   });
@@ -148,6 +156,19 @@ describe('modelos dos e-mails do pedido', () => {
     );
   });
 
+  it('cancelado: valor pedido de volta sem data; prazo da fatura só no cartão', () => {
+    const pix = pedidoCancelado(cancelado());
+    expect(pix.assunto).toBe('Pedido cancelado: nº 42 na Loja Aurora');
+    expect(semNbsp(pix.texto)).toContain('A devolução do valor total, R$ 279,80, foi pedida');
+    expect(pix.texto).not.toContain('fatura');
+    expect(pix.texto).not.toContain(PIX);
+    expect(pix.html).not.toContain('<a ');
+    expect(pedidoCancelado(cancelado({ metodo: 'cartao' })).texto).toContain('até 10 dias úteis');
+    const voltou = pedidoCancelado(cancelado({ metodo: 'cartao', jaDevolvido: true }));
+    expect(voltou.texto).toContain('já tinha sido devolvido');
+    expect(voltou.texto).not.toMatch(/foi pedida|fatura/);
+  });
+
   it('transportadora com HTML e quebra de linha sai escapada; link que não é https não vira link', () => {
     const mau = entrega({
       transportadora: 'X\r\n<img src=x>',
@@ -174,6 +195,7 @@ describe('modelos dos e-mails do pedido', () => {
       pedidoExpirado(entrada),
       pedidoEnviado({ ...entrega(), ...entrada }),
       pedidoEntregue({ ...entrega(), ...entrada }),
+      pedidoCancelado(cancelado(entrada)),
     ]) {
       expect(html).not.toContain('<img');
       expect(html.match(/&lt;img src=x onerror=&quot;/g)).toHaveLength(3);

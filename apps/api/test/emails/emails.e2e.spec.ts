@@ -45,7 +45,10 @@ const novoEmail = () => `c-${randomUUID()}@exemplo.com`;
 interface OpcoesPedido {
   loja?: string;
   email?: string;
-  status?: 'aguardando_pagamento' | 'pago' | 'expirado';
+  /** `cancelado` nasce pago e com a devolução pedida; ver `canceladoSemPagar`. */
+  status?: 'aguardando_pagamento' | 'pago' | 'expirado' | 'cancelado';
+  canceladoSemPagar?: boolean;
+  canceladoHaHoras?: number;
   /** Minutos até o fim da reserva (negativo: já venceu). */
   expiraMin?: number;
   pagoHaHoras?: number;
@@ -65,8 +68,9 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
          encerrado_em)
        values ($1, $2, $3, $11, 5000, 2000, 7000, $4, $5, $6, $7, '{"logradouro":"Rua Sigilosa"}',
          gen_random_uuid(), repeat('a', 64), repeat('b', 64), now() + make_interval(mins => $8),
-         case when $3 = 'pago' then now() - make_interval(hours => $9) end,
-         case when $3 = 'expirado' then now() - make_interval(hours => $10) end)
+         case when $3 = 'pago' or ($3 = 'cancelado' and not $12)
+           then now() - make_interval(hours => $9) end,
+         case when $3 in ('expirado', 'cancelado') then now() - make_interval(hours => $10) end)
        returning id`,
       [
         loja,
@@ -78,8 +82,9 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
         TELEFONE,
         opcoes.expiraMin ?? 30,
         opcoes.pagoHaHoras ?? 0,
-        opcoes.expiradoHaHoras ?? 0,
+        opcoes.expiradoHaHoras ?? opcoes.canceladoHaHoras ?? 0,
         opcoes.metodo ?? 'pix',
+        opcoes.canceladoSemPagar ?? false,
       ],
     );
     const id = rows[0]!.id;
@@ -107,6 +112,20 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
     }
     return { id, email };
   });
+}
+
+/** Pedido pago e cancelado pela loja, com a devolução pedida (como a rota de cancelar grava). */
+async function cancelado(opcoes: OpcoesPedido = {}) {
+  const pedido = await criarPedido({ ...opcoes, status: 'cancelado', cobranca: false });
+  await executarSql(
+    `insert into pagamentos (tenant_id, pedido_id, provedor, chave_idempotencia, id_externo, metodo,
+       valor_centavos, status, divergencia, divergente_em, valor_recebido_centavos, estorno_estado,
+       estorno_solicitado_em)
+     values ($1, $2, 'falso', gen_random_uuid(), $3, $4, 7000, 'aprovado', 'pedido_cancelado', now(),
+       7000, 'solicitado', now())`,
+    [A, pedido.id, `falso_${randomUUID()}`, opcoes.metodo ?? 'pix'],
+  );
+  return pedido;
 }
 
 interface OpcoesEnvio {
@@ -341,6 +360,32 @@ describe('e-mails do pedido: do evento ao envio', () => {
     }
   });
 
+  it('pedido.cancelado: um e-mail por pedido pago; nenhum para o que nunca foi pago', async () => {
+    const pago = await cancelado();
+    const semPagar = await criarPedido({ status: 'cancelado', canceladoSemPagar: true });
+    const jobs = [];
+    for (let i = 0; i < 2; i++) {
+      for (const { id } of [pago, semPagar]) {
+        jobs.push(await publicar({ tipo: 'pedido.cancelado', agregadoId: id, dados: {} }));
+      }
+    }
+    for (const job of jobs) await ate(async () => (await job.getState()) === 'completed');
+    await ate(async () => (await linhas(pago.id))[0]?.estado === 'enviado');
+    await ate(async () => (await linhas(semPagar.id))[0]?.estado === 'ignorado');
+    const filaEmails = worker.get<Queue>(FILA_EMAILS, { strict: false });
+    await ate(async () => (await filaEmails.getJobCountByTypes('active', 'waiting')) === 0);
+
+    expect(para(semPagar.email)).toHaveLength(0);
+    expect(await linhas(semPagar.id)).toMatchObject([{ erro_codigo: 'pedido_nao_pago' }]);
+    const [email, ...outros] = para(pago.email);
+    expect(outros).toEqual([]);
+    expect(email!.subject).toContain('Pedido cancelado');
+    expect(email!.text).toContain('foi pedida ao provedor');
+    for (const dado of [NOME, CPF, TELEFONE, 'Sigilosa', pago.email, PIX]) {
+      expect(`${email!.subject}${email!.html}${email!.text}`).not.toContain(dado);
+    }
+  });
+
   it.each(['pagamento.criado', 'envio.postado', 'envio.entregue'])(
     '%s malformado não enfileira nada nem trava a fila',
     async (tipo) => {
@@ -378,6 +423,33 @@ describe('e-mails do pedido: não repetir', () => {
   });
 });
 
+describe('e-mails do pedido: cancelado (etapa 5, fatia 9b)', () => {
+  it('a devolução concluída entre duas tentativas não muda o corpo', async () => {
+    const pedido = await cancelado({ metodo: 'cartao' });
+    resend.perderResposta();
+    await expect(enviar(pedido.id, 'pedido_cancelado')).rejects.toMatchObject({ repetivel: true });
+    await executarSql(
+      "update pagamentos set status = 'estornado', estorno_estado = 'concluido' where pedido_id = $1",
+      [pedido.id],
+    );
+    resend.normalizar();
+    await expect(enviar(pedido.id, 'pedido_cancelado')).resolves.toBe('enviado');
+    // Com outro corpo, o Resend responde 409 e o id externo fica nulo.
+    expect((await linhas(pedido.id))[0]!.id_externo).not.toBeNull();
+    const [email, ...outros] = para(pedido.email);
+    expect(outros).toEqual([]);
+    expect(email!.text).toContain('até 10 dias úteis');
+  });
+
+  it('dinheiro que já tinha voltado: não diz que a devolução foi pedida', async () => {
+    const pedido = await criarPedido({ status: 'cancelado', cobranca: false });
+    await expect(enviar(pedido.id, 'pedido_cancelado')).resolves.toBe('enviado');
+    const [email] = para(pedido.email);
+    expect(email!.text).toContain('já tinha sido devolvido');
+    expect(email!.text).not.toContain('foi pedida');
+  });
+});
+
 describe('e-mails do pedido: aviso do provedor (fatia 2c)', () => {
   it('aviso gravado antes de a linha virar "enviado" não se perde nem trava o envio', async () => {
     const pedido = await criarPedido();
@@ -402,7 +474,7 @@ describe('e-mails do pedido: contato da loja', () => {
   const CONTATO_B = 'contato@brisa.exemplo';
   afterEach(() => definirContato(A, null));
 
-  it('com contato, os cinco tipos saem com reply_to; o da outra loja nunca aparece', async () => {
+  it('com contato, todos os tipos saem com reply_to; o da outra loja nunca aparece', async () => {
     await definirContato(A, CONTATO_A);
     await definirContato(B, CONTATO_B);
     const recebido = await criarPedido();
@@ -417,6 +489,7 @@ describe('e-mails do pedido: contato da loja', () => {
     await enviar(expirado.id, 'pedido_expirado');
     await enviar(postado.id, 'pedido_enviado');
     await enviar(entregue.id, 'pedido_entregue');
+    await enviar((await cancelado()).id, 'pedido_cancelado');
     expect(resend.emails).toHaveLength(tipoEmailPedidoSchema.options.length);
     for (const e of resend.emails) {
       expect(e.reply_to, e.subject).toEqual([CONTATO_A]);
@@ -463,6 +536,20 @@ describe('e-mails do pedido: fora do estado, do prazo ou do teto', () => {
       { status: 'expirado', expiradoHaHoras: 13 },
       'prazo_vencido',
     ],
+    ['"cancelado" de pedido pago', 'pedido_cancelado', { status: 'pago' }, 'pedido_nao_cancelado'],
+    [
+      'cancelado sem pagamento',
+      'pedido_cancelado',
+      { status: 'cancelado', canceladoSemPagar: true },
+      'pedido_nao_pago',
+    ],
+    [
+      'cancelado há mais de 12 h',
+      'pedido_cancelado',
+      { status: 'cancelado', canceladoHaHoras: 13 },
+      'prazo_vencido',
+    ],
+    ['"pago" depois cancelado', 'pedido_pago', { status: 'cancelado' }, 'pedido_nao_pago'],
     ['"enviado" sem envio', 'pedido_enviado', { status: 'pago' }, 'envio_nao_postado'],
     ['"entregue" sem envio', 'pedido_entregue', { status: 'pago' }, 'envio_nao_entregue'],
   ])('%s: ignorado', async (_caso, tipo, opcoes, motivo) => {

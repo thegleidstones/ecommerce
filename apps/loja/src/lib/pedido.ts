@@ -27,6 +27,9 @@ export type EstadoPagamento =
   | { tipo: 'gerando' }
   | { tipo: 'vencido' }
   | { tipo: 'falhou' }
+  /** Pedido cancelado com o dinheiro recebido (etapa 5, fatia 9b); a devolução pode ter falhado. */
+  | { tipo: 'devolvendo' }
+  | { tipo: 'devolvido' }
   | null;
 
 /**
@@ -36,8 +39,13 @@ export type EstadoPagamento =
 export function estadoPagamento(pedido: PedidoResposta, agora: number): EstadoPagamento {
   // Pago: a página mostra a confirmação e para de se atualizar.
   if (pedido.status === 'pago') return { tipo: 'confirmado' };
-  if (pedido.status !== 'aguardando_pagamento') return null;
   const pagamento = pedido.pagamento;
+  if (pedido.status === 'cancelado') {
+    if (pagamento?.status === 'aprovado') return { tipo: 'devolvendo' };
+    if (pagamento?.status === 'estornado') return { tipo: 'devolvido' };
+    return null;
+  }
+  if (pedido.status !== 'aguardando_pagamento') return null;
   if (pagamento?.status === 'cancelado' || pagamento?.status === 'recusado') {
     return { tipo: 'falhou' };
   }

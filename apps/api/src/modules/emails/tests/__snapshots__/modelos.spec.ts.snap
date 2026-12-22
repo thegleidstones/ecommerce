@@ -234,6 +234,61 @@ Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
 Este e-mail não recebe respostas."
 `;
 
+exports[`modelos dos e-mails do pedido > cancelado: corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Pedido cancelado: nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pedido cancelado</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">Pedido cancelado</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">A loja cancelou este pedido, e os produtos não serão enviados.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">A devolução do valor total, R$ 279,80, foi pedida ao provedor do pagamento.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">No cartão, ela pode levar até 10 dias úteis para aparecer na fatura.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Se o valor não voltar, fale com a loja.</p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+Pedido cancelado
+
+A loja cancelou este pedido, e os produtos não serão enviados.
+
+A devolução do valor total, R$ 279,80, foi pedida ao provedor do pagamento.
+
+No cartão, ela pode levar até 10 dias úteis para aparecer na fatura.
+
+Se o valor não voltar, fale com a loja.
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
 exports[`modelos dos e-mails do pedido > entregue: corpo inteiro igual ao gravado 1`] = `
 {
   "assunto": "Pedido entregue: nº 42 na Loja Aurora",

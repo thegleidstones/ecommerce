@@ -226,6 +226,8 @@ img {
 
 .secao > h2 {
   margin-top: 0;
+  /* O link para uma seção para abaixo do cabeçalho fixo. */
+  scroll-margin-top: 8.5rem;
 }
 
 .dica {

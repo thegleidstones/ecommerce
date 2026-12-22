@@ -14,10 +14,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Aviso, Carregando } from '../../../../componentes/aviso';
 import { Botao } from '../../../../componentes/botao';
 import { type ClienteApi, clienteDaLoja, ErroApi, mensagemDeErro } from '../../../../lib/api';
+import { cancelarPedido, mensagemConflitoCancelamento } from '../../../../lib/cancelamento';
 import {
   CLASSE_CONTESTACAO,
   ORIENTACAO_CONTESTACAO,
   ORIENTACAO_ESTORNADO_FORA,
+  ORIENTACAO_ESTORNADO_FORA_CANCELADO,
   ROTULO_CONTESTACAO,
   SELO_ESTORNADO_FORA,
 } from '../../../../lib/conciliacao';
@@ -57,6 +59,7 @@ import {
   ROTULO_STATUS_PEDIDO,
 } from '../../../../lib/textos';
 import { useSessao } from '../../../../lib/sessao';
+import { CANCELAMENTO_PEDIDO, Cancelamento } from './cancelamento';
 import { Envio, OCUPADO_ENVIO } from './envio';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -352,6 +355,7 @@ export function DetalhePedido() {
   const chave = `${loja.id}|${id}`;
   const vigente = useRef<string | null>(chave);
   const imprimindo = useRef(false);
+  const topo = useRef<HTMLDivElement>(null);
   useEffect(() => {
     vigente.current = chave;
     return () => {
@@ -591,6 +595,59 @@ export function DetalhePedido() {
     }
   }
 
+  /** O pedido sai cancelado na hora; os botões ficam travados até a devolução do dinheiro terminar. */
+  async function cancelar() {
+    const de = chave;
+    setResultado(null);
+    setOcupado(CANCELAMENTO_PEDIDO);
+    try {
+      const atualizado = await cancelarPedido(apiLoja, id);
+      if (!ativa(de)) return;
+      setConfirmando(null);
+      setPedido(atualizado);
+      const devolucao = atualizado.pagamentos.find((g) => g.divergencia === 'pedido_cancelado');
+      const feito = 'Pedido cancelado, e os itens voltaram ao estoque.';
+      if (devolucao?.estorno?.estado === 'solicitado') {
+        setResultado({
+          tipo: 'alerta',
+          mensagem: `${feito} Devolução pedida. Aguardando o provedor…`,
+        });
+      } else if (devolucao?.estorno?.estado === 'falhou') {
+        // O worker pode terminar antes de a resposta ser montada.
+        setResultado({
+          tipo: 'erro',
+          mensagem: `${feito} A devolução falhou: ${mensagemErroEstorno(devolucao.estorno.erroCodigo)}`,
+        });
+      } else {
+        setResultado({ tipo: 'sucesso', mensagem: feito });
+      }
+      // A seção some e o botão ficava no fim da página: leva a pessoa ao resultado.
+      topo.current?.focus();
+      if (devolucao?.estorno?.estado !== 'solicitado') return;
+      try {
+        await aguardarEstorno(de, devolucao);
+      } catch {
+        // A releitura falhou: a devolução segue no worker; a pessoa atualiza depois.
+        if (ativa(de)) setResultado({ tipo: 'alerta', mensagem: MENSAGEM_EM_ANDAMENTO });
+      }
+    } catch (falha) {
+      if (!ativa(de)) return;
+      setConfirmando(null);
+      topo.current?.focus();
+      setResultado({
+        tipo: 'erro',
+        mensagem:
+          falha instanceof ErroApi && falha.status === 409
+            ? mensagemConflitoCancelamento(falha.corpo)
+            : mensagemDeErro(falha),
+      });
+      // Em qualquer erro: a resposta pode ter se perdido com o pedido já cancelado.
+      await recarregar(de).catch(() => undefined);
+    } finally {
+      if (ativa(de)) setOcupado(null);
+    }
+  }
+
   /** Os botões ficam travados até a devolução terminar ou a espera acabar. */
   async function estornar(pagamentoId: string) {
     const de = chave;
@@ -639,6 +696,11 @@ export function DetalhePedido() {
   if (!pedido) return <Carregando />;
 
   const podeEstornar = pode('pagamentos.estornar');
+  const aDevolver = pedido.pagamentos
+    .map(situacaoDevolucao)
+    .filter((s) => s !== null && s !== 'devolvido');
+  // Devolução já pedida: ninguém precisa fazer nada além de esperar.
+  const soEsperar = aDevolver.length > 0 && aDevolver.every((s) => s === 'devolvendo');
 
   return (
     <>
@@ -660,8 +722,11 @@ export function DetalhePedido() {
       {pedido.aDevolver ? (
         <Aviso tipo="alerta" titulo="Dinheiro a devolver ao comprador.">
           <p>
-            O comprador pagou e o pedido não pôde ser pago. O dinheiro precisa voltar.
-            {podeEstornar ? null : ' Só o dono da loja pode devolver.'}
+            {pedido.status === 'cancelado' && pedido.pagoEm
+              ? 'O pedido foi cancelado depois de pago.'
+              : 'O comprador pagou e o pedido não pôde ser pago.'}{' '}
+            {soEsperar ? 'A devolução já foi pedida ao provedor.' : 'O dinheiro precisa voltar.'}
+            {soEsperar || podeEstornar ? null : ' Só o dono da loja pode devolver.'}
           </p>
         </Aviso>
       ) : null}
@@ -672,10 +737,14 @@ export function DetalhePedido() {
       ) : null}
       {pedido.estornadoFora ? (
         <Aviso tipo="alerta" titulo="Pagamento estornado no provedor.">
-          <p>{ORIENTACAO_ESTORNADO_FORA}</p>
+          <p>
+            {pedido.status === 'cancelado'
+              ? ORIENTACAO_ESTORNADO_FORA_CANCELADO
+              : ORIENTACAO_ESTORNADO_FORA}
+          </p>
         </Aviso>
       ) : null}
-      <div aria-live="polite">
+      <div aria-live="polite" ref={topo} tabIndex={-1}>
         {resultado ? <Aviso tipo={resultado.tipo}>{resultado.mensagem}</Aviso> : null}
       </div>
       <Itens pedido={pedido} />
@@ -699,6 +768,14 @@ export function DetalhePedido() {
         aoCancelar={() => void cancelarEtiquetas()}
       />
       <Cliente pedido={pedido} />
+      <Cancelamento
+        pedido={pedido}
+        podeCancelar={pode('pedidos.cancelar')}
+        ocupado={ocupado}
+        confirmando={confirmando}
+        aoPedirConfirmacao={setConfirmando}
+        aoCancelar={() => void cancelar()}
+      />
     </>
   );
 }

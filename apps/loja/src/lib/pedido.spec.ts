@@ -106,6 +106,19 @@ describe('estadoPagamento', () => {
       expect(estadoPagamento({ ...comPix(), status }, AGORA), status).toBeNull();
     }
   });
+
+  it('cancelado depois de pago: a devolver e depois valor devolvido', () => {
+    const cancelado = (status: 'aprovado' | 'estornado') => {
+      const base = comPix();
+      return pedido({ status: 'cancelado', pagamento: { ...base.pagamento!, status } });
+    };
+    expect(estadoPagamento(cancelado('aprovado'), AGORA)).toEqual({ tipo: 'devolvendo' });
+    expect(estadoPagamento(cancelado('estornado'), AGORA)).toEqual({ tipo: 'devolvido' });
+    expect(segundosAteAtualizar(cancelado('aprovado'), AGORA)).toBeNull();
+    expect(estadoPagamento(pedido({ status: 'cancelado' }), AGORA)).toBeNull();
+    // Expirado com o dinheiro a devolver (tardio sem saldo): a página segue sem afirmar nada.
+    expect(estadoPagamento({ ...cancelado('aprovado'), status: 'expirado' }, AGORA)).toBeNull();
+  });
 });
 
 describe('segundosAteAtualizar', () => {

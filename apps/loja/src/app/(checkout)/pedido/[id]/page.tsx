@@ -103,6 +103,22 @@ export default async function Pedido({ params }: Props) {
         <p className="pedido__confirmado">
           <strong>Pagamento confirmado.</strong> Obrigado pela compra!
         </p>
+      ) : estado?.tipo === 'devolvendo' ? (
+        // A devolução pode ter falhado no provedor: o texto não afirma que ela está em andamento.
+        <p className="aviso">
+          <strong>Devolução ainda não confirmada.</strong> A loja cancelou este pedido e precisa
+          devolver o valor pago. Se demorar, fale com a loja.
+          {cartao
+            ? ' No cartão, depois de confirmada, pode levar até 10 dias úteis para aparecer na fatura.'
+            : null}
+        </p>
+      ) : estado?.tipo === 'devolvido' ? (
+        <p className="aviso">
+          <strong>Valor devolvido.</strong> A loja cancelou este pedido e o pagamento foi devolvido.
+          {cartao
+            ? ' No cartão, pode levar até 10 dias úteis, contados da devolução, para aparecer na fatura.'
+            : null}
+        </p>
       ) : estado?.tipo === 'gerando' ? (
         <p className="aviso">
           {cartao

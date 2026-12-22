@@ -53,7 +53,7 @@ export const emailsPedido = pgTable(
     check(
       'emails_pedido_tipo_valido',
       sql`${t.tipo} in ('pedido_recebido', 'pedido_pago', 'pedido_expirado', 'pedido_enviado',
-        'pedido_entregue')`,
+        'pedido_entregue', 'pedido_cancelado')`,
     ),
     check(
       'emails_pedido_estado_valido',

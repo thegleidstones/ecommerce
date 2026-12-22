@@ -26,6 +26,8 @@ export const ORIENTACAO_CONTESTACAO =
   'O comprador contestou a compra no cartão. Envie a defesa pela sua conta do provedor dentro do prazo dele.';
 export const ORIENTACAO_ESTORNADO_FORA =
   'O dinheiro voltou ao comprador por fora do painel. O pedido continua pago: decida se ainda vai enviar.';
+export const ORIENTACAO_ESTORNADO_FORA_CANCELADO =
+  'O dinheiro voltou ao comprador por fora do painel, e o pedido está cancelado.';
 
 /** Texto da faixa da lista com as contestações abertas. */
 export function textoFaixaContestacoes(total: number, formatar: (n: number) => string): string {

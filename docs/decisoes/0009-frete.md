@@ -107,6 +107,9 @@ Plano: `docs/planos/etapa-5-fatia-8e-b-telas-rastreio.md`. Contrato, banco, API 
 | Selo na lista | Textos próprios ("Etiqueta pronta", "Etiqueta com falha"); envio cancelado não tem selo. | Ao lado do status do pedido, "Cancelado" ou "Falhou" pareceria do pedido. |
 | Entrega na loja | Situação, transportadora e links em nova aba com `noopener noreferrer`, sem JavaScript, sem atualização automática e sem dado pessoal. | O endereço da página tem o id do pedido e não pode ir ao site de rastreio. |
 
+## Cancelar o pedido e o envio (etapa 5, fatia 9a)
+Com etiqueta em andamento, comprada ou gerada, o pedido pago não é cancelado: cancele a etiqueta antes. Envio `postado`, `entregue` ou `nao_entregue` também impede. Envio `falhou` sem etiqueta no provedor passa a `cancelado` junto com o pedido. Ver a decisão 0008.
+
 ## Revisão de segurança da 8e-b (21/12/2026)
 Nada crítico, alto nem médio. Corrigido o único baixo, que vinha da 8d-b: o cancelamento recusado devolve o envio a `gerado` com o código do erro, e a tela dizia "Etiqueta pronta para imprimir" em vez da recusa.
 

@@ -154,7 +154,18 @@ Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eve
 | Volta após entrar | Sem sessão ou sem loja escolhida, a página atual (sem o fragmento, onde vão os tokens) fica no `sessionStorage` e abre depois do login. "Sair" e "Trocar loja" limpam. Só caminhos do próprio painel. | O link do e-mail leva ao pedido, não aos produtos. |
 | Voltar do navegador | Uma tela restaurada da memória do navegador recarrega. | Ela mostraria uma loja com outra já escolhida na aba, e o que se salvasse iria para a outra. |
 
+## Pedido cancelado (etapa 5, fatia 9b)
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Gatilho | `pedido.cancelado`, tipo `pedido_cancelado` (migração `0039_email_pedido_cancelado`). | O evento já sai de `PedidosService.transicionar`. |
+| Condições | Pedido `cancelado`, com `pago_em`, até 12 h depois de `encerrado_em`. | Pedido cancelado sem pagamento não gera e-mail. |
+| Texto | A devolução do total foi pedida, sem data; no cartão, até 10 dias úteis para aparecer na fatura. Se o dinheiro já tinha voltado, diz só isso. | A devolução ainda pode falhar no provedor. |
+| Corpo estável | O texto sai da divergência `pedido_cancelado`, e não do status do pagamento. | O worker pode concluir a devolução entre duas tentativas, e a repetição precisa mandar o mesmo corpo. |
+
 ## Consequências e limites conhecidos
+
+- **Deploy do "cancelado":** migração, depois todos os workers. Um worker antigo ignora o evento, e aquele e-mail não sai.
 
 - **Aviso já na fila (4c):** quem desliga o pedido pago ainda pode receber os que já estavam na fila, até 12 h depois da venda.
 - **Deploy da 4c:** migração, depois todos os workers, depois a API e o painel. O worker novo lê a coluna: sem a migração, nenhum aviso sai.
@@ -201,7 +212,7 @@ Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eve
 
 ## Próximas fatias
 
-Nenhuma: a etapa 6 do e-mail transacional termina na 4c. O próximo item do roteiro (`docs/planos/etapa-5-pagamentos-frete-fiscal.md`) é cancelar pedido pago.
+Nenhuma: a etapa 6 do e-mail transacional termina na 4c. O próximo item do roteiro (`docs/planos/etapa-5-pagamentos-frete-fiscal.md`) é cancelar pedido pago, feito em 22/12/2026 (etapa 5, fatias 9a e 9b).
 
 ## Dúvidas para o jurídico
 

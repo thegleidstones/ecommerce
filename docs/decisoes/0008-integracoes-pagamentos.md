@@ -136,7 +136,7 @@ Plano: `docs/planos/etapa-5-fatia-5a-estorno-divergentes.md`. Decidido com o usu
 | Rede de segurança | A varredura da expiração enfileira `reconsultar-estorno` para estornos `solicitado` há mais de 15 min e menos de 7 dias (função `estornos_a_reconsultar`, dona `varredor_pedidos`, que passa a ler `estorno_estado` e `estorno_solicitado_em`), uma por janela de 30 min. Estornada: conclui; paga sem estorno em andamento: `falhou` com `estorno_nao_confirmado`. | Webhook perdido ou estorno recusado depois (`PAYMENT_REFUND_DENIED` não é assinado). Os 15 min cobrem as repetições da fila `eventos`. |
 | Revisão de segurança | Sem bloqueantes. Corrigidos: chargeback (`CHARGEBACK_*`) passa a status `contestado` e não conclui estorno (I1); `refunds` ausente na resposta do Asaas é desconhecido, e a reconsulta não marca falha sem saber (I2); evento com a marca do pedido de estorno e trava por pagamento no Redis (`tenant:{loja}:estorno-trava:{pagamento}`, 2 min, sem ela erro repetível) contra duas chamadas ao provedor em réplicas (I3); reconsulta sem provedor na loja vira `falhou` com `provedor_indisponivel` (M6). Ficam como pendência: ~~valor recebido no caso `valor` (M1)~~ (resolvida na 5b: `valor_recebido_centavos`), e2e do 403 para gerente e somente leitura (M3, a semente só tem dono e operador; a matriz é coberta no contrato), e o CHECK `pagamentos_estorno_coerente` precisará aceitar `estornado` sem divergência na conciliação (M4, fatia 6). | Regra: revisão antes do commit. |
 | Dados pessoais | Evento, auditoria e erro levam só ids, provedor, motivo e código. A descrição do estorno no Asaas é fixa. | LGPD. |
-| Fora do escopo | Estorno parcial, cancelar pedido pago com estorno e devolução do estoque, preencher divergências anteriores à migração (sem produção), alerta ao lojista (vem com a tela da 5b). | |
+| Fora do escopo | Estorno parcial, cancelar pedido pago com estorno e devolução do estoque (feito na fatia 9, abaixo), preencher divergências anteriores à migração (sem produção), alerta ao lojista (vem com a tela da 5b). | |
 
 ## Estorno no painel (fatia 5b, 18/12/2026)
 
@@ -184,6 +184,29 @@ Plano: `docs/planos/etapa-5-fatia-6b-conciliacao-painel.md`. Sem coluna nova: tu
 | Selos | Lista: "Contestado" e "Estornado no provedor" ao lado do status. Detalhe: no topo do cartão do pagamento, a contestação com o desfecho ("Contestado pelo comprador", "Contestação ganha", "Contestação perdida") e "Estornado no provedor", com as datas ("Contestado em", "Estornado no provedor em"). | O contrato não traz o nome do provedor: o texto é genérico (o plano geral falava em "Estornado no Asaas"). |
 | Avisos no detalhe | Contestação aberta: orientar a mandar a defesa pela conta do provedor dentro do prazo dele. Estorno por fora: o dinheiro voltou e o pedido continua pago; o lojista decide se envia. | Cancelar pedido pago segue fora desta frente. |
 | Pendência da 6a | `concluirEstorno` grava `pagamento.contestacao_encerrada` (`desfecho: 'perdida'`) e a auditoria da contestação na mesma transação quando o UPDATE encerrou uma contestação aberta. Sabe-se disso pelo RETURNING: a contestação saiu `perdida` (o CHECK `pagamentos_contestacao_coerente` só aceita `perdida` com `estornado`, e o WHERE exige `aprovado` antes). O valor devolvido sai só de `pagamento.estornado`; `pagamento.contestacao_encerrada` é informativo e não deve ser somado por consumidor financeiro ou fiscal. A constante do evento passou para `estorno-pagamento.ts` (reexportada pela confirmação, sem import circular). | Segunda revisão da 6a, baixo. |
+
+## Cancelar pedido pago (fatias 9a e 9b, 22/12/2026)
+
+Plano: `docs/planos/etapa-5-fatia-9-cancelar-pedido-pago.md`. Decidido com o usuário em 22/12/2026: o estoque volta sempre, inteiro; com etiqueta comprada, é preciso cancelá-la antes; dono e gerente podem cancelar.
+
+| Tema | Decisão | Por quê |
+|---|---|---|
+| Rota (9a) | `POST /painel/pedidos/:id/cancelar`, corpo vazio, permissão `pedidos.cancelar`. 202 com o detalhe; 409 com o motivo (`nao_pago`, `etiqueta_ativa`, `ja_enviado`, `contestacao_aberta`, `pagamento_indisponivel`); 404 se o pedido não é da loja. | O detalhe traz `cancelamento` (`permitido` e `motivo`), calculado pela mesma regra. |
+| Transação (9a) | Pedido `cancelado`, itens de volta ao estoque, estorno `solicitado`, eventos e auditoria juntos. Travas na ordem pagamento, pedido, envio, estoque. `pago_em` fica no pedido. | Não há estado intermediário. |
+| Devolução (9a) | Divergência nova, `pedido_cancelado`, já com o estorno pedido: segue o caminho da 5a (worker, reconsulta, aviso de falha). Se falhar, o pedido continua cancelado e só o dono tenta de novo. Sem `pagamento.divergente`. | O lojista não precisa de aviso do que ele mesmo fez. |
+| Dinheiro que já voltou (9a) | Pagamento já `estornado`: cancela e devolve o estoque, sem outro estorno. | O pedido ficava preso em `pago`. |
+| Painel (9b) | Seção no fim do detalhe, com confirmação em dois passos: valor que volta, itens no estoque, sem desfazer, e o aviso para não cancelar o que já foi enviado por fora. Impedido: explica o motivo e, com etiqueta, leva à seção Envio. Depois do 202, o foco vai ao resultado e a tela acompanha a devolução como na 5b. | Pedido não pago não mostra a seção. |
+| Avisos do detalhe (9b) | Com a devolução já pedida, o aviso do topo diz isso, sem "Só o dono da loja pode devolver". O estorno por fora num pedido cancelado não diz mais "continua pago". | Os textos antigos supunham um pedido que não foi pago ou que segue pago. |
+| Loja (9b) | Pedido cancelado: "Devolução ainda não confirmada" com o pagamento `aprovado`, "Valor devolvido" com `estornado`. No cartão, até 10 dias úteis para aparecer na fatura. | O plano previa "Devolução em andamento", mas ela pode ter falhado: o texto não afirma o que a página não sabe e manda falar com a loja. |
+| E-mail (9b) | `pedido_cancelado` ao comprador: decisão 0010. | |
+
+**Revisão de segurança da 9b (22/12/2026):** nada crítico nem alto. Corrigidos o médio (texto da loja, acima) e os cinco baixos: o detalhe é relido em qualquer erro do cancelamento, a devolução que já falhou aparece na hora, a etiqueta em andamento manda esperar, e os textos de `nao_pago` e do prazo da fatura ficaram mais claros.
+
+**Limites:** pacote que voltou (`nao_entregue`) não é cancelável aqui; não há cancelamento nem estorno parcial; envio feito fora da plataforma não é detectado. O estorno parcial feito na conta do Asaas e a variação excluída estão no plano.
+
+**Deploy:** migrações, depois todos os workers, depois API, painel e loja. A 9a precisa estar em todas as réplicas da API antes do painel da 9b.
+
+**Dúvidas:** jurídica (direito de arrependimento em 7 dias e quem paga o frete na devolução; o código devolve sempre o total) e fiscal (com NF-e, cancelar terá de tratar a nota já emitida).
 
 ## Pendências
 

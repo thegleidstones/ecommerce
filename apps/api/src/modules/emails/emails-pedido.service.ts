@@ -18,6 +18,7 @@ import type { TipoEmailPedido } from '../../infra/filas/filas.js';
 import { POSTADAS } from '../frete/envios.js';
 import { envioDoComprador } from '../pedidos/envio-do-comprador.js';
 import { type ConteudoEmail, remetenteDaLoja } from './modelos/base.js';
+import { pedidoCancelado } from './modelos/pedido-cancelado.js';
 import { pedidoEntregue } from './modelos/pedido-entregue.js';
 import { pedidoEnviado } from './modelos/pedido-enviado.js';
 import { pedidoExpirado } from './modelos/pedido-expirado.js';
@@ -29,7 +30,7 @@ import { ErroProvedorEmail, PROVEDOR_EMAIL, type ProvedorEmail } from './provedo
 export const TETO_RECEBIDOS_POR_DESTINATARIO = 5;
 
 /**
- * Prazo dos e-mails de um fato (pago, expirado, enviado, entregue), contado dele. Somado às repetições
+ * Prazo dos e-mails de um fato (pago, expirado, cancelado, enviado, entregue), contado dele. Somado às repetições
  * da fila (cerca de 6 h), fica dentro das 24 h em que o Resend lembra a chave de idempotência.
  */
 export const PRAZO_EMAIL_MS = 12 * 3_600_000;
@@ -46,6 +47,7 @@ type MotivoIgnorado =
   | 'sem_cobranca'
   | 'limite_destinatario'
   | 'pedido_nao_expirado'
+  | 'pedido_nao_cancelado'
   | 'sem_recebido'
   | 'pagamento_recebido'
   | 'envio_nao_postado'
@@ -255,6 +257,8 @@ export class EmailsPedidoService {
         return this.montarPago(tx, pedido, agora);
       case 'pedido_expirado':
         return this.montarExpirado(tx, pedido, agora);
+      case 'pedido_cancelado':
+        return this.montarCancelado(tx, pedido, agora);
       case 'pedido_enviado':
       case 'pedido_entregue':
         return this.montarEntrega(tx, pedido, tipo, agora);
@@ -313,6 +317,40 @@ export class EmailsPedidoService {
       pedidoExpirado({
         ...base,
         metodo: metodoPagamentoSchema.parse(pedido.metodoPagamento),
+      }),
+    );
+  }
+
+  /**
+   * Só o pedido que estava pago (etapa 5, fatia 9b). O texto sai da divergência, que não muda quando
+   * o worker conclui a devolução: a repetição manda o mesmo corpo.
+   */
+  private async montarCancelado(
+    tx: Transacao,
+    pedido: LinhaPedido,
+    agora: number,
+  ): Promise<Montado | MotivoIgnorado> {
+    if (pedido.status !== 'cancelado') return 'pedido_nao_cancelado';
+    if (!pedido.pagoEm) return 'pedido_nao_pago';
+    if (venceuPrazo(pedido.encerradoEm, agora)) return 'prazo_vencido';
+    const [devolucao] = await tx
+      .select({ id: pagamentos.id })
+      .from(pagamentos)
+      .where(
+        and(
+          eq(pagamentos.tenantId, pedido.tenantId),
+          eq(pagamentos.pedidoId, pedido.id),
+          eq(pagamentos.divergencia, 'pedido_cancelado'),
+        ),
+      )
+      .limit(1);
+    const base = await this.dadosBase(tx, pedido);
+    return this.mensagem(
+      base,
+      pedidoCancelado({
+        ...base,
+        metodo: metodoPagamentoSchema.parse(pedido.metodoPagamento),
+        jaDevolvido: !devolucao,
       }),
     );
   }

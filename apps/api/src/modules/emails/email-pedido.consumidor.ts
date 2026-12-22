@@ -21,6 +21,8 @@ const EMAIL_DO_EVENTO = new Map<string, { tipo: TipoEmailPedido; pedidoEm: 'agre
   ['pagamento.criado', { tipo: 'pedido_recebido', pedidoEm: 'dados' }],
   ['pedido.pago', { tipo: 'pedido_pago', pedidoEm: 'agregado' }],
   ['pedido.expirado', { tipo: 'pedido_expirado', pedidoEm: 'agregado' }],
+  // Só o pedido que estava pago; o envio confere (etapa 5, fatia 9b).
+  ['pedido.cancelado', { tipo: 'pedido_cancelado', pedidoEm: 'agregado' }],
   [EVENTO_ENVIO_POSTADO, { tipo: 'pedido_enviado', pedidoEm: 'dados' }],
   [EVENTO_ENVIO_ENTREGUE, { tipo: 'pedido_entregue', pedidoEm: 'dados' }],
 ]);

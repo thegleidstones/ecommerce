@@ -12,6 +12,7 @@ Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6,
 | `pagamento.criado` | `pedido_recebido` | Pedido aguardando, cobrança no prazo e teto por destinatário |
 | `pedido.pago` | `pedido_pago` | Pago há até 12 h |
 | `pedido.expirado` | `pedido_expirado` | Expirado há até 12 h, "recebido" enviado e nenhum pagamento recebido |
+| `pedido.cancelado` | `pedido_cancelado` | Pedido que estava pago, cancelado há até 12 h |
 | `envio.postado` | `pedido_enviado` | Envio ainda `postado`, há até 12 h |
 | `envio.entregue` | `pedido_entregue` | Envio `entregue`, há até 12 h |
 
