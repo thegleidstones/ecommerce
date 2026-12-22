@@ -44,7 +44,7 @@ describe('contrato da vitrine', () => {
     expect(() => textoAssinaturaVitrine({ ...partes, caminho: '/x\r' })).toThrow();
   });
 
-  it('a resposta da loja só tem id, nome, subdomínio e tema', () => {
+  it('a resposta da loja só tem id, nome, subdomínio, tema e contato (null sem o campo)', () => {
     const tema = {
       esquema: TEMA_PADRAO.esquema,
       cores: TEMA_PADRAO.cores,
@@ -61,7 +61,8 @@ describe('contrato da vitrine', () => {
       documento: '12345678000199',
       tema: { ...tema, versao: 0, logo: null, banners: [], rascunho: {} },
     });
-    expect(Object.keys(loja).sort()).toEqual(['id', 'nome', 'subdominio', 'tema']);
+    expect(Object.keys(loja).sort()).toEqual(['emailContato', 'id', 'nome', 'subdominio', 'tema']);
+    expect(loja.emailContato).toBeNull();
     expect(Object.keys(loja.tema)).not.toContain('rascunho');
   });
 

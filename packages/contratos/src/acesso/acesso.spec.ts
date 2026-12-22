@@ -59,6 +59,15 @@ describe('envios', () => {
   });
 });
 
+describe('dados da loja', () => {
+  it('dono e gerente alteram o contato; os outros papéis só leem', () => {
+    const comPermissao = papelLojistaSchema.options.filter((papel) =>
+      lojistaPode(papel, 'loja.editar'),
+    );
+    expect(comPermissao).toEqual(['dono', 'gerente']);
+  });
+});
+
 describe('integrações', () => {
   it('só o dono gere as integrações (define para onde vai o dinheiro)', () => {
     const comPermissao = papelLojistaSchema.options.filter((papel) =>

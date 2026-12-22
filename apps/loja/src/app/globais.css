@@ -131,8 +131,24 @@ main.conteudo {
   margin: 0;
   padding: 0;
 }
+.rodape--simples,
+.rodape--minimo {
+  padding-inline: var(--ui-espaco-4);
+}
 .rodape--minimo {
   text-align: center;
+}
+
+/* Contato da loja (rodapé e página do pedido): endereço longo quebra a linha. */
+.contato-loja {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.contato-loja a {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: var(--ui-alvo-toque);
 }
 
 /* Banners */

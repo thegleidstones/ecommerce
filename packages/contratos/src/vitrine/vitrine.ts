@@ -100,6 +100,11 @@ export const lojaVitrineSchema = z.object({
   subdominio: z.string(),
   /** Tema publicado (ou o padrão, se a loja nunca publicou), com as URLs das imagens. */
   tema: temaVitrineSchema,
+  /**
+   * E-mail de contato público; null: a loja não informou. Padrão null: API ou cache anterior à
+   * etapa 6, fatia 2b. O formato é conferido só ao gravar: aqui, não derruba o site.
+   */
+  emailContato: z.string().nullable().default(null),
 });
 export type LojaVitrine = z.infer<typeof lojaVitrineSchema>;
 

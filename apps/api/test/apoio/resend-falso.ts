@@ -15,6 +15,7 @@ export interface EmailRecebido {
   chave: string;
   from: string;
   to: string[];
+  reply_to?: string[];
   subject: string;
   html: string;
   text: string;

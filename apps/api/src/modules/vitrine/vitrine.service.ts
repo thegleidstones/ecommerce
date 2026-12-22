@@ -3,7 +3,7 @@ import { lojaVitrineSchema, type LojaVitrine } from '@ecommerce/contratos';
 import { eq } from 'drizzle-orm';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
-import { temasLoja, tenants } from '../../infra/banco/schema/index.js';
+import { contatoLoja, temasLoja, tenants } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { lerTemaGravado, temaParaVitrine } from '../aparencia/tema.leitura.js';
 
@@ -18,7 +18,7 @@ export class VitrineService {
     @Inject(CONFIGURACAO) private readonly config: Configuracao,
   ) {}
 
-  /** A loja e o tema publicado (o padrão, se ela nunca publicou). */
+  /** A loja, o contato e o tema publicado (o padrão, se ela nunca publicou). */
   async loja(): Promise<LojaVitrine> {
     const tenantId = this.contexto.tenantIdObrigatorio();
     const loja = await this.banco.transacao(async (tx) => {
@@ -27,11 +27,13 @@ export class VitrineService {
           id: tenants.id,
           nome: tenants.nome,
           subdominio: tenants.subdominio,
+          emailContato: contatoLoja.email,
           temaPublicado: temasLoja.publicado,
           versaoTema: temasLoja.versao,
         })
         .from(tenants)
         .leftJoin(temasLoja, eq(temasLoja.tenantId, tenants.id))
+        .leftJoin(contatoLoja, eq(contatoLoja.tenantId, tenants.id))
         .where(eq(tenants.id, tenantId));
       if (!linha) return null;
       const { temaPublicado, versaoTema, ...dados } = linha;

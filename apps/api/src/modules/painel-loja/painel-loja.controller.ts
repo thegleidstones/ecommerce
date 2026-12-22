@@ -1,22 +1,45 @@
-import { Controller, Get, Header, Param, ParseUUIDPipe } from '@nestjs/common';
-import type {
-  ListaAuditoriaResposta,
-  LojaPainelResposta,
-  RegistroAuditoriaResposta,
+import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Put } from '@nestjs/common';
+import {
+  type ContatoLoja,
+  contatoLojaSchema,
+  type ListaAuditoriaResposta,
+  type LojaPainelResposta,
+  type RegistroAuditoriaResposta,
 } from '@ecommerce/contratos';
 import { AcessoLojista } from '../../infra/auth/decoradores.js';
+import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
+import { ContatoLojaService } from './contato-loja.service.js';
 import { PainelLojaService } from './painel-loja.service.js';
 
 /** Rotas do painel do lojista (loja escolhida no cabeçalho x-loja e conferida pelo guard). */
 @Controller('painel')
 export class PainelLojaController {
-  constructor(private readonly painel: PainelLojaService) {}
+  constructor(
+    private readonly painel: PainelLojaService,
+    private readonly contatoLoja: ContatoLojaService,
+  ) {}
 
   @Get('loja')
   @AcessoLojista('loja.ler')
   @Header('Cache-Control', 'no-store')
   loja(): Promise<LojaPainelResposta> {
     return this.painel.lojaAtual();
+  }
+
+  @Get('loja/contato')
+  @AcessoLojista('loja.ler')
+  @Header('Cache-Control', 'no-store')
+  contato(): Promise<ContatoLoja> {
+    return this.contatoLoja.ler();
+  }
+
+  @Put('loja/contato')
+  @AcessoLojista('loja.editar')
+  @Header('Cache-Control', 'no-store')
+  salvarContato(
+    @Body(new ValidacaoZod(contatoLojaSchema)) corpo: ContatoLoja,
+  ): Promise<ContatoLoja> {
+    return this.contatoLoja.salvar(corpo);
   }
 
   @Get('auditoria')

@@ -218,6 +218,13 @@
       "when": 1797908964038,
       "tag": "0030_emails_entrega",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797910349778,
+      "tag": "0031_contato_loja",
+      "breakpoints": true
     }
   ]
 }

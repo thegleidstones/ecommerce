@@ -25,6 +25,8 @@ Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6,
 
 O `User-Agent` é obrigatório: sem ele o Resend responde 403.
 
+`reply_to` leva o e-mail de contato da loja (fatia 2b), só o endereço. Sem contato, o campo não é enviado. Se o contato mudar entre duas tentativas, o corpo muda e a chave já usada responde 409 `invalid_idempotent_request`, tratado como enviado.
+
 ## Configuração (só o worker)
 | Variável | Padrão | Uso |
 |---|---|---|

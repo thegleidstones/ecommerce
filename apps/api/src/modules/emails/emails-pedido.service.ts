@@ -4,6 +4,7 @@ import { and, asc, eq, gt, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import {
+  contatoLoja,
   emailsPedido,
   envioEtiquetas,
   envios,
@@ -54,10 +55,11 @@ interface EmailPronto {
   emailId: string;
   para: string;
   remetente: string;
+  responderPara: string | null;
   conteudo: ConteudoEmail;
 }
 
-type Montado = Pick<EmailPronto, 'remetente' | 'conteudo'>;
+type Montado = Omit<EmailPronto, 'emailId' | 'para'>;
 
 type LinhaPedido = typeof pedidos.$inferSelect;
 
@@ -99,6 +101,7 @@ export class EmailsPedidoService {
         tipo,
         remetente: pronto.remetente,
         para: pronto.para,
+        responderPara: pronto.responderPara,
         ...pronto.conteudo,
       }));
     } catch (erro) {
@@ -264,7 +267,7 @@ export class EmailsPedidoService {
     if (pedido.status !== 'pago' || !pedido.pagoEm) return 'pedido_nao_pago';
     if (venceuPrazo(pedido.pagoEm, agora)) return 'prazo_vencido';
     const base = await this.dadosBase(tx, pedido);
-    return { remetente: this.remetente(base.lojaNome), conteudo: pedidoPago(base) };
+    return this.mensagem(base, pedidoPago(base));
   }
 
   /**
@@ -303,13 +306,13 @@ export class EmailsPedidoService {
       .limit(1);
     if (pagamento) return 'pagamento_recebido';
     const base = await this.dadosBase(tx, pedido);
-    return {
-      remetente: this.remetente(base.lojaNome),
-      conteudo: pedidoExpirado({
+    return this.mensagem(
+      base,
+      pedidoExpirado({
         ...base,
         metodo: metodoPagamentoSchema.parse(pedido.metodoPagamento),
       }),
-    };
+    );
   }
 
   /** Enviado e entregue: o envio vigente precisa estar exatamente nesse estado. */
@@ -357,10 +360,7 @@ export class EmailsPedidoService {
       rastreios: visto.rastreios,
       parcial: faltando !== undefined,
     };
-    return {
-      remetente: this.remetente(base.lojaNome),
-      conteudo: enviado ? pedidoEnviado(dados) : pedidoEntregue(dados),
-    };
+    return this.mensagem(base, enviado ? pedidoEnviado(dados) : pedidoEntregue(dados));
   }
 
   private async montarRecebido(
@@ -392,22 +392,23 @@ export class EmailsPedidoService {
     );
     if (prazo.getTime() <= agora) return 'prazo_vencido';
     const base = await this.dadosBase(tx, pedido);
-    return {
-      remetente: this.remetente(base.lojaNome),
-      conteudo: pedidoRecebido({
+    return this.mensagem(
+      base,
+      pedidoRecebido({
         ...base,
         metodo: metodoPagamentoSchema.parse(pedido.metodoPagamento),
         prazo,
         pixCopiaCola: cobranca.pixCopiaCola,
         urlPagamento: cobranca.urlPagamento,
       }),
-    };
+    );
   }
 
   private async dadosBase(tx: Transacao, pedido: LinhaPedido) {
     const [loja] = await tx
-      .select({ nome: tenants.nome })
+      .select({ nome: tenants.nome, contato: contatoLoja.email })
       .from(tenants)
+      .leftJoin(contatoLoja, eq(contatoLoja.tenantId, tenants.id))
       .where(eq(tenants.id, pedido.tenantId));
     // Ordem fixa: a repetição precisa mandar o mesmo corpo.
     const itens = await tx
@@ -422,6 +423,7 @@ export class EmailsPedidoService {
       .orderBy(asc(pedidoItens.variacaoId));
     return {
       lojaNome: loja!.nome,
+      contato: loja!.contato,
       numero: pedido.numero,
       itens,
       freteCentavos: pedido.freteCentavos,
@@ -429,7 +431,14 @@ export class EmailsPedidoService {
     };
   }
 
-  private remetente(lojaNome: string): string {
-    return remetenteDaLoja(lojaNome, this.config.EMAIL_REMETENTE ?? REMETENTE_FALSO);
+  private mensagem(
+    base: { lojaNome: string; contato: string | null },
+    conteudo: ConteudoEmail,
+  ): Montado {
+    return {
+      remetente: remetenteDaLoja(base.lojaNome, this.config.EMAIL_REMETENTE ?? REMETENTE_FALSO),
+      responderPara: base.contato,
+      conteudo,
+    };
   }
 }

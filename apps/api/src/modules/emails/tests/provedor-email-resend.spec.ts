@@ -35,6 +35,7 @@ const mensagem = (extra: Partial<MensagemEmail> = {}): MensagemEmail => ({
   tipo: 'pedido_pago',
   remetente: '"Aurora" <pedidos@plataforma.test>',
   para: PARA,
+  responderPara: null,
   assunto: 'Assunto',
   html: '<p>Oi</p>',
   texto: 'Oi',
@@ -77,6 +78,13 @@ describe('ProvedorEmailResend', () => {
     ]);
     expect(resend.chamadas[0]!.userAgent).toBeTruthy();
     expect(logs).toEqual([]);
+  });
+
+  it('com contato da loja, manda reply_to; sem contato, o campo não existe', async () => {
+    await provedor().enviar(mensagem({ responderPara: 'contato@aurora.exemplo' }));
+    await provedor().enviar(mensagem());
+    expect(resend.emails[0]!.reply_to).toEqual(['contato@aurora.exemplo']);
+    expect(resend.emails[1]).not.toHaveProperty('reply_to');
   });
 
   it('repetir com a mesma chave não envia de novo, mesmo com o corpo mudado', async () => {

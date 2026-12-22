@@ -11,6 +11,8 @@ export interface MensagemEmail {
   /** Já no formato `"Nome" <endereço>` (ver remetenteDaLoja). */
   remetente: string;
   para: string;
+  /** Contato da loja, só o endereço; null: o e-mail sai sem `Reply-To`. */
+  responderPara: string | null;
   assunto: string;
   html: string;
   texto: string;

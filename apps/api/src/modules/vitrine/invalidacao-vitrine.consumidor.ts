@@ -12,6 +12,7 @@ export const TIPOS_QUE_INVALIDAM_VITRINE = [
   'produto.arquivado',
   'estoque.alterado',
   'tema.publicado',
+  'loja.contato_alterado',
 ] as const;
 
 /**

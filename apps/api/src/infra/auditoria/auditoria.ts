@@ -28,6 +28,8 @@ const CHAVES_PERMITIDAS = new Set([
   'metodos',
   // Etiqueta de envio (etapa 5, fatia 8d): `nfe` ou `declaracao`, nunca a chave da NF-e.
   'documento_tipo',
+  // Contato da loja (etapa 6, fatia 2b): `definido`, `alterado` ou `removido`, nunca o e-mail.
+  'mudanca',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

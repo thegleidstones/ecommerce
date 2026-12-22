@@ -63,7 +63,13 @@ describe('vitrine: resolução Host → loja', () => {
       nome: aurora.nome,
       subdominio: aurora.subdominio,
     });
-    expect(Object.keys(respostaA.json()).sort()).toEqual(['id', 'nome', 'subdominio', 'tema']);
+    expect(Object.keys(respostaA.json()).sort()).toEqual([
+      'emailContato',
+      'id',
+      'nome',
+      'subdominio',
+      'tema',
+    ]);
     expect(lojaVitrineSchema.parse(respostaB.json()).id).toBe(brisa.id);
     expect(respostaA.json()).not.toHaveProperty('documento');
   });

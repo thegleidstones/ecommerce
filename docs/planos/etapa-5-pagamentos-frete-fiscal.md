@@ -26,7 +26,7 @@ Decidido com o usuário em 17/12/2026 (planejamento da 3b): dividir o Asaas em *
 |---|---|---|---|
 | 1 | **Fatia 7: Turnstile**, feita (`etapa-5-fatia-7-turnstile.md`) | Trava de abertura do checkout | Criar o widget na Cloudflare (só para produção) |
 | 2 | **Frete: Melhor Envio** (8a a 8e), feito no código; falta conferir no sandbox | A produção recusa o frete falso, o único que existe | Conta e aplicativo no sandbox do Melhor Envio |
-| 3 | **E-mail transacional** (etapa 6): fatia 1 feita em 21/12/2026 (`etapa-6-fatia-1-email.md`: base com o Resend, pedido recebido e pago) e 2a em 22/12/2026 (`etapa-6-fatia-2a-emails-entrega.md`: enviado, entregue e expirado); faltam as fatias 2b, 2c, 3 e 4 | Comprador e lojista não são avisados de nada; falta redefinir senha | Conta no Resend e domínio de envio com DNS |
+| 3 | **E-mail transacional** (etapa 6): fatia 1 feita em 21/12/2026 (`etapa-6-fatia-1-email.md`: base com o Resend, pedido recebido e pago) e 2a em 22/12/2026 (`etapa-6-fatia-2a-emails-entrega.md`: enviado, entregue e expirado) e 2b em 22/12/2026 (`etapa-6-fatia-2b-contato-loja.md`: contato da loja); faltam as fatias 2c, 3 e 4 | Comprador e lojista não são avisados de nada; falta redefinir senha | Conta no Resend e domínio de envio com DNS |
 | 4 | **Cancelar pedido pago** (estorno e devolução do estoque) | Fecha a frente de pagamentos | — |
 | 5 | **Fiscal: NF-e** | Obrigação do MVP | Escolher a API fiscal; contador valida as regras |
 | 6 | **Painel Master**, com acesso assistido e problemas do outbox | `apps/master` ainda não existe | — |

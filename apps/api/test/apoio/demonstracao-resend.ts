@@ -25,7 +25,7 @@ function pagina(caminho: string, falso: ResendFalso): string | null {
   const itens = falso.emails
     .map(
       (e, i) =>
-        `<li><a href="/emails/${i}">${escapar(e.subject)}</a><br>De ${escapar(e.from)} para ${escapar(e.to.join(', '))}<pre>${escapar(e.text)}</pre></li>`,
+        `<li><a href="/emails/${i}">${escapar(e.subject)}</a><br>De ${escapar(e.from)} para ${escapar(e.to.join(', '))}<br>Respostas para ${escapar(e.reply_to?.join(', ') ?? '(ninguém)')}<pre>${escapar(e.text)}</pre></li>`,
     )
     .reverse()
     .join('');

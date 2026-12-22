@@ -78,10 +78,15 @@ describe('InvalidacaoVitrineConsumidor', () => {
     expect(redis.del).not.toHaveBeenCalled();
   });
 
-  it('trata os eventos do catálogo e do tema', () => {
+  it('trata os eventos do catálogo, do tema e do contato', () => {
     const consumidorVitrine = new InvalidacaoVitrineConsumidor(contexto, { del: vi.fn() });
     expect(consumidorVitrine.tipos).toEqual(
-      expect.arrayContaining(['produto.atualizado', 'estoque.alterado', 'tema.publicado']),
+      expect.arrayContaining([
+        'produto.atualizado',
+        'estoque.alterado',
+        'tema.publicado',
+        'loja.contato_alterado',
+      ]),
     );
   });
 });

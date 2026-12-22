@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026 e fatia 2a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md` e `docs/planos/etapa-6-fatia-2a-emails-entrega.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a e 2b em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md` e `etapa-6-fatia-2b-contato-loja.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -20,7 +20,7 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Abuso                 | No máximo 5 "recebidos" por destinatário e loja em 24 h, conferido com trava no banco. O sufixo `+algo` do endereço não conta como outro destinatário. | Alguém pode informar o e-mail de outra pessoa no checkout. Soma-se ao Turnstile.                                                |
 | Remetente             | `"<nome da loja>" <EMAIL_REMETENTE>`, num domínio da plataforma. O nome perde quebras de linha, aspas, `<`, `>` e caracteres invisíveis.               | O lojista não configura DNS.                                                                                                    |
 | Link do pedido        | Não vai no e-mail. O texto diz para abrir a página no mesmo navegador.                                                                                 | A página exige o cookie do carrinho. Link assinado é decisão à parte.                                                           |
-| Resposta              | Sem `Reply-To`; o texto avisa que o e-mail não recebe respostas.                                                                                       | O único e-mail da loja no banco é o do remetente do frete, informado para outro fim.                                            |
+| Resposta              | **Substituída na 2b.** Sem `Reply-To`; o texto avisa que o e-mail não recebe respostas.                                                                                       | O único e-mail da loja no banco é o do remetente do frete, informado para outro fim.                                            |
 | Destinatário          | Relido do pedido sob RLS; nunca em `emails_pedido`, na fila, no log ou em erro.                                                                        | A mensagem de erro do Resend pode repeti-lo: só o status e o nome do erro são registrados.                                      |
 | Falso                 | `EMAIL_PROVEDOR=falso` é o padrão e não envia. O worker o recusa em produção sem `PERMITIR_ADAPTADORES_FALSOS`.                                        | Igual aos outros adaptadores.                                                                                                   |
 
@@ -39,8 +39,28 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Texto do "expirado" | Não usar mais o código Pix ou a fatura; se já pagou, não pagar de novo e esperar a confirmação. Não afirma que nada foi cobrado. | O pedido pode expirar sem resposta do provedor. |
 | Rastreio no e-mail | Transportadora, códigos e links, os mesmos da página do pedido (`envioDoComprador`). Nada de nome, CPF, telefone ou endereço. | Mantém a regra da fatia 1. |
 
+## Fatia 2b: e-mail de contato da loja
+
+**Decidido com o usuário:** em 21/12/2026, o contato é um campo novo e opcional, e não o e-mail do remetente do frete; em 22/12/2026, ele aparece no rodapé da loja e na página do pedido, e dono e gerente o editam.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Onde fica | Tabela `contato_loja` (migração `0031_contato_loja`), uma linha por loja. Sem linha ou com `email` nulo: sem contato. | O papel `app` só lê `tenants`; abrir escrita ali exporia o status e o subdomínio. |
+| Rotas | `GET` e `PUT /painel/loja/contato`, com `{ email }`; `null` limpa. Repetir o valor não grava nada. | |
+| Permissão | `loja.editar` (dono e gerente) para alterar; `loja.ler` para ler. | O endereço já é público. |
+| Site | `emailContato` em `GET /vitrine/loja`. O evento `loja.contato_alterado` apaga o cache da vitrine. | Mesmo caminho de `tema.publicado`. |
+| E-mail | `Reply-To` só com o endereço, nos cinco tipos, e o rodapé diz que dá para responder. | Sem o nome da loja, não há texto livre no cabeçalho. |
+| Sem contato | Sem `Reply-To`; o e-mail diz só que não recebe respostas, e o site não mostra nada. | O texto antigo mandava usar "os contatos do site", que não existiam. |
+| Evento, auditoria e log | Nunca levam o endereço. A auditoria diz `definido`, `alterado` ou `removido`. | Pode ser um e-mail pessoal. |
+
 ## Consequências e limites conhecidos
 
+- **Contato não confirmado (2b):** um erro de digitação manda as respostas do comprador, com os dados do pedido citados, para outra pessoa. O painel mostra o endereço salvo; confirmar por e-mail depende da fatia 3.
+- **Resposta chega ao lojista (2b):** um golpe com o nosso domínio passa a ter canal de volta. Reforça a condição, abaixo, para liberar o autocadastro de lojas.
+- **Contato que o Resend recuse (2b):** os e-mails daquela loja virariam `falhou` (422). O formato conferido no contrato torna isso improvável.
+- **Robôs de spam (2b):** o endereço fica público no site.
+- **Cloudflare (2b):** a proteção que esconde e-mails (Email Address Obfuscation) reescreve o link e depende de um script que a CSP da loja pode bloquear. Conferir e desligar na zona das lojas antes dos pilotos.
+- **Deploy da 2b:** migração antes da API e do worker. Loja e API podem estar em versões diferentes.
 - **Atraso do "enviado":** sem o webhook do Melhor Envio, a postagem só é vista na varredura diária.
 - **Teto efetivo de 10 mensagens:** quem usa o e-mail de outra pessoa sem pagar gera até 5 "recebidos" e 5 "expirados" por loja em 24 h. O teto global por destinatário (abaixo) deve contar os dois tipos.
 - **"Expirado" perdido com o "recebido" sem resposta:** se o Resend aceitou o "recebido", a resposta se perdeu e o pedido expirou antes da repetição, os dois ficam `ignorado`, e o comprador não é avisado do prazo. Erra para o lado de não mandar e-mail a mais.
@@ -58,11 +78,12 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 | Fatia | Conteúdo |
 |---|---|
-| 2b | E-mail de contato da loja, opcional no painel, usado como `Reply-To` |
 | 2c | Webhook do Resend: devolução e reclamação |
 | 3 | Redefinir senha e convite do lojista por e-mail |
 | 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
 
-## Dúvida para o jurídico
+## Dúvidas para o jurídico
 
 O e-mail do comprador, os itens do pedido e o código de rastreio passam pelo Resend, empresa fora do Brasil. Conferir o aviso de privacidade, o contrato de operador e a base para a transferência internacional (LGPD).
+
+**Contato no site (2b):** o comércio eletrônico tem regras sobre o que o site precisa informar (Decreto 7.962/2013: identificação, endereço e contato). Conferir se o e-mail pode seguir opcional e se faltam nome, CNPJ e endereço no rodapé. O código não decide isso.

@@ -41,6 +41,7 @@ export type PermissaoEquipe = (typeof permissoesEquipe)[number];
  * `envios.gerir`: comprar, imprimir e cancelar a etiqueta de envio de um pedido (etapa 5, fatia 8d).
  * Dono e gerente: gasta o saldo da carteira da loja no provedor de frete, mas é rotina da expedição.
  * O operador só vê o envio no detalhe do pedido (`pedidos.ler`).
+ * `loja.editar`: alterar o e-mail de contato público da loja (etapa 6, fatia 2b). Dono e gerente.
  */
 export const permissoesLojista = [
   'loja.ler',
@@ -53,6 +54,7 @@ export const permissoesLojista = [
   'integracoes.gerir',
   'pagamentos.estornar',
   'envios.gerir',
+  'loja.editar',
 ] as const;
 export type PermissaoLojista = (typeof permissoesLojista)[number];
 
@@ -86,6 +88,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'integracoes.gerir',
     'pagamentos.estornar',
     'envios.gerir',
+    'loja.editar',
   ],
   gerente: [
     'loja.ler',
@@ -96,6 +99,7 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
     'aparencia.editar',
     'pedidos.ler',
     'envios.gerir',
+    'loja.editar',
   ],
   operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar', 'pedidos.ler'],
   somente_leitura: ['loja.ler', 'catalogo.ler', 'pedidos.ler'],

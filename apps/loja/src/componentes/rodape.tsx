@@ -1,6 +1,7 @@
 import type { CategoriaVitrine, LojaVitrine } from '@ecommerce/contratos';
 import { classes } from '@ecommerce/ui';
 import Link from 'next/link';
+import { ContatoLoja } from './contato-loja';
 
 interface RodapeProps {
   loja: LojaVitrine;
@@ -17,7 +18,12 @@ export function Rodape({ loja, categorias }: RodapeProps) {
     </p>
   );
   if (modelo !== 'colunas') {
-    return <footer className={classes('rodape', `rodape--${modelo}`)}>{direitos}</footer>;
+    return (
+      <footer className={classes('rodape', `rodape--${modelo}`)}>
+        <ContatoLoja email={loja.emailContato} />
+        {direitos}
+      </footer>
+    );
   }
   const principais = categorias.filter((categoria) => categoria.categoriaPaiId === null);
   return (
@@ -27,6 +33,7 @@ export function Rodape({ loja, categorias }: RodapeProps) {
           <p>
             <strong>{loja.nome}</strong>
           </p>
+          <ContatoLoja email={loja.emailContato} />
           {direitos}
         </div>
         {principais.length > 0 ? (

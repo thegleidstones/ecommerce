@@ -125,6 +125,12 @@ describe('logger', () => {
       config: { RESEND_CHAVE_API: 'oculto-2' },
       para: 'oculto-3',
       mensagem: { para: 'oculto-4', html: 'oculto-5', texto: 'oculto-6', remetente: 'oculto-7' },
+      envio: {
+        responderPara: 'oculto-8',
+        reply_to: ['oculto-9'],
+        emailContato: 'oculto-10',
+        contato: 'oculto-11',
+      },
     });
     expect(JSON.stringify(linhas[0])).not.toContain('oculto-');
   });

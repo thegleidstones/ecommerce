@@ -84,6 +84,7 @@ export class ProvedorEmailResend implements ProvedorEmail {
         body: JSON.stringify({
           from: mensagem.remetente,
           to: [mensagem.para],
+          ...(mensagem.responderPara ? { reply_to: [mensagem.responderPara] } : {}),
           subject: mensagem.assunto,
           html: mensagem.html,
           text: mensagem.texto,

@@ -9,6 +9,8 @@ export interface ConteudoEmail {
 /** O que os modelos recebem. Nada do comprador: nem nome, CPF, telefone ou endereço. */
 export interface DadosEmailPedido {
   lojaNome: string;
+  /** E-mail público da loja; null: ela não informou. */
+  contato: string | null;
   numero: number;
   itens: {
     produtoNome: string;
@@ -56,9 +58,11 @@ export function nomeNoCabecalho(lojaNome: string): string {
 export const remetenteDaLoja = (lojaNome: string, endereco: string) =>
   `"${nomeNoCabecalho(lojaNome)}" <${endereco}>`;
 
-const RODAPE = [
+const rodape = (contato: string | null) => [
   'Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.',
-  'Este e-mail não recebe respostas. Para falar com a loja, use os contatos do site dela.',
+  contato
+    ? `Para falar com a loja, responda a este e-mail ou escreva para ${contato}.`
+    : 'Este e-mail não recebe respostas.',
   'Se você não fez esta compra, ignore esta mensagem.',
 ];
 
@@ -111,6 +115,7 @@ export function montarEmail(
   partes: { assunto: string; titulo: string; blocos: { html: string; texto: string }[] },
 ): ConteudoEmail {
   const loja = umaLinha(dados.lojaNome) || 'Loja';
+  const linhasRodape = rodape(dados.contato);
   const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -128,7 +133,7 @@ export function montarEmail(
 ${partes.blocos.map((bloco) => bloco.html).join('\n')}
 <h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº ${dados.numero}</h2>
 ${tabelaDoPedido(dados)}
-${RODAPE.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b">${escapar(linha)}</p>`).join('\n')}
+${linhasRodape.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">${escapar(linha)}</p>`).join('\n')}
 </td></tr>
 </table>
 </td></tr>
@@ -140,7 +145,7 @@ ${RODAPE.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-height:20p
     partes.titulo,
     ...partes.blocos.map((bloco) => bloco.texto),
     `Pedido nº ${dados.numero}\n${textoDoPedido(dados)}`,
-    RODAPE.join('\n'),
+    linhasRodape.join('\n'),
   ].join('\n\n');
   return { assunto: partes.assunto, html, texto };
 }

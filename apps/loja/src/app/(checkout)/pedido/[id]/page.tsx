@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
+import { ContatoLoja } from '../../../../componentes/contato-loja';
 import { exigirLoja, lerPedido } from '../../../../lib/api-vitrine';
 import { tokenDoCarrinho } from '../../../../lib/carrinho';
 import { entregaDoPedido, estadoPagamento, segundosAteAtualizar } from '../../../../lib/pedido';
@@ -174,6 +175,7 @@ export default async function Pedido({ params }: Props) {
           <strong>{formatarCentavos(pedido.totalCentavos)}</strong>
         </dd>
       </dl>
+      <ContatoLoja email={contexto.loja.emailContato} />
       <p>
         <Link href="/">Voltar à loja</Link>
       </p>

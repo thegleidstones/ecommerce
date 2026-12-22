@@ -412,6 +412,7 @@ fieldset.grupo legend {
 /* ---------------------------------------------------------------- avisos */
 
 .aviso {
+  overflow-wrap: anywhere;
   border-radius: var(--raio);
   padding: var(--espaco-3) var(--espaco-4);
   margin: 0 0 var(--espaco-4);

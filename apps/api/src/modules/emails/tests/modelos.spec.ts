@@ -11,6 +11,7 @@ const PIX = '00020126580014br.gov.bcb.pix<teste>&6304ABCD';
 
 const dados = (extra: Partial<DadosPedidoRecebido> = {}): DadosPedidoRecebido => ({
   lojaNome: 'Loja Aurora',
+  contato: null,
   numero: 42,
   itens: [
     {
@@ -155,6 +156,20 @@ describe('modelos dos e-mails do pedido', () => {
       expect(html).not.toContain('<img');
       expect(html.match(/&lt;img src=x onerror=&quot;/g)).toHaveLength(3);
     }
+  });
+
+  it('rodapé: com contato, dá para responder; sem contato, diz que não recebe respostas', () => {
+    const sem = pedidoPago(dados());
+    const com = pedidoPago(dados({ contato: "d'avila&cia@aurora.exemplo" }));
+    for (const parte of ['html', 'texto'] as const) {
+      expect(sem[parte]).toContain('Este e-mail não recebe respostas.');
+      expect(sem[parte]).not.toContain('falar com a loja');
+      expect(com[parte]).not.toContain('não recebe respostas');
+    }
+    expect(com.texto).toContain(
+      "responda a este e-mail ou escreva para d'avila&cia@aurora.exemplo.",
+    );
+    expect(com.html).toContain('escreva para d&#39;avila&amp;cia@aurora.exemplo.');
   });
 
   it('remetente e assunto: sem quebra de linha, aspas, < > nem caractere invisível', () => {

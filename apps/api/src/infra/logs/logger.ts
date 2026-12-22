@@ -34,6 +34,11 @@ const CAMPOS_CLIENTE = [
   'para',
   'html',
   'texto',
+  // Contato da loja (fatia 2b): pode ser um endereço pessoal.
+  'contato',
+  'responderPara',
+  'reply_to',
+  'emailContato',
 ];
 
 /** Credenciais das integrações das lojas (decisão 0008), decifradas ou não. */

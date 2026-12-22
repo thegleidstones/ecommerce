@@ -80,6 +80,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   envio_etiquetas: { app: ['SELECT', 'INSERT'] },
   // E-mails do pedido (etapa 6, fatia 1): só o app, sem DELETE, UPDATE só de coluna.
   emails_pedido: { app: ['SELECT', 'INSERT'] },
+  // Contato da loja (etapa 6, fatia 2b): só o app, sem DELETE, UPDATE só do e-mail.
+  contato_loja: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -110,6 +112,7 @@ const TABELAS_CATALOGO = [
   'envios',
   'envio_etiquetas',
   'emails_pedido',
+  'contato_loja',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -332,6 +335,7 @@ describe('isolamento: estrutura do banco', () => {
       ],
       envio_etiquetas: ['estado', 'id_externo', 'protocolo', 'rastreio'],
       emails_pedido: ['enviado_em', 'erro_codigo', 'estado', 'id_externo', 'provedor'],
+      contato_loja: ['email'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
       const { rows } = await poolApp.query<{ coluna: string }>(
@@ -909,6 +913,39 @@ describe('isolamento: dados de envio da loja', () => {
     ]) {
       expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(VIOLA_CHECK);
     }
+  });
+});
+
+describe('isolamento: contato da loja', () => {
+  const INSERIR = `insert into contato_loja (tenant_id, email) values ($1, $2)
+    on conflict (tenant_id) do update set email = excluded.email`;
+
+  it('com a loja A, ler e alterar o contato da B afeta zero linhas; gravar na B é rejeitado', async () => {
+    await naLoja(poolApp, B, (c) => c.query(INSERIR, [B, 'contato@brisa.exemplo']));
+    const resultado = await naLoja(poolApp, A, async (c) => ({
+      lida: (await c.query('select 1 from contato_loja where tenant_id = $1', [B])).rowCount,
+      alterada: (await c.query("update contato_loja set email = 'x@y.z' where tenant_id = $1", [B]))
+        .rowCount,
+    }));
+    expect(resultado).toEqual({ lida: 0, alterada: 0 });
+    expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(INSERIR, [B, 'x@y.z'])))).toBe(
+      SEM_PERMISSAO,
+    );
+    for (const sql of [`update contato_loja set tenant_id = '${B}'`, 'delete from contato_loja']) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it.each([
+    '',
+    'sem-arroba',
+    '@x.com',
+    'a b@x.com',
+    'a@x.com\r\nBcc: b@x.com',
+    'a'.repeat(255) + '@x',
+  ])('o banco recusa o e-mail %j', async (email) => {
+    const gravar = naLoja(poolApp, A, (c) => c.query(INSERIR, [A, email]));
+    expect(await codigoDoErro(gravar)).toBe('23514');
   });
 });
 

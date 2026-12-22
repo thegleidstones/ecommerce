@@ -3,7 +3,7 @@ import type { INestApplicationContext } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { Queue } from 'bullmq';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
@@ -86,7 +86,7 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
     await c.query(
       `insert into pedido_itens (tenant_id, pedido_id, variacao_id, produto_nome,
          variacao_descricao, preco_unitario_centavos, quantidade, total_centavos)
-       select $1, $2, id, 'Vestido <midi>', 'Azul / M', 5000, 1, 5000 from variacoes limit 1`,
+       select $1, $2, id, 'Vestido <midi>', 'Azul / M', 5000, 1, 5000 from variacoes order by created_at, id limit 1`,
       [loja, id],
     );
     if (opcoes.cobranca !== false) {
@@ -153,6 +153,15 @@ async function expiradoComRecebido(opcoes: OpcoesPedido = {}) {
   );
   return pedido;
 }
+
+const definirContato = (loja: string, email: string | null) =>
+  naLoja(pool, loja, (c) =>
+    c.query(
+      `insert into contato_loja (tenant_id, email) values ($1, $2)
+       on conflict (tenant_id) do update set email = excluded.email`,
+      [loja, email],
+    ),
+  );
 
 const enviar = (pedidoId: string, tipo: TipoEmailPedido = 'pedido_recebido', loja = A) =>
   executarJobDaLoja(contexto, { tenantId: loja }, null, () => emails.enviar(pedidoId, tipo));
@@ -360,6 +369,56 @@ describe('e-mails do pedido: não repetir', () => {
     expect(resend.chamadas).toHaveLength(2);
     expect(para(pedido.email)).toHaveLength(1);
     expect(await linhas(pedido.id)).toMatchObject([{ estado: 'enviado', erro_codigo: null }]);
+  });
+});
+
+describe('e-mails do pedido: contato da loja', () => {
+  const CONTATO_A = 'contato@aurora.exemplo';
+  const CONTATO_B = 'contato@brisa.exemplo';
+  afterEach(() => definirContato(A, null));
+
+  it('com contato, os cinco tipos saem com reply_to; o da outra loja nunca aparece', async () => {
+    await definirContato(A, CONTATO_A);
+    await definirContato(B, CONTATO_B);
+    const recebido = await criarPedido();
+    const pago = await criarPedido({ status: 'pago' });
+    const expirado = await expiradoComRecebido();
+    const postado = await criarPedido({ status: 'pago' });
+    await criarEnvio(postado.id);
+    const entregue = await criarPedido({ status: 'pago' });
+    await criarEnvio(entregue.id, { estado: 'entregue', etiquetas: ['entregue'] });
+    await enviar(recebido.id, 'pedido_recebido');
+    await enviar(pago.id, 'pedido_pago');
+    await enviar(expirado.id, 'pedido_expirado');
+    await enviar(postado.id, 'pedido_enviado');
+    await enviar(entregue.id, 'pedido_entregue');
+    expect(resend.emails).toHaveLength(tipoEmailPedidoSchema.options.length);
+    for (const e of resend.emails) {
+      expect(e.reply_to, e.subject).toEqual([CONTATO_A]);
+      expect(e.text).toContain(`escreva para ${CONTATO_A}.`);
+      expect(JSON.stringify(e)).not.toContain(CONTATO_B);
+    }
+  });
+
+  it('sem contato (nem com o da outra loja definido), não há reply_to', async () => {
+    await definirContato(B, CONTATO_B);
+    const pedido = await criarPedido();
+    await enviar(pedido.id);
+    const [email] = para(pedido.email);
+    expect(email).not.toHaveProperty('reply_to');
+    expect(email!.text).toContain('Este e-mail não recebe respostas.');
+    expect(JSON.stringify(email)).not.toContain(CONTATO_B);
+  });
+
+  it('contato trocado depois de uma resposta perdida não duplica o e-mail', async () => {
+    const pedido = await criarPedido();
+    resend.perderResposta();
+    await expect(enviar(pedido.id)).rejects.toMatchObject({ repetivel: true });
+    resend.normalizar();
+    await definirContato(A, CONTATO_A);
+    await expect(enviar(pedido.id)).resolves.toBe('enviado');
+    expect(para(pedido.email)).toHaveLength(1);
+    expect(await linhas(pedido.id)).toMatchObject([{ estado: 'enviado', id_externo: null }]);
   });
 });
 
