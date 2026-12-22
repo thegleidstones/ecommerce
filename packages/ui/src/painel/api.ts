@@ -1,4 +1,9 @@
-import { type PendenciaPublicacao, publicacaoRecusadaRespostaSchema } from '@ecommerce/contratos';
+import {
+  acessoAssistidoEncerradoSchema,
+  CABECALHO_ACESSO_ASSISTIDO,
+  type PendenciaPublicacao,
+  publicacaoRecusadaRespostaSchema,
+} from '@ecommerce/contratos';
 import { z } from 'zod';
 
 export type MetodoHttp = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -94,7 +99,11 @@ export interface ConfiguracaoCliente {
   buscar?: typeof fetch;
   /** Id da loja escolhida, para o cabeçalho `x-loja`. Só o painel do lojista usa; o Master, nunca. */
   lerLoja?: () => string | null;
+  /** Id do acesso assistido desta aba (decisão 0011). Só o painel do lojista usa; o Master, nunca. */
+  lerAcessoAssistido?: () => string | null;
   aoNaoAutenticado?: () => void;
+  /** 403 de um acesso assistido que venceu ou foi encerrado. Os outros 403 ficam com a tela. */
+  aoAcessoEncerrado?: () => void;
 }
 
 export interface ClienteApi {
@@ -140,6 +149,8 @@ export function criarClienteApi(config: ConfiguracaoCliente): ClienteApi {
     const cabecalhos: Record<string, string> = { accept: 'application/json' };
     const loja = config.lerLoja?.();
     if (loja) cabecalhos['x-loja'] = loja;
+    const acesso = config.lerAcessoAssistido?.();
+    if (acesso) cabecalhos[CABECALHO_ACESSO_ASSISTIDO] = acesso;
     const temCorpo = opcoes.corpo !== undefined;
     if (temCorpo) cabecalhos['content-type'] = 'application/json';
 
@@ -166,6 +177,9 @@ export function criarClienteApi(config: ConfiguracaoCliente): ClienteApi {
     if (!resposta.ok) {
       const corpo = await lerCorpo(resposta);
       if (resposta.status === 401 && !opcoes.semRedirecionar) config.aoNaoAutenticado?.();
+      if (resposta.status === 403 && acessoAssistidoEncerradoSchema.safeParse(corpo).success) {
+        config.aoAcessoEncerrado?.();
+      }
       throw new ErroApi('http', resposta.status, corpo);
     }
     return resposta;

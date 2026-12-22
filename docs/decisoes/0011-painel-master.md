@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a, 3b, 4 e 5a feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md`, `etapa-7-fatia-3-equipe.md`, `etapa-7-fatia-4-problemas-outbox.md` e `etapa-7-fatia-5a-acesso-assistido-api.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a, 3b, 4 e 5a feitas em 22/12/2026; 5b, telas do acesso, em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md`, `etapa-7-fatia-3-equipe.md`, `etapa-7-fatia-4-problemas-outbox.md`, `etapa-7-fatia-5a-acesso-assistido-api.md` e `etapa-7-fatia-5b-telas-acesso-assistido.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -172,7 +172,6 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 ### Limites da fatia 5a
 
 - **Risco aceito:** uma sessão roubada de suporte ou administrador abre qualquer loja, com os dados dos clientes, e pode trocar o gateway de pagamento, sem confirmação por código. Restam os 30 minutos de inatividade, a auditoria e a restrição de acesso na borda.
-- **O painel do lojista não tem tela de histórico:** hoje ele só existe em `GET /painel/auditoria`. Até a fatia 5b, o lojista não vê o acesso.
 - Escritas que já auditam geram duas linhas no histórico. Um `POST` que só consulta (cotar ou imprimir a etiqueta) também gera a linha de alteração.
 - As linhas trazem a rota e o id do recurso do caminho. Criações e a edição em massa ficam sem os ids: para o preço mudado em massa, vê-se que houve alteração, não em quais variações.
 - Cada requisição da equipe ao painel usa uma conexão do papel `plataforma` (as escritas, duas, uma depois da outra), a mesma reserva do Master. Com muita gente em paralelo, aumentar `DB_POOL_PLATAFORMA_MAX` (padrão 2), dentro da conta de conexões por réplica.
@@ -184,15 +183,34 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 - **Jurídico, sem decisão no código:** base contratual para a equipe ver dados dos clientes e agir no dinheiro da loja, e prazo de guarda destes registros.
 - **Deploy:** migração `0042` e `MASTER_ORIGINS` antes da API.
 
+## Fatia 5b: telas do acesso assistido
+
+**Decidido com o usuário em 22/12/2026:** no acesso assistido, "Conectar" do Melhor Envio continua disponível, com aviso sobre a conta errada.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Abrir o painel | "Acessar painel" no detalhe da loja, com motivo e chamado. A aba abre em branco no clique, sem `opener`, e segue para o painel depois da resposta. Aba bloqueada: erro, sem criar acesso. API com erro: a aba fecha. | Aberta depois da resposta, o navegador a bloquearia. |
+| Endereço | `NEXT_PUBLIC_PAINEL_URL` + `/acesso-assistido#loja=…&acesso=…`, apagado da barra ao abrir. | O fragmento não vai a servidor nem a log. |
+| Entrada | Confere com `GET /painel/acesso-assistido` antes de guardar qualquer coisa. | Um link ruim não altera a aba. |
+| Estado na aba | `painel.acesso` no `sessionStorage`, com acesso e loja juntos. Com ele, `painel.loja`, `?loja=` e a sessão de lojista não valem. | Loja e acesso não se separam. |
+| Chamadas atrasadas | O acesso fica também na memória da página, até ela recarregar. | Sem o cabeçalho, valeriam como a sessão de lojista da mesma pessoa. |
+| Fim | 401, 403 `acesso_assistido_encerrado`, tempo esgotado ou "Encerrar": apaga o estado e recarrega em `/acesso-assistido/fim`, nunca em `/entrar`. A marca `painel.acesso_fim` mantém a aba ali, mesmo com "voltar", até a pessoa escolher "Usar esta aba como lojista". | `/entrar` é o login do lojista. |
+| Tempo | `restanteSegundos`, calculado pelo banco. A faixa conta a partir dele e avisa nos 5 minutos finais. | O relógio do computador pode estar errado. |
+| Telas | Faixa fixa no topo, no lugar de "Trocar loja", "Minha conta" e "Sair". `/conta` só mostra um aviso. | Senha e avisos são de cada pessoa. |
+
+### Limites da fatia 5b
+
+- Abrir um link em nova aba pode não levar o acesso, conforme o navegador: a aba nova pede o login do lojista ou, se a pessoa já tiver sessão de lojista, abre como lojista, sem a faixa.
+- Quando o tempo acaba, o que não foi salvo se perde.
+- Fechar a aba sem "Encerrar" deixa o acesso aberto até vencer ou até a pessoa sair do Master.
+- **Deploy:** API, painel e, por último, o Master, com `NEXT_PUBLIC_PAINEL_URL` no build.
+
 ## Limites
 
+- **Produção (painel do lojista):** desde a fatia 5b ele também opera com a sessão da equipe. Enviar na borda os mesmos cabeçalhos exigidos do Master no item seguinte, exceto a restrição de acesso; o `connect-src` dele inclui também o armazenamento das imagens.
 - **Produção:** publicar o Master só com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
 - **Origens da API (resolvido na fatia 5a):** `MASTER_ORIGINS` vale só para `/master/*`, e `CORS_ORIGINS`, para as outras rotas. A mesma origem nas duas impede a subida. A escolha é pela rota que o Fastify encontrou, não pela URL: `/%6Daster/...` chega à mesma rota. Assim, um XSS no painel, aberto no navegador de alguém da equipe com sessão no Master, não lê as respostas nem escreve nas rotas do Master (um GET ainda chega, sem devolver nada à página). **Deploy:** definir `MASTER_ORIGINS` e tirar a origem do Master de `CORS_ORIGINS` junto com a API nova; sem isso, o Master para.
 - O detalhe não mostra o dono nem se o convite foi usado: a API não devolve isso.
 - A busca não sobrevive a abrir uma loja e voltar, consequência de não ir para a URL.
 - A busca vai para a API na query string de `GET /master/lojas`, contrato da decisão 0002. Desde esta fatia, o log de requisição da API guarda só o caminho, sem a consulta, em todas as rotas. Os logs da borda também não podem guardar a consulta.
 - Os códigos de recuperação se perdem se a resposta da confirmação não chegar (queda de rede) ou se a pessoa fechar a tela depois de aceitar o aviso. O cadastro vale, e ela entra pelo aplicativo; códigos novos saem em "Minha conta" (fatia 3b).
-
-## Próximas fatias
-
-5b. Telas do acesso assistido: botão "Acessar painel" com motivo no Master, painel aberto em outra aba, faixa "Acesso de suporte" com o tempo restante e "Encerrar", e a tela de histórico do lojista.

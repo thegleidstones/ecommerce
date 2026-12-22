@@ -20,7 +20,7 @@ async function clienteComResposta(resposta: () => Response, pathname = '/lojas')
 }
 
 describe('cliente do Master', () => {
-  it('nunca envia x-loja', async () => {
+  it('nunca envia x-loja nem x-acesso-assistido', async () => {
     const { api, buscar } = await clienteComResposta(() => Response.json({}));
     await api.requisitar('/master/lojas', z.object({}));
     await api.executar('/master/lojas/1/ativar', { metodo: 'POST', corpo: {} });
@@ -28,6 +28,7 @@ describe('cliente do Master', () => {
     expect(buscar).toHaveBeenCalledTimes(3);
     for (const [, opcoes] of buscar.mock.calls) {
       expect(new Headers(opcoes.headers).has('x-loja')).toBe(false);
+      expect(new Headers(opcoes.headers).has('x-acesso-assistido')).toBe(false);
       expect(opcoes.credentials).toBe('include');
     }
   });

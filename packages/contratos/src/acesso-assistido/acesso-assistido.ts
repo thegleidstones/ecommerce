@@ -45,6 +45,8 @@ export const acessoAssistidoRespostaSchema = z.object({
       loja: lojaPainelRespostaSchema,
       permissoes: z.array(z.enum(permissoesLojista)),
       expiraEm: z.iso.datetime(),
+      /** Quanto falta, pelo relógio do banco: o do computador da pessoa pode estar errado. */
+      restanteSegundos: z.int().min(0),
     })
     .nullable(),
 });

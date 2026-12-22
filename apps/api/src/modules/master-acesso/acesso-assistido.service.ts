@@ -77,6 +77,7 @@ export class AcessoAssistidoService {
       tx
         .select({
           expiraEm: acessosAssistidos.expiraEm,
+          restanteSegundos: sql<number>`greatest(0, floor(extract(epoch from ${acessosAssistidos.expiraEm} - now())))::int`,
           loja: {
             id: tenants.id,
             nome: tenants.nome,
@@ -95,6 +96,7 @@ export class AcessoAssistidoService {
         loja: linha.loja,
         permissoes: [...PERMISSOES_ACESSO_ASSISTIDO],
         expiraEm: linha.expiraEm.toISOString(),
+        restanteSegundos: linha.restanteSegundos,
       },
     };
   }

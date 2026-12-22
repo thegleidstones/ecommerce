@@ -14,6 +14,7 @@ import { type Path, useFieldArray, useForm } from 'react-hook-form';
 import { Aviso, Carregando } from '../../../componentes/aviso';
 import { BarraSalvar } from '../../../componentes/barra-salvar';
 import { Botao } from '../../../componentes/botao';
+import { lerFim } from '../../../lib/acesso-assistido';
 import { clienteDaLoja, ErroApi, mensagemDeErro } from '../../../lib/api';
 import {
   buscarTema,
@@ -125,7 +126,10 @@ export function Aparencia() {
   // Aviso ao fechar ou recarregar a aba com mudanças não salvas.
   useEffect(() => {
     if (!alterado) return;
-    const avisar = (evento: BeforeUnloadEvent) => evento.preventDefault();
+    // No fim do acesso assistido não há o que salvar: a pergunta só prenderia a pessoa na página.
+    const avisar = (evento: BeforeUnloadEvent) => {
+      if (!lerFim()) evento.preventDefault();
+    };
     window.addEventListener('beforeunload', avisar);
     return () => window.removeEventListener('beforeunload', avisar);
   }, [alterado]);

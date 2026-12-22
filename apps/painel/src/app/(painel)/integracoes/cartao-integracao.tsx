@@ -23,6 +23,7 @@ import {
   type SituacaoIntegracao,
   situacaoIntegracao,
 } from '../../../lib/integracoes';
+import { useSessao } from '../../../lib/sessao';
 import { ROTULO_AMBIENTE_INTEGRACAO, ROTULO_STATUS_CONEXAO } from '../../../lib/textos';
 
 const SELO_SITUACAO: Record<SituacaoIntegracao, { rotulo: string; classe: string }> = {
@@ -484,6 +485,7 @@ function FormularioAutorizacao({
   aoEnviar,
   aoCancelar,
 }: PropsAutorizacao) {
+  const sessao = useSessao();
   const [ambiente, setAmbiente] = useState<AmbienteIntegracao>(
     integracao?.ambiente ?? descricao.ambientes[0] ?? 'sandbox',
   );
@@ -506,6 +508,14 @@ function FormularioAutorizacao({
       {integracao ? (
         <Aviso tipo="alerta">
           Conectar de novo troca a autorização guardada, desativa a integração e exige novo teste.
+        </Aviso>
+      ) : null}
+      {sessao.tipo === 'equipe' ? (
+        <Aviso tipo="alerta" titulo="Confira a conta antes de autorizar.">
+          <p>
+            A autorização vale para a conta do {descricao.nome} aberta neste navegador, e ela
+            precisa ser a do lojista. Com outra conta, os fretes da loja seriam comprados nela.
+          </p>
         </Aviso>
       ) : null}
       <p>

@@ -157,6 +157,44 @@ describe('cliente da API', () => {
   });
 });
 
+describe('acesso assistido', () => {
+  const ENCERRADO = {
+    mensagem: 'O acesso de suporte terminou.',
+    motivo: 'acesso_assistido_encerrado',
+  };
+
+  function comAcesso(corpo: unknown, status: number, acesso: string | null) {
+    const buscar = vi.fn<typeof fetch>(() => Promise.resolve(respostaJson(corpo, status)));
+    const aoAcessoEncerrado = vi.fn();
+    const cliente = criarClienteApi({
+      baseUrl: 'https://api.exemplo.test',
+      buscar,
+      lerAcessoAssistido: () => acesso,
+      aoAcessoEncerrado,
+    });
+    return { cliente, buscar, aoAcessoEncerrado };
+  }
+
+  it('só envia o cabeçalho quando há acesso', async () => {
+    for (const acesso of [LOJA, null]) {
+      const { cliente, buscar } = comAcesso({}, 200, acesso);
+      await cliente.executar('/painel/loja');
+      const { init } = chamada(buscar);
+      expect(new Headers(init.headers).get('x-acesso-assistido')).toBe(acesso);
+    }
+  });
+
+  it('o 403 do acesso encerrado chama o tratamento; um 403 comum, não', async () => {
+    const encerrado = comAcesso(ENCERRADO, 403, LOJA);
+    await expect(encerrado.cliente.executar('/x')).rejects.toMatchObject({ status: 403 });
+    expect(encerrado.aoAcessoEncerrado).toHaveBeenCalledOnce();
+
+    const comum = comAcesso({ statusCode: 403, message: 'Forbidden' }, 403, LOJA);
+    await expect(comum.cliente.executar('/x')).rejects.toMatchObject({ status: 403 });
+    expect(comum.aoAcessoEncerrado).not.toHaveBeenCalled();
+  });
+});
+
 describe('montarConsulta', () => {
   it('ignora valores vazios', () => {
     expect(montarConsulta({ a: undefined, b: null, c: '' })).toBe('');

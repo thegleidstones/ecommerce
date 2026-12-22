@@ -608,3 +608,46 @@ progress {
 .integracao-formulario {
   margin-top: var(--espaco-3);
 }
+
+/* ------------------------------------------------------- acesso assistido */
+
+.faixa-acesso {
+  background: var(--cor-alerta-fundo);
+  border-bottom: 2px solid var(--cor-alerta);
+}
+
+.faixa-acesso-linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--espaco-1) var(--espaco-3);
+  padding: var(--espaco-2) var(--espaco-4);
+  max-width: var(--largura-conteudo);
+  margin: 0 auto;
+}
+
+.faixa-acesso-linha > * {
+  margin: 0;
+}
+
+.faixa-acesso-loja {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.faixa-acesso-pergunta {
+  white-space: normal;
+}
+
+.faixa-acesso-tempo-final {
+  color: var(--cor-perigo);
+  font-weight: 600;
+}
+
+/* A faixa deixa o topo fixo mais alto: o link para uma seção para abaixo dela. */
+body:has(.faixa-acesso) .secao > h2 {
+  scroll-margin-top: 12rem;
+}

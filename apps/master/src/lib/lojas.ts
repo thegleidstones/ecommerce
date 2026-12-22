@@ -15,6 +15,8 @@ export function acoesDaLoja(loja: Pick<LojaResposta, 'status' | 'documentoMascar
     ativar: loja.status === 'pendente' && pode('lojas.ativar'),
     suspender: loja.status === 'ativa' && pode('lojas.suspender'),
     reativar: loja.status === 'suspensa' && pode('lojas.suspender'),
+    // Em qualquer status: a suspensa é a que mais precisa.
+    acessar: pode('lojas.acessar'),
     convidar: pode('lojas.convidar_dono'),
     // O CNPJ já aparece inteiro: consultar de novo só geraria um registro de auditoria à toa.
     verDocumento: loja.documentoMascarado.includes('*') && pode('lojas.documento.ler'),

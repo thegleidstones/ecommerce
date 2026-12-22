@@ -4,15 +4,29 @@ import { useEffect, useRef, useState } from 'react';
 import { Aviso } from '../../../componentes/aviso';
 import { FormularioSenha } from '../../../componentes/formulario-senha';
 import { api } from '../../../lib/api';
-import { useSessao } from '../../../lib/sessao';
+import { type SessaoLojista, useSessao } from '../../../lib/sessao';
 import { SecaoAvisos } from './secao-avisos';
+
+export function Conta() {
+  const sessao = useSessao();
+  if (sessao.tipo === 'lojista') return <ContaLojista sessao={sessao} />;
+  return (
+    <>
+      <div className="cabecalho-pagina">
+        <h1>Minha conta</h1>
+      </div>
+      <Aviso tipo="alerta" titulo="Não disponível no acesso de suporte.">
+        <p>A senha e os avisos por e-mail são de cada pessoa da loja.</p>
+      </Aviso>
+    </>
+  );
+}
 
 /**
  * Minha conta: dados de quem entrou e troca de senha, para todos os papéis (etapa 6, fatia 3b), e os
  * avisos por e-mail, para quem os recebe (fatia 4c).
  */
-export function Conta() {
-  const { usuario, pode } = useSessao();
+function ContaLojista({ sessao: { usuario, pode } }: { sessao: SessaoLojista }) {
   const [trocas, setTrocas] = useState(0);
   const resultado = useRef<HTMLDivElement>(null);
 

@@ -14,13 +14,15 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Confirmacao } from '../../../../componentes/confirmacao';
 import { SeloStatus } from '../../../../componentes/selo-status';
+import { abrirPainelDaLoja } from '../../../../lib/acesso-assistido';
 import { api, mensagemDeErro } from '../../../../lib/api';
 import { acoesDaLoja, formatarDocumento, textoConvite, tipoDoErro } from '../../../../lib/lojas';
 import { useSessao } from '../../../../lib/sessao';
 import { ROTULO_MOTIVO_SUSPENSAO } from '../../../../lib/textos';
 import { z } from '../../../../lib/validacao';
+import { AcessarPainel } from './acessar-painel';
 
-type Acao = 'ativar' | 'suspender' | 'reativar' | 'convite' | 'documento';
+type Acao = 'acessar' | 'ativar' | 'suspender' | 'reativar' | 'convite' | 'documento';
 
 interface Resultado {
   tipo: 'sucesso' | 'alerta' | 'erro';
@@ -209,6 +211,20 @@ function Loja({ id }: { id: string }) {
           <p className="dica">Cada consulta ao documento completo fica registrada.</p>
         ) : null}
       </section>
+
+      {acoes.acessar ? (
+        <AcessarPainel
+          nomeLoja={loja.nome}
+          ocupado={ocupado === 'acessar'}
+          desabilitado={ocupado !== null}
+          aoAcessar={(entrada) =>
+            executar('acessar', async () => {
+              await abrirPainelDaLoja(id, entrada);
+              return 'Painel da loja aberto em outra aba. Ao terminar, use “Encerrar” nela.';
+            })
+          }
+        />
+      ) : null}
 
       {acoes.ativar ? (
         <section className="secao" aria-labelledby="titulo-ativar">

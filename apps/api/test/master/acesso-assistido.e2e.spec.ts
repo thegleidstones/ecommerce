@@ -163,7 +163,10 @@ describe('acesso assistido: uso', () => {
     const como = { cookie: suporte.cookie, loja: loja.id, acesso };
 
     const consulta = await painel('GET', '/acesso-assistido', como);
-    expect(acessoAssistidoRespostaSchema.parse(consulta.json()).acesso).toMatchObject({
+    const { acesso: consultado } = acessoAssistidoRespostaSchema.parse(consulta.json());
+    expect(consultado?.restanteSegundos).toBeGreaterThan(3500);
+    expect(consultado?.restanteSegundos).toBeLessThanOrEqual(3600);
+    expect(consultado).toMatchObject({
       id: acesso,
       loja: { id: loja.id, nome: 'Loja Assistida', status: 'ativa' },
       permissoes: PERMISSOES_ACESSO_ASSISTIDO,
@@ -234,7 +237,10 @@ describe('acesso assistido: uso', () => {
     ).toEqual([{ motivo: 'chamado', chamado: 'SUP-12' }]);
 
     // O dono vê o início, as alterações e o fim, sem a pessoa, o motivo nem o id do acesso.
-    const historico = await painel('GET', '/auditoria', { cookie: loja.cookie, loja: loja.id });
+    const historico = await painel('GET', '/auditoria?porPagina=100', {
+      cookie: loja.cookie,
+      loja: loja.id,
+    });
     const itens = listaAuditoriaRespostaSchema
       .parse(historico.json())
       .itens.filter((i) => i.acao.startsWith('acesso_assistido.'))

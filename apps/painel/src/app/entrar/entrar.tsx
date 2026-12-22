@@ -14,6 +14,7 @@ import { useForm } from 'react-hook-form';
 import { Aviso, Carregando } from '../../componentes/aviso';
 import { Botao } from '../../componentes/botao';
 import { Campo } from '../../componentes/campo';
+import { irParaFim, lerAcesso, lerFim } from '../../lib/acesso-assistido';
 import { api, ErroApi, guardarLojaEscolhida, mensagemDeErro } from '../../lib/api';
 import { guardarDestino, lerDestino, lojaDoLink } from '../../lib/destino';
 import { AVISOS_DE_SENHA } from '../../lib/senha';
@@ -60,6 +61,16 @@ export function Entrar() {
   // Já entrou? Vai direto para a escolha da loja.
   useEffect(() => {
     let ativo = true;
+    // Com um acesso assistido na aba, o login do lojista não se aplica.
+    if (lerAcesso()) {
+      router.replace('/produtos');
+      return;
+    }
+    const fim = lerFim();
+    if (fim) {
+      irParaFim(fim);
+      return;
+    }
     // Quem acabou de criar ou redefinir a senha sempre faz o login: se o "sair" falhou, a sessão
     // aqui pode ser de outra pessoa.
     const aviso = AVISOS_DE_SENHA.get(window.location.search);

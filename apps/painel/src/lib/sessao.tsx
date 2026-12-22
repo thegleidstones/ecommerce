@@ -1,6 +1,9 @@
 'use client';
 
 import {
+  type AcessoAssistidoResposta,
+  acessoAssistidoEncerradoSchema,
+  acessoAssistidoRespostaSchema,
   lojistaPode,
   type PermissaoLojista,
   type SessaoLojistaResposta,
@@ -8,6 +11,7 @@ import {
 } from '@ecommerce/contratos';
 import { Aviso, Botao } from '@ecommerce/ui/painel';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
+import { irParaFim, lerAcesso, lerFim } from './acesso-assistido';
 import {
   api,
   ErroApi,
@@ -22,15 +26,31 @@ import { lojaDoLink } from './destino';
 
 export type LojaDaSessao = SessaoLojistaResposta['lojas'][number];
 
-export interface Sessao {
+type AcessoAberto = NonNullable<AcessoAssistidoResposta['acesso']>;
+
+interface SessaoComum {
+  /** Esconde ações que o papel não pode fazer (a API confere de novo). */
+  pode: (permissao: PermissaoLojista) => boolean;
+}
+
+export interface SessaoLojista extends SessaoComum {
+  tipo: 'lojista';
   usuario: SessaoLojistaResposta['usuario'];
   lojas: SessaoLojistaResposta['lojas'];
   loja: LojaDaSessao;
-  /** Esconde ações que o papel não pode fazer (a API confere de novo). */
-  pode: (permissao: PermissaoLojista) => boolean;
   sair: () => Promise<void>;
   trocarLoja: () => void;
 }
+
+/** Alguém da equipe da plataforma no acesso assistido (decisão 0011): sem usuário nem papel de lojista. */
+export interface SessaoEquipe extends SessaoComum {
+  tipo: 'equipe';
+  loja: AcessoAberto['loja'];
+  /** Fim do acesso no relógio deste computador (ms), contado do que faltava ao receber a resposta. */
+  fimEm: number;
+}
+
+export type Sessao = SessaoLojista | SessaoEquipe;
 
 const ContextoSessao = createContext<Sessao | null>(null);
 
@@ -56,11 +76,19 @@ export async function sair(consulta = ''): Promise<void> {
 type Estado =
   | { tipo: 'carregando' }
   | { tipo: 'erro'; mensagem: string }
-  | { tipo: 'pronta'; dados: SessaoLojistaResposta; loja: LojaDaSessao };
+  | { tipo: 'pronta'; dados: SessaoLojistaResposta; loja: LojaDaSessao }
+  | { tipo: 'equipe'; acesso: AcessoAberto; fimEm: number };
+
+/** O cliente da API já está saindo da página: 401 e, no acesso assistido, o 403 do acesso encerrado. */
+function jaEstaSaindo(erro: unknown): boolean {
+  if (!(erro instanceof ErroApi)) return false;
+  return erro.status === 401 || acessoAssistidoEncerradoSchema.safeParse(erro.corpo).success;
+}
 
 /**
  * Carrega a sessão (cookie da API) e a loja escolhida. Sem sessão, o cliente da API leva a
- * /entrar; sem loja escolhida válida, a própria /entrar mostra a escolha.
+ * /entrar; sem loja escolhida válida, a própria /entrar mostra a escolha. Com um acesso assistido na
+ * aba, vale só ele: nem a sessão de lojista da mesma pessoa, nem o `?loja=` de um link.
  */
 export function ProvedorSessao({
   children,
@@ -73,6 +101,33 @@ export function ProvedorSessao({
 
   useEffect(() => {
     let ativo = true;
+    const aoFalhar = (erro: unknown) => {
+      if (!ativo || jaEstaSaindo(erro)) return;
+      setEstado({ tipo: 'erro', mensagem: mensagemDeErro(erro) });
+    };
+    const desmontar = () => {
+      ativo = false;
+    };
+    if (lerAcesso()) {
+      api
+        .requisitar('/painel/acesso-assistido', acessoAssistidoRespostaSchema)
+        .then(({ acesso }) => {
+          if (!ativo) return;
+          if (!acesso) {
+            irParaFim('invalido');
+            return;
+          }
+          const fimEm = Date.now() + acesso.restanteSegundos * 1000;
+          setEstado({ tipo: 'equipe', acesso, fimEm });
+        })
+        .catch(aoFalhar);
+      return desmontar;
+    }
+    const fim = lerFim();
+    if (fim) {
+      irParaFim(fim);
+      return desmontar;
+    }
     buscarSessao()
       .then((dados) => {
         if (!ativo) return;
@@ -89,15 +144,8 @@ export function ProvedorSessao({
         guardarLojaEscolhida(loja.id);
         setEstado({ tipo: 'pronta', dados, loja });
       })
-      .catch((erro: unknown) => {
-        if (!ativo) return;
-        // 401 já está indo para /entrar.
-        if (erro instanceof ErroApi && erro.status === 401) return;
-        setEstado({ tipo: 'erro', mensagem: mensagemDeErro(erro) });
-      });
-    return () => {
-      ativo = false;
-    };
+      .catch(aoFalhar);
+    return desmontar;
   }, []);
 
   // Voltar do navegador pode restaurar a tela de uma loja com outra já escolhida nesta aba, e o que
@@ -126,6 +174,17 @@ export function ProvedorSessao({
     );
   }
 
+  if (estado.tipo === 'equipe') {
+    const { acesso, fimEm } = estado;
+    const sessao: SessaoEquipe = {
+      tipo: 'equipe',
+      loja: acesso.loja,
+      fimEm,
+      pode: (permissao) => acesso.permissoes.includes(permissao),
+    };
+    return <ContextoSessao.Provider value={sessao}>{children}</ContextoSessao.Provider>;
+  }
+
   const { dados, loja } = estado;
   // A API recusa todas as rotas da loja suspensa: sem isto, cada página abriria com um erro.
   if (loja.status === 'suspensa') {
@@ -142,7 +201,8 @@ export function ProvedorSessao({
       </main>
     );
   }
-  const sessao: Sessao = {
+  const sessao: SessaoLojista = {
+    tipo: 'lojista',
     usuario: dados.usuario,
     lojas: dados.lojas,
     loja,

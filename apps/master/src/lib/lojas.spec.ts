@@ -19,10 +19,10 @@ const CNPJ = '11.222.333/0001-81';
 
 describe('ações por papel', () => {
   it.each([
-    ['administrador', { ativar: true, convidar: true, verDocumento: true }],
-    ['financeiro', { ativar: false, convidar: false, verDocumento: true }],
-    ['suporte', { ativar: false, convidar: false, verDocumento: false }],
-    ['somente_leitura', { ativar: false, convidar: false, verDocumento: false }],
+    ['administrador', { ativar: true, acessar: true, convidar: true, verDocumento: true }],
+    ['financeiro', { ativar: false, acessar: false, convidar: false, verDocumento: true }],
+    ['suporte', { ativar: false, acessar: true, convidar: false, verDocumento: false }],
+    ['somente_leitura', { ativar: false, acessar: false, convidar: false, verDocumento: false }],
   ] as const)('%s', (nome, esperado) => {
     expect(acoesDaLoja({ status: 'pendente', documentoMascarado: CPF }, papel(nome))).toEqual({
       ...esperado,
@@ -44,6 +44,12 @@ describe('ações por papel', () => {
     for (const nome of ['financeiro', 'suporte', 'somente_leitura'] as const) {
       expect(mudancas(nome)).toEqual([]);
     }
+  });
+
+  it.each(['pendente', 'ativa', 'suspensa'] as const)('acessa o painel da loja %s', (status) => {
+    const loja = { status, documentoMascarado: CPF };
+    expect(acoesDaLoja(loja, papel('suporte')).acessar).toBe(true);
+    expect(acoesDaLoja(loja, papel('financeiro')).acessar).toBe(false);
   });
 
   it('só revela documento mascarado', () => {
