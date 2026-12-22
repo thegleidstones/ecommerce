@@ -13,7 +13,7 @@ Base de isolamento entre lojas antes de qualquer domínio: tabelas de lojas, usu
 | RLS | Toda tabela do `public` tem RLS ativo e **forçado**, inclusive as globais. Políticas sempre com `TO <papel>`: políticas sem `TO` valem para todos e se somam com OU às dos outros papéis. | Uma política `TO plataforma USING (true)` somada a uma sem `TO` abriria todas as lojas. |
 | Loja na transação | `set_config('app.tenant_id', $1, true)` dentro de `BEGIN`, por `BancoLoja.transacao` (papel `app`) e `BancoPlataforma.transacaoNaLoja` (papel `plataforma`). Em erro, `ROLLBACK` e a conexão é descartada. | Funciona com pooler; a loja some no fim da transação. |
 | Master na loja | A `plataforma` também filtra por loja nas tabelas de loja (`membros_loja`, `auditoria_loja`, `outbox_eventos`). Só vê todas em `tenants`, nas tabelas da equipe e na `auditoria_plataforma`. | Item 7 da seção 5: o suporte enxerga só a loja escolhida. |
-| Identidade do lojista | `usuarios_lojista` global (e-mail único) + `membros_loja` por loja (com papel). O `app` não acessa `usuarios_lojista`: usa `lojista_por_email` e `lojas_do_usuario` (SECURITY DEFINER, `search_path` fixo). | Um login para várias lojas, sem permitir listar e-mails de todas as lojas nem trocar o e-mail de outro dono. |
+| Identidade do lojista | `usuarios_lojista` global (e-mail único) + `membros_loja` por loja (com papel). O `app` não acessa `usuarios_lojista`: usa `lojista_por_email` e `lojas_do_usuario` (SECURITY DEFINER, `search_path` fixo) e, para os nomes no histórico, `pessoas_da_loja` (etapa 7, fatia 5b), que só enxerga a loja da transação. | Um login para várias lojas, sem permitir listar e-mails de todas as lojas nem trocar o e-mail de outro dono. |
 | Papéis e permissões | Fixos. Equipe: `administrador`, `suporte`, `financeiro`, `somente_leitura`. Lojista: `dono`, `gerente`, `operador`, `somente_leitura`. O mapa papel → permissões fica em `packages/contratos/src/acesso`. | Simples e tipado. Papéis personalizados ficam para depois. |
 | Autenticação | Só a interface `Autenticador` e os guards. Em produção nenhum autenticador reconhece ninguém: toda rota protegida responde 401. Guard global com negação por padrão (rota sem `@Publica`, `@AcessoLojista` ou `@AcessoEquipe` responde 403). O autenticador falso dos testes fica em `apps/api/test/`, fora do build. | Better Auth entra em etapa própria, já com estas tabelas. |
 | Loja do lojista | Cabeçalho `x-loja`, conferido com `lojas_do_usuario` antes de entrar no contexto. | O que o cliente envia nunca é aceito sozinho. |
@@ -33,7 +33,7 @@ Base de isolamento entre lojas antes de qualquer domínio: tabelas de lojas, usu
 ## Rotas
 
 - Master (`@AcessoEquipe`): `POST /master/lojas`, `POST /master/lojas/:id/ativar`, `GET /master/lojas` (busca por nome, subdomínio ou documento), `GET /master/lojas/:id` (CPF sempre mascarado nas respostas), `GET /master/lojas/:id/documento` (`lojas.documento.ler`).
-- Lojista (`@AcessoLojista`, cabeçalho `x-loja`): `GET /painel/loja`, `GET /painel/auditoria`, `GET /painel/auditoria/:id`.
+- Lojista (`@AcessoLojista`, cabeçalho `x-loja`): `GET /painel/loja`, `GET /painel/auditoria` (em páginas, com filtro por `autor`, desde a etapa 7, fatia 5b), `GET /painel/auditoria/:id`.
 
 ## Atualizar um banco local criado na Etapa 0
 

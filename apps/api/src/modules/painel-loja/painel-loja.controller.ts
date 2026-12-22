@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Put } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Put, Query } from '@nestjs/common';
 import {
   type AvisosConta,
   avisosContaSchema,
   type ContatoLoja,
   contatoLojaSchema,
   type ListaAuditoriaResposta,
+  type ListarAuditoriaConsulta,
+  listarAuditoriaConsultaSchema,
   type LojaPainelResposta,
   type RegistroAuditoriaResposta,
 } from '@ecommerce/contratos';
@@ -65,8 +67,10 @@ export class PainelLojaController {
   @Get('auditoria')
   @AcessoLojista('auditoria.ler')
   @Header('Cache-Control', 'no-store')
-  historico(): Promise<ListaAuditoriaResposta> {
-    return this.painel.historico();
+  historico(
+    @Query(new ValidacaoZod(listarAuditoriaConsultaSchema)) consulta: ListarAuditoriaConsulta,
+  ): Promise<ListaAuditoriaResposta> {
+    return this.painel.historico(consulta);
   }
 
   @Get('auditoria/:id')

@@ -486,6 +486,7 @@ describe('isolamento: estrutura do banco', () => {
       'membro_para_aviso:sistema',
       'painel_lojas_do_usuario:login_lojista',
       'pedidos_a_expirar:app',
+      'pessoas_da_loja:app',
       'redefinicao_para_envio:sistema',
       'redefinir_senha_por_link:login_lojista',
       'registrar_auth_lojista:login_lojista',
@@ -1362,6 +1363,45 @@ describe('isolamento: papéis plataforma e sistema', () => {
       c.query('delete from membros_loja where usuario_id = $1', [semSenha]),
     );
     expect(visto).toEqual([]);
+  });
+
+  it('pessoas_da_loja só devolve a loja da transação, e só o app a executa', async () => {
+    const consulta = 'select id, nome from pessoas_da_loja()';
+    const { donoAurora, operadorAurora, donoBrisa } = SEMENTE.lojistas;
+    const ler = async (loja: string | null) =>
+      (
+        await naLoja(poolApp, loja, (c) => c.query<{ id: string; nome: string }>(consulta))
+      ).rows.map((p) => p.id);
+    // Uma pessoa nas duas lojas: aparece em cada uma, sem trazer as colegas da outra.
+    const comum = randomUUID();
+    await poolPlataforma.query(
+      `insert into usuarios_lojista (id, nome, email) values ($1, 'Nas Duas', $2)`,
+      [comum, `${comum}@isolamento.exemplo`],
+    );
+    const vinculo = (loja: string, sql: string, valores: string[]) =>
+      naLoja(poolPlataforma, loja, (c) => c.query(sql, valores));
+    for (const loja of [A, B]) {
+      await vinculo(
+        loja,
+        `insert into membros_loja (tenant_id, usuario_id, papel) values ($1, $2, 'operador')`,
+        [loja, comum],
+      );
+    }
+    try {
+      const [daA, daB] = [await ler(A), await ler(B)];
+      expect(daA).toEqual(expect.arrayContaining([donoAurora.id, operadorAurora.id, comum]));
+      expect(daA).not.toContain(donoBrisa.id);
+      expect(daB).toEqual(expect.arrayContaining([donoBrisa.id, comum]));
+      expect(daB).not.toContain(donoAurora.id);
+      expect(await ler(null)).toEqual([]);
+    } finally {
+      for (const loja of [A, B]) {
+        await vinculo(loja, 'delete from membros_loja where usuario_id = $1', [comum]);
+      }
+    }
+    for (const pool of [poolSistema, poolPlataforma]) {
+      expect(await codigoDoErro(naLoja(pool, A, (c) => c.query(consulta)))).toBe(SEM_PERMISSAO);
+    }
   });
 
   it('sistema lê o outbox de todas as lojas e só altera publicado_em', async () => {

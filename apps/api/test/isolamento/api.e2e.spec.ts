@@ -332,7 +332,7 @@ describe('isolamento: rotas da API', () => {
   it('no histórico, a equipe aparece só como "equipe de suporte", sem id', async () => {
     const resposta = await app.inject({
       method: 'GET',
-      url: '/painel/auditoria',
+      url: '/painel/auditoria?porPagina=100',
       headers: comoLojista(donoA, A),
     });
     expect(resposta.statusCode).toBe(200);

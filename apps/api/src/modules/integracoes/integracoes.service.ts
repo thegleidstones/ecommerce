@@ -9,6 +9,7 @@ import {
   conectarFreteSchema,
   conectarIntegracaoSchema,
   METODOS_PAGAMENTO,
+  type AcaoHistoricoLoja,
   type AlterarMetodosIntegracao,
   type AmbienteIntegracao,
   type CategoriaIntegracao,
@@ -417,7 +418,7 @@ export class IntegracoesService {
   private auditar(
     tx: Transacao,
     tenantId: string,
-    acao: string,
+    acao: AcaoHistoricoLoja,
     linha: Pick<LinhaIntegracao, 'id' | 'categoria' | 'provedor'>,
     extras: Record<string, string | string[]> = {},
   ): Promise<void> {

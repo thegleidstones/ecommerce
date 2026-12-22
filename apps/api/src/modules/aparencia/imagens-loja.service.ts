@@ -8,6 +8,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  type AcaoHistoricoLoja,
   imagensDoTema,
   LIMITE_IMAGENS_APARENCIA,
   type EnvioImagemResposta,
@@ -339,7 +340,11 @@ export class ImagensLojaService {
     return imagem;
   }
 
-  private async auditar(tx: Transacao, acao: string, imagem: LinhaImagemLoja): Promise<void> {
+  private async auditar(
+    tx: Transacao,
+    acao: AcaoHistoricoLoja,
+    imagem: LinhaImagemLoja,
+  ): Promise<void> {
     await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), imagem.tenantId, {
       acao,
       alvo: `imagem_loja:${imagem.id}`,

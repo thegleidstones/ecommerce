@@ -1,3 +1,4 @@
+import type { AcaoHistoricoLoja } from '@ecommerce/contratos';
 import { auditoriaLoja, auditoriaPlataforma } from '../banco/schema/index.js';
 import type { Transacao } from '../banco/transacao.js';
 import type { DadosContexto } from '../contexto/contexto.js';
@@ -116,12 +117,17 @@ export interface RegistroAuditoria {
   dados?: DadosAuditoria;
 }
 
+/** Só ações da lista do contrato: cada uma tem um texto na tela do histórico. */
+export interface RegistroHistoricoLoja extends RegistroAuditoria {
+  acao: AcaoHistoricoLoja;
+}
+
 /** Grava no histórico da loja, na mesma transação da ação (a transação já tem a loja definida). */
 export async function registrarAuditoriaLoja(
   tx: Transacao,
   autor: AutorRegistro,
   tenantId: string,
-  registro: RegistroAuditoria,
+  registro: RegistroHistoricoLoja,
 ): Promise<void> {
   await tx.insert(auditoriaLoja).values({
     tenantId,

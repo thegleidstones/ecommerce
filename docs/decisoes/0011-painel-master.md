@@ -198,12 +198,27 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 | Tempo | `restanteSegundos`, calculado pelo banco. A faixa conta a partir dele e avisa nos 5 minutos finais. | O relógio do computador pode estar errado. |
 | Telas | Faixa fixa no topo, no lugar de "Trocar loja", "Minha conta" e "Sair". `/conta` só mostra um aviso. | Senha e avisos são de cada pessoa. |
 
+### Histórico do lojista
+
+**Decidido com o usuário em 22/12/2026:** histórico completo, em páginas, com filtro por autor; as pessoas da loja aparecem com o nome, e a equipe continua só como "Equipe de suporte".
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Rota | `GET /painel/auditoria` com `pagina`, `porPagina` e `autor`; ordem por `criado_em` e `id`. | Linhas da mesma transação têm a mesma data. |
+| Nomes | `autorNome`, pela função `pessoas_da_loja()` (migração `0043`), `SECURITY DEFINER` e sem parâmetros: usa a loja da transação e devolve só id e nome. Só o papel `app` executa. | O `app` não lê `usuarios_lojista`, e nenhum erro da API consegue pedir outra loja. |
+| Ações | `ACOES_HISTORICO_LOJA` no contrato, exigida por `registrarAuditoriaLoja`. Na resposta, `acao` segue `string`. | Ação nova sem texto na tela vira erro de TypeScript; registros antigos continuam legíveis. |
+| Tela | `/historico`, com `auditoria.ler`. A alteração da equipe mostra a área ("Alteração em Produtos"), nunca a rota. Link só para pedido e produto. Nenhum outro campo de `dados` aparece. | |
+
 ### Limites da fatia 5b
 
 - Abrir um link em nova aba pode não levar o acesso, conforme o navegador: a aba nova pede o login do lojista ou, se a pessoa já tiver sessão de lojista, abre como lojista, sem a faixa.
 - Quando o tempo acaba, o que não foi salvo se perde.
 - Fechar a aba sem "Encerrar" deixa o acesso aberto até vencer ou até a pessoa sair do Master.
-- **Deploy:** API, painel e, por último, o Master, com `NEXT_PUBLIC_PAINEL_URL` no build.
+- Escritas que já auditam aparecem duas vezes no histórico (limite da 5a).
+- Quem saiu da loja aparece como "Pessoa sem acesso à loja hoje".
+- Um registro novo durante a leitura empurra os outros, e um deles pode se repetir na página seguinte.
+- O filtro por autor não tem índice próprio, e o total conta todas as linhas: rever se o histórico de uma loja ficar muito grande.
+- **Deploy:** migração `0043`, API, painel e, por último, o Master, com `NEXT_PUBLIC_PAINEL_URL` no build. A resposta de `GET /painel/auditoria` mudou, mas nenhuma tela a usava.
 
 ## Limites
 

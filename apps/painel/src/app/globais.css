@@ -638,7 +638,9 @@ progress {
   white-space: nowrap;
 }
 
+/* No celular, a pergunta fica numa linha, e os dois botões, na de baixo. */
 .faixa-acesso-pergunta {
+  flex-basis: 20rem;
   white-space: normal;
 }
 

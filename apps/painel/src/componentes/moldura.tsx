@@ -20,6 +20,7 @@ const ITENS_MENU: readonly { href: string; rotulo: string; permissao?: Permissao
   { href: '/aparencia', rotulo: 'Aparência', permissao: 'loja.ler' },
   { href: '/loja', rotulo: 'Dados da loja', permissao: 'loja.editar' },
   { href: '/integracoes', rotulo: 'Integrações', permissao: 'integracoes.gerir' },
+  { href: '/historico', rotulo: 'Histórico', permissao: 'auditoria.ler' },
 ];
 
 /** Loja e ações da pessoa. No acesso assistido, a faixa ocupa este lugar. */
