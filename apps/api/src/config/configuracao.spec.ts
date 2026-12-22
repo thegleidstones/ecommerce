@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SEGREDO_WEBHOOK_FALSO } from '../../test/apoio/resend-falso.js';
 import {
   carregarConfiguracao,
   adaptadoresFalsosPermitidos,
@@ -14,6 +15,15 @@ const CHAVE_SEGREDOS_EXEMPLO = 'v1:ZGVzZW52b2x2aW1lbnRvLXNvbWVudGUtMzItYnl0ZXM='
 const CHAVE_HMAC_EXEMPLO = 'ZGVzZW52b2x2aW1lbnRvLWhtYWMtc29tZW50ZS0zMmI=';
 
 describe('carregarConfiguracao: chaves de exemplo', () => {
+  it('recusa o segredo do webhook do servidor falso (demo:resend) em produção', () => {
+    const carregar = (NODE_ENV: string) =>
+      carregarConfiguracao({ ...BASE, NODE_ENV, RESEND_SEGREDO_WEBHOOK: SEGREDO_WEBHOOK_FALSO });
+    expect(() => carregar('production')).toThrow(
+      /RESEND_SEGREDO_WEBHOOK: chave de exemplo em produção/,
+    );
+    expect(() => carregar('development')).not.toThrow();
+  });
+
   it('recusa as chaves dos exemplos em produção, sem mostrar o valor', () => {
     expect(() =>
       carregarConfiguracao({
@@ -466,6 +476,22 @@ describe('e-mail transacional (etapa 6, fatia 1)', () => {
   it('o remetente é só o endereço, e a URL não termina em barra', () => {
     expect(() => dev({ EMAIL_REMETENTE: 'Loja <a@b.com>' })).toThrow(/EMAIL_REMETENTE/);
     expect(() => dev({ RESEND_URL: 'https://api.resend.com/' })).toThrow(/RESEND_URL/);
+  });
+
+  it('o segredo do webhook é opcional e só aceita whsec_<base64>, sem aparecer no erro', () => {
+    const segredo = `whsec_${Buffer.alloc(24, 'a').toString('base64')}`;
+    expect(dev({ RESEND_SEGREDO_WEBHOOK: '' }).RESEND_SEGREDO_WEBHOOK).toBeUndefined();
+    expect(dev({ RESEND_SEGREDO_WEBHOOK: segredo }).RESEND_SEGREDO_WEBHOOK).toBe(segredo);
+    for (const errado of [segredo.slice(6), 'whsec_', 'whsec_curto', `${segredo} %`]) {
+      let mensagem = '';
+      try {
+        dev({ RESEND_SEGREDO_WEBHOOK: errado });
+      } catch (erro) {
+        mensagem = (erro as Error).message;
+      }
+      expect(mensagem).toContain('RESEND_SEGREDO_WEBHOOK');
+      expect(mensagem).not.toContain(segredo.slice(6));
+    }
   });
 });
 

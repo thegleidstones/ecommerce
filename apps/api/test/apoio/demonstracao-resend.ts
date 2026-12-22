@@ -1,5 +1,11 @@
 import { createInterface } from 'node:readline';
-import { CHAVE_RESEND_FALSA, ResendFalso } from './resend-falso.js';
+import {
+  CHAVE_RESEND_FALSA,
+  montarAviso,
+  ResendFalso,
+  SEGREDO_WEBHOOK_FALSO,
+  type TipoAvisoResend,
+} from './resend-falso.js';
 
 /*
  * Demonstração local dos e-mails (etapa 6, fatia 1): sobe o servidor falso do Resend fora dos testes
@@ -8,12 +14,20 @@ import { CHAVE_RESEND_FALSA, ResendFalso } from './resend-falso.js';
  *   pnpm --filter @ecommerce/api demo:resend
  *
  * Porta: DEMO_RESEND_PORTA (padrão 3997). Comandos no terminal: `falhar STATUS` (ex.: 503),
- * `normal`, `limpar`, `sair`.
+ * `normal`, `limpar`, `sair`. `devolver N`, `reclamar N` e `bloquear N` mandam à API o aviso do
+ * e-mail N da página (fatia 2c). API: DEMO_RESEND_API (padrão http://127.0.0.1:3000).
  */
 
 /** O script fala com quem está no terminal (o lint barra `console`). */
 const escrever = (texto: string) => process.stdout.write(`${texto}\n`);
-const COMANDOS = 'Comandos: falhar STATUS | normal | limpar | sair';
+const COMANDOS =
+  'Comandos: falhar STATUS | normal | limpar | devolver N | reclamar N | bloquear N | sair';
+const API = process.env.DEMO_RESEND_API ?? 'http://127.0.0.1:3000';
+const AVISOS = new Map<string, TipoAvisoResend>([
+  ['devolver', 'email.bounced'],
+  ['reclamar', 'email.complained'],
+  ['bloquear', 'email.suppressed'],
+]);
 
 const escapar = (valor: string) => valor.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -35,12 +49,33 @@ function pagina(caminho: string, falso: ResendFalso): string | null {
 const falso = await ResendFalso.iniciar(Number(process.env.DEMO_RESEND_PORTA ?? 3997), pagina);
 
 escrever(`Resend falso em ${falso.url} (abra no navegador para ver os e-mails)`);
-escrever('Ponha no apps/api/.env (e reinicie o worker):');
+escrever('Ponha no apps/api/.env (e reinicie a API e o worker):');
 escrever('  EMAIL_PROVEDOR=resend');
 escrever('  EMAIL_REMETENTE=pedidos@plataforma.test');
 escrever(`  RESEND_CHAVE_API=${CHAVE_RESEND_FALSA}`);
 escrever(`  RESEND_URL=${falso.url}`);
+escrever(`  RESEND_SEGREDO_WEBHOOK=${SEGREDO_WEBHOOK_FALSO}`);
 escrever(COMANDOS);
+
+/** `numero`: o da lista na página, a partir de 1. */
+async function avisar(tipo: TipoAvisoResend, numero: number): Promise<void> {
+  const email = falso.emails[numero - 1];
+  if (!email) {
+    escrever(`Não há e-mail ${numero}. Recebidos: ${falso.emails.length}`);
+    return;
+  }
+  const { corpo, cabecalhos } = montarAviso(email, tipo);
+  try {
+    const { status } = await fetch(`${API}/webhooks/email/resend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...cabecalhos },
+      body: corpo,
+    });
+    escrever(`${tipo} do e-mail ${numero}: a API respondeu ${status}`);
+  } catch {
+    escrever(`A API não respondeu em ${API}`);
+  }
+}
 
 async function encerrar(): Promise<void> {
   await falso.fechar();
@@ -49,6 +84,7 @@ async function encerrar(): Promise<void> {
 
 createInterface({ input: process.stdin }).on('line', (linha) => {
   const [comando, valor] = linha.trim().split(/\s+/);
+  const aviso = AVISOS.get(comando ?? '');
   if (comando === 'falhar') {
     const status = Math.trunc(Number(valor)) || 503;
     falso.falharCom(status);
@@ -59,6 +95,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   } else if (comando === 'limpar') {
     falso.limpar();
     escrever('E-mails apagados');
+  } else if (aviso) {
+    void avisar(aviso, Number(valor));
   } else if (comando === 'sair') {
     void encerrar();
   } else if (comando) {

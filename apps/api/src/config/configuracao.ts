@@ -186,6 +186,16 @@ export const configuracaoSchema = z.object({
   RESEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(10_000),
   EMAILS_LIGADOS: z.enum(['sim', 'nao']).default('sim'),
   /**
+   * Segredo do webhook do Resend (fatia 2c), só na API. Opcional: sem ele a rota responde 404 e o
+   * painel não mostra devolução nem reclamação.
+   */
+  RESEND_SEGREDO_WEBHOOK: opcionalVazia(
+    z
+      .string()
+      .trim()
+      .regex(/^whsec_[A-Za-z0-9+/]{32,}={0,2}$/, 'use o formato whsec_<base64>'),
+  ),
+  /**
    * Endereço interno da API (rede privada; ex.: http://api:3000 no compose). Só o worker usa, para
    * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker onde os
    * adaptadores falsos valem (validarConfiguracaoDoServico).
@@ -283,11 +293,12 @@ export type Configuracao = z.infer<typeof configuracaoSchema>;
 
 export const CONFIGURACAO = Symbol('CONFIGURACAO');
 
-/** Chaves públicas dos exemplos (.env.example e compose): nunca valem em produção. */
+/** Chaves públicas dos exemplos (.env.example, compose e demo:resend): nunca valem em produção. */
 const CHAVES_DE_EXEMPLO = [
   'v1:ZGVzZW52b2x2aW1lbnRvLXNvbWVudGUtMzItYnl0ZXM=',
   'ZGVzZW52b2x2aW1lbnRvLWhtYWMtc29tZW50ZS0zMmI=',
   'ZGVzZW52b2x2aW1lbnRvLWNoYXZlLXZpdHJpbmUtMzI=',
+  'whsec_c2VncmVkby1kZS10ZXN0ZS1kby13ZWJob29r',
 ];
 
 /** A rota de simulação do pagamento falso pode responder (fora de produção, ou com a liberação). */
@@ -440,7 +451,12 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
           message: 'use https em produção',
         });
       }
-      for (const nome of ['CHAVE_SEGREDOS', 'CHAVE_HMAC', 'CHAVE_VITRINE'] as const) {
+      for (const nome of [
+        'CHAVE_SEGREDOS',
+        'CHAVE_HMAC',
+        'CHAVE_VITRINE',
+        'RESEND_SEGREDO_WEBHOOK',
+      ] as const) {
         if (config[nome] && CHAVES_DE_EXEMPLO.includes(config[nome])) {
           ctx.addIssue({ code: 'custom', path: [nome], message: 'chave de exemplo em produção' });
         }

@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as esperar } from 'node:timers/promises';
@@ -6,9 +7,11 @@ import { setTimeout as esperar } from 'node:timers/promises';
  * Servidor falso do Resend (etapa 6, fatia 1), no formato da documentação oficial: POST /emails com
  * Bearer e Idempotency-Key. A chave só fica guardada quando o envio dá certo; repetir com o mesmo
  * corpo devolve o mesmo id, com outro corpo dá 409, e durante o envio também. Alavancas: status de
- * falha, atraso, corpo cru e resposta perdida depois do envio.
+ * falha, atraso, corpo cru e resposta perdida depois do envio. Os avisos (webhook, fatia 2c) saem de
+ * `montarAviso`, assinados no formato do Svix.
  */
 export const CHAVE_RESEND_FALSA = 're_chave-de-teste-do-e2e';
+export const SEGREDO_WEBHOOK_FALSO = `whsec_${Buffer.from('segredo-de-teste-do-webhook').toString('base64')}`;
 
 export interface EmailRecebido {
   id: string;
@@ -19,6 +22,65 @@ export interface EmailRecebido {
   subject: string;
   html: string;
   text: string;
+  tags: { name: string; value: string }[];
+}
+
+export type TipoAvisoResend = 'email.bounced' | 'email.complained' | 'email.suppressed';
+
+/** O que muda no aviso; `data` é somado ao da documentação. */
+export interface MudancasAviso {
+  data?: Record<string, unknown>;
+  id?: string;
+  segredo?: string;
+  /** Segundos desde 1970. */
+  timestamp?: number;
+}
+
+/** Cabeçalhos do Svix: HMAC-SHA256 de `id.timestamp.corpo`. */
+export function assinarAviso(corpo: string, mudancas: MudancasAviso = {}): Record<string, string> {
+  const {
+    id = `msg_${randomUUID()}`,
+    segredo = SEGREDO_WEBHOOK_FALSO,
+    timestamp = Math.floor(Date.now() / 1000),
+  } = mudancas;
+  const assinatura = createHmac('sha256', Buffer.from(segredo.slice('whsec_'.length), 'base64'))
+    .update(`${id}.${timestamp}.${corpo}`)
+    .digest('base64');
+  return {
+    'svix-id': id,
+    'svix-timestamp': String(timestamp),
+    'svix-signature': `v1,${assinatura}`,
+  };
+}
+
+/** Aviso como o Resend manda: as etiquetas voltam como objeto, e o corpo traz o destinatário. */
+export function montarAviso(
+  email: Pick<EmailRecebido, 'id' | 'from' | 'to' | 'subject' | 'tags'>,
+  tipo: string,
+  mudancas: MudancasAviso = {},
+): { corpo: string; cabecalhos: Record<string, string> } {
+  const agora = new Date().toISOString();
+  const mensagem = `Falhou para ${email.to.join()}`;
+  const corpo = JSON.stringify({
+    type: tipo,
+    created_at: agora,
+    data: {
+      created_at: agora,
+      email_id: email.id,
+      from: email.from,
+      to: email.to,
+      subject: email.subject,
+      tags: Object.fromEntries(email.tags.map(({ name, value }) => [name, value])),
+      ...(tipo === 'email.bounced' && {
+        bounce: { type: 'Permanent', subType: 'General', message: mensagem },
+      }),
+      ...(tipo === 'email.suppressed' && {
+        suppressed: { type: 'OnAccountSuppressionList', message: mensagem },
+      }),
+      ...mudancas.data,
+    },
+  });
+  return { corpo, cabecalhos: assinarAviso(corpo, mudancas) };
 }
 
 export class ResendFalso {

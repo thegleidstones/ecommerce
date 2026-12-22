@@ -88,6 +88,7 @@ export class ProvedorEmailResend implements ProvedorEmail {
           subject: mensagem.assunto,
           html: mensagem.html,
           text: mensagem.texto,
+          tags: Object.entries(mensagem.etiquetas).map(([name, value]) => ({ name, value })),
         }),
         signal: AbortSignal.timeout(this.opcoes.timeoutMs),
         redirect: 'error',

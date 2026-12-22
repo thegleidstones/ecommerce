@@ -39,6 +39,7 @@ const mensagem = (extra: Partial<MensagemEmail> = {}): MensagemEmail => ({
   assunto: 'Assunto',
   html: '<p>Oi</p>',
   texto: 'Oi',
+  etiquetas: { loja: 'loja-1', email: 'email-1' },
   ...extra,
 });
 
@@ -74,6 +75,10 @@ describe('ProvedorEmailResend', () => {
         subject: m.assunto,
         html: m.html,
         text: m.texto,
+        tags: [
+          { name: 'loja', value: 'loja-1' },
+          { name: 'email', value: 'email-1' },
+        ],
       },
     ]);
     expect(resend.chamadas[0]!.userAgent).toBeTruthy();

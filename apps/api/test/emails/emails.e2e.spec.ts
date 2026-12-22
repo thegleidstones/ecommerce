@@ -269,6 +269,11 @@ describe('e-mails do pedido: do evento ao envio', () => {
     // O id da linha é a chave de idempotência, e o do provedor fica gravado.
     const [linha] = await linhas(recebido.id);
     expect(linha).toMatchObject({ id: r!.chave, provedor: 'resend', id_externo: r!.id });
+    // As etiquetas voltam no webhook: só a loja e o id da linha.
+    expect(r!.tags).toEqual([
+      { name: 'loja', value: A },
+      { name: 'email', value: linha!.id },
+    ]);
 
     // Nada do comprador no corpo, e nunca o endereço dele no Redis.
     for (const e of [r!, p!]) {
@@ -369,6 +374,25 @@ describe('e-mails do pedido: não repetir', () => {
     expect(resend.chamadas).toHaveLength(2);
     expect(para(pedido.email)).toHaveLength(1);
     expect(await linhas(pedido.id)).toMatchObject([{ estado: 'enviado', erro_codigo: null }]);
+  });
+});
+
+describe('e-mails do pedido: aviso do provedor (fatia 2c)', () => {
+  it('aviso gravado antes de a linha virar "enviado" não se perde nem trava o envio', async () => {
+    const pedido = await criarPedido();
+    resend.perderResposta();
+    await expect(enviar(pedido.id)).rejects.toMatchObject({ repetivel: true });
+    await executarSql(
+      "update emails_pedido set entrega = 'devolvido', entrega_em = now() where pedido_id = $1",
+      [pedido.id],
+    );
+    resend.normalizar();
+    await expect(enviar(pedido.id)).resolves.toBe('enviado');
+    const { rows } = await executarSql(
+      'select estado, entrega, entrega_em is not null as com_data from emails_pedido where pedido_id = $1',
+      [pedido.id],
+    );
+    expect(rows).toEqual([{ estado: 'enviado', entrega: 'devolvido', com_data: true }]);
   });
 });
 

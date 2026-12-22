@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException, ServiceUnavailableException } fr
 import {
   type CompraEnvioEntrada,
   type EnvioPainel,
+  emailProblemaSchema,
   enderecoEntregaSchema,
   estadoContestacaoSchema,
   estadoEnvioSchema,
@@ -19,10 +20,16 @@ import {
   lojistaPode,
   type OpcaoFrete,
 } from '@ecommerce/contratos';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { LimitesService } from '../../infra/auth/limites.service.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
-import { pagamentos, pedidoItens, pedidos, variacoes } from '../../infra/banco/schema/index.js';
+import {
+  emailsPedido,
+  pagamentos,
+  pedidoItens,
+  pedidos,
+  variacoes,
+} from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { CotacaoFreteService, FreteIndisponivelError } from '../frete/cotacao-frete.service.js';
 import { conflitoEnvio } from '../frete/envios.js';
@@ -268,10 +275,23 @@ export class PedidosPainelService {
         .orderBy(desc(pagamentos.createdAt));
       const envio = await this.envios.doPedido(tx, tenantId, id);
       const pendencia = await this.envios.pendenciaPagamento(tx, tenantId, id);
-      return { pedido, itens, cobrancas, envio, pendencia };
+      // Um e-mail do pedido com problema basta; a reclamação vem antes, depois o aviso mais recente.
+      const [email] = await tx
+        .select({ problema: emailsPedido.entrega })
+        .from(emailsPedido)
+        .where(
+          and(
+            eq(emailsPedido.tenantId, tenantId),
+            eq(emailsPedido.pedidoId, id),
+            isNotNull(emailsPedido.entrega),
+          ),
+        )
+        .orderBy(desc(sql`${emailsPedido.entrega} = 'reclamado'`), desc(emailsPedido.entregaEm))
+        .limit(1);
+      return { pedido, itens, cobrancas, envio, pendencia, emailProblema: email?.problema ?? null };
     });
     if (!detalhe) throw new NotFoundException();
-    const { pedido, itens, cobrancas, envio, pendencia } = detalhe;
+    const { pedido, itens, cobrancas, envio, pendencia, emailProblema } = detalhe;
     const pagamentosPainel = await this.paraPagamentosPainel(tenantId, cobrancas);
     const ator = this.contexto.atual()?.ator;
     const podeGerirEnvio =
@@ -312,6 +332,7 @@ export class PedidosPainelService {
       cliente: {
         nome: pedido.clienteNome,
         email: pedido.clienteEmail,
+        emailProblema: emailProblemaSchema.nullable().parse(emailProblema),
         telefone: pedido.clienteTelefone,
         cpfMascarado: mascararCpf(pedido.clienteCpf),
       },

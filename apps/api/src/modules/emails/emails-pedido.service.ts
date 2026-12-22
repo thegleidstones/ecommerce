@@ -102,6 +102,8 @@ export class EmailsPedidoService {
         remetente: pronto.remetente,
         para: pronto.para,
         responderPara: pronto.responderPara,
+        // Fixas por linha: a repetição manda o mesmo corpo. O webhook acha a linha por elas.
+        etiquetas: { loja: tenantId, email: pronto.emailId },
         ...pronto.conteudo,
       }));
     } catch (erro) {

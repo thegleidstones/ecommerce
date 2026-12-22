@@ -13,6 +13,7 @@ import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterLojasModule } from './modules/master-lojas/master-lojas.module.js';
 import { AparenciaModule } from './modules/aparencia/aparencia.module.js';
 import { CatalogoModule } from './modules/catalogo/catalogo.module.js';
+import { EmailsApiModule } from './modules/emails/emails-api.module.js';
 import { FreteApiModule } from './modules/frete/frete-api.module.js';
 import { IntegracoesApiModule } from './modules/integracoes/integracoes-api.module.js';
 import { PagamentosApiModule } from './modules/pagamentos/pagamentos-api.module.js';
@@ -50,6 +51,7 @@ export class AppModule {
         PagamentosApiModule,
         IntegracoesApiModule,
         FreteApiModule,
+        EmailsApiModule,
       ],
     };
   }

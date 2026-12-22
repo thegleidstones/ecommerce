@@ -138,9 +138,19 @@ export const pagamentoPainelSchema = z.object({
 });
 export type PagamentoPainel = z.infer<typeof pagamentoPainelSchema>;
 
+/**
+ * Aviso do provedor de e-mail sobre o endereço do cliente (etapa 6, fatia 2c; decisão 0010):
+ * `devolvido` (o e-mail voltou), `reclamado` (o cliente o marcou como spam) ou `bloqueado` (o endereço
+ * já estava na lista de bloqueio do provedor, talvez por causa de outra loja).
+ */
+export const emailProblemaSchema = z.enum(['devolvido', 'reclamado', 'bloqueado']);
+export type EmailProblema = z.infer<typeof emailProblemaSchema>;
+
 export const clientePedidoPainelSchema = z.object({
   nome: z.string(),
   email: z.string(),
+  /** O e-mail não chega ao cliente. Com `default`: o painel novo aceita a API antiga. */
+  emailProblema: emailProblemaSchema.nullable().default(null),
   telefone: z.string(),
   /** Formato `***.456.789-**` (mascararCpf). */
   cpfMascarado: z.string().regex(/^(\*\*\*\.\d{3}\.\d{3}-\*\*|\*\*\*)$/),

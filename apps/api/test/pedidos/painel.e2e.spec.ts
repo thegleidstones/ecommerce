@@ -8,6 +8,7 @@ import {
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import {
+  emailsPedido,
   pagamentos,
   pedidoItens,
   pedidos,
@@ -280,6 +281,36 @@ describe('painel: detalhe do pedido', () => {
       expect(resposta.body).not.toContain(proibido);
     }
     expect((await listar('')).body).not.toContain(CPF);
+  });
+
+  it('diz o problema do e-mail do cliente: a reclamação primeiro, depois o aviso mais recente', async () => {
+    const pedidoId = criados[1]!.id;
+    const problema = async () => {
+      const resposta = await app.inject({
+        method: 'GET',
+        url: `/painel/pedidos/${pedidoId}`,
+        headers: comoLojista(membros.somente_leitura, loja),
+      });
+      return pedidoDetalhePainelSchema.parse(resposta.json()).cliente.emailProblema;
+    };
+    const gravar = (tipo: string, entrega: string | null, minutos: number) =>
+      naLojaTx((tx) =>
+        tx.insert(emailsPedido).values({
+          tenantId: loja,
+          pedidoId,
+          tipo,
+          entrega,
+          entregaEm: entrega ? new Date(Date.UTC(2026, 11, 1, 12, minutos)) : null,
+        }),
+      );
+    await gravar('pedido_recebido', null, 0);
+    expect(await problema()).toBeNull();
+    await gravar('pedido_pago', 'devolvido', 5);
+    expect(await problema()).toBe('devolvido');
+    await gravar('pedido_enviado', 'bloqueado', 10);
+    expect(await problema()).toBe('bloqueado');
+    await gravar('pedido_entregue', 'reclamado', 1);
+    expect(await problema()).toBe('reclamado');
   });
 
   it('pedido inexistente responde 404; id inválido, 400', async () => {

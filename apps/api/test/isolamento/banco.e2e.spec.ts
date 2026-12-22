@@ -334,7 +334,15 @@ describe('isolamento: estrutura do banco', () => {
         'solicitado_em',
       ],
       envio_etiquetas: ['estado', 'id_externo', 'protocolo', 'rastreio'],
-      emails_pedido: ['enviado_em', 'erro_codigo', 'estado', 'id_externo', 'provedor'],
+      emails_pedido: [
+        'entrega',
+        'entrega_em',
+        'enviado_em',
+        'erro_codigo',
+        'estado',
+        'id_externo',
+        'provedor',
+      ],
       contato_loja: ['email'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
@@ -1067,8 +1075,14 @@ describe('isolamento: e-mails do pedido entre as lojas A e B (papel app)', () =>
       alterado: (
         await c.query("update emails_pedido set erro_codigo = 'x' where id = $1", [b.email])
       ).rowCount,
+      avisado: (
+        await c.query(
+          "update emails_pedido set entrega = 'devolvido', entrega_em = now() where id = $1",
+          [b.email],
+        )
+      ).rowCount,
     }));
-    expect(lidos).toEqual({ lido: 0, alterado: 0 });
+    expect(lidos).toEqual({ lido: 0, alterado: 0, avisado: 0 });
     const semLoja = await naLoja(poolApp, null, (c) => c.query('select 1 from emails_pedido'));
     expect(semLoja.rowCount).toBe(0);
   });
@@ -1112,6 +1126,9 @@ describe('isolamento: e-mails do pedido entre as lojas A e B (papel app)', () =>
       "estado = 'ignorado'",
       "erro_codigo = 'com espaço'",
       "id_externo = 'a b'",
+      "entrega = 'outro', entrega_em = now()",
+      "entrega = 'devolvido'",
+      'entrega_em = now()',
     ]) {
       expect(
         await executar(`update emails_pedido set ${valores} where pedido_id = $1`),

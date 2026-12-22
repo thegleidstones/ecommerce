@@ -122,7 +122,8 @@ describe('logger', () => {
     const { linhas, logger } = capturar();
     logger.info({
       RESEND_CHAVE_API: 'oculto-1',
-      config: { RESEND_CHAVE_API: 'oculto-2' },
+      config: { RESEND_CHAVE_API: 'oculto-2', RESEND_SEGREDO_WEBHOOK: 'oculto-12' },
+      RESEND_SEGREDO_WEBHOOK: 'oculto-13',
       para: 'oculto-3',
       mensagem: { para: 'oculto-4', html: 'oculto-5', texto: 'oculto-6', remetente: 'oculto-7' },
       envio: {

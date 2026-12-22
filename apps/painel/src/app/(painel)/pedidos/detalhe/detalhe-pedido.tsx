@@ -50,6 +50,7 @@ import {
   formatarTelefone,
 } from '../../../../lib/formatos';
 import {
+  AVISO_EMAIL_PROBLEMA,
   CLASSE_STATUS_PEDIDO,
   ROTULO_METODO_PAGAMENTO,
   ROTULO_STATUS_PAGAMENTO,
@@ -300,9 +301,15 @@ function CartaoPagamento({
 
 function Cliente({ pedido }: { pedido: PedidoDetalhePainel }) {
   const { cliente, enderecoEntrega: e } = pedido;
+  const avisoEmail = cliente.emailProblema ? AVISO_EMAIL_PROBLEMA[cliente.emailProblema] : null;
   return (
     <section className="secao" aria-labelledby="secao-cliente">
       <h2 id="secao-cliente">Cliente e entrega</h2>
+      {avisoEmail ? (
+        <Aviso tipo="alerta" titulo={avisoEmail.titulo}>
+          <p>{avisoEmail.texto}</p>
+        </Aviso>
+      ) : null}
       <div className="cartao">
         <dl style={{ marginTop: 0 }}>
           <dt>Nome</dt>

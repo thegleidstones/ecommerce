@@ -16,6 +16,8 @@ export interface MensagemEmail {
   assunto: string;
   html: string;
   texto: string;
+  /** Voltam no aviso de devolução ou reclamação (webhook). Só ids: letras, números, `_` e `-`. */
+  etiquetas: Record<string, string>;
 }
 
 /** Provedor de e-mail da plataforma (não da loja). Trocar de provedor é escrever outro adaptador. */

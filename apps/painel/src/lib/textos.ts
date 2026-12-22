@@ -1,6 +1,7 @@
 import type {
   AmbienteIntegracao,
   CoresTema,
+  EmailProblema,
   FonteTema,
   MODELOS_CABECALHO,
   MODELOS_RODAPE,
@@ -125,6 +126,23 @@ export const ROTULO_STATUS_PAGAMENTO: Record<StatusPagamento, string> = {
   recusado: 'Recusado',
   cancelado: 'Cancelado',
   estornado: 'Estornado',
+};
+
+/** Aviso do provedor sobre o e-mail do cliente (etapa 6, fatia 2c). */
+export const AVISO_EMAIL_PROBLEMA: Record<EmailProblema, { titulo: string; texto: string }> = {
+  devolvido: {
+    titulo: 'O e-mail do cliente voltou.',
+    texto: 'O endereço pode estar errado. Fale com o cliente pelo telefone.',
+  },
+  reclamado: {
+    titulo: 'O cliente marcou nosso e-mail como spam.',
+    texto: 'Ele não recebe mais os avisos do pedido. Fale com o cliente pelo telefone.',
+  },
+  // Sem a causa: o bloqueio pode ter vindo de outra loja.
+  bloqueado: {
+    titulo: 'Este endereço não recebe nossos e-mails.',
+    texto: 'Os avisos do pedido não chegam ao cliente. Fale com ele pelo telefone.',
+  },
 };
 
 export const ROTULO_FONTE_TEMA: Record<FonteTema, string> = {

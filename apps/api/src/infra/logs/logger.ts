@@ -128,6 +128,8 @@ export function criarLogger(
         '*.TURNSTILE_CHAVE_SECRETA',
         'RESEND_CHAVE_API',
         '*.RESEND_CHAVE_API',
+        'RESEND_SEGREDO_WEBHOOK',
+        '*.RESEND_SEGREDO_WEBHOOK',
         // Opções do adaptador e corpo do siteverify (chave secreta e token).
         ...['chaveSecreta', 'secret', 'response'].flatMap((campo) => [campo, `*.${campo}`]),
         // Cabeçalhos do envio de imagem. A URL assinada (campo `url`, nome genérico demais para

@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a e 2b em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md` e `etapa-6-fatia-2b-contato-loja.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b e 2c em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md` e `etapa-6-fatia-2c-webhook-resend.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -53,8 +53,30 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Sem contato | Sem `Reply-To`; o e-mail diz só que não recebe respostas, e o site não mostra nada. | O texto antigo mandava usar "os contatos do site", que não existiam. |
 | Evento, auditoria e log | Nunca levam o endereço. A auditoria diz `definido`, `alterado` ou `removido`. | Pode ser um e-mail pessoal. |
 
+## Fatia 2c: devolução e reclamação
+
+**Decidido com o usuário em 22/12/2026.** O Resend avisa por webhook quando o e-mail volta ou é marcado como spam, e o detalhe do pedido sugere o telefone.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Achar o e-mail | O envio leva duas etiquetas (`tags`): a loja e o id em `emails_pedido`. O aviso só vale se a linha existe na loja (RLS) e o `id_externo` é o mesmo ou nulo. | O webhook é um por conta, sem loja no caminho. Mesmo desenho do Melhor Envio. |
+| Assinatura | Formato do Svix, com `node:crypto`, antes de tudo. Tolerância de 5 min. Inválida: 401, e 429 depois de 30 por IP em 15 min. | Poucas linhas, sem dependência nova. |
+| Sem o segredo | `RESEND_SEGREDO_WEBHOOK` é opcional e só da API; sem ele, 404. | A API sobe sem conta no Resend. |
+| Devolução (`email.bounced`) | `devolvido`. `Transient` e `Temporary` são ignorados. Com `Suppressed` ou `OnAccountSuppressionList`, `bloqueado`. | A passageira ainda pode ser entregue. A suprimida nem foi tentada. |
+| Reclamação (`email.complained`) | `reclamado`. Nenhum aviso posterior a troca. | É o aviso mais grave. |
+| Supressão (`email.suppressed`) | `bloqueado`. A tela não diz a causa. | O bloqueio pode ter vindo de outra loja. |
+| Onde fica | `entrega` e `entrega_em` em `emails_pedido` (migração `0032_emails_devolucao`), na transação que grava `webhooks_recebidos`, sem repetir pelo `svix-id`. | `estado` continua dizendo só o que houve no envio. |
+| Dado pessoal | Do aviso são lidos só o tipo, os ids e o tipo da devolução. Destinatário, assunto e mensagem nunca vão ao banco nem ao log. | |
+| No painel | `cliente.emailProblema` no detalhe do pedido: `reclamado` primeiro, depois o aviso mais recente. | |
+| Bloqueio nosso | Nenhum: os e-mails seguintes do pedido continuam sendo pedidos ao Resend. | Ele já suprime o endereço. |
+
+**Exceção registrada** à regra "confirma o estado real na API do provedor": o aviso é gravado sem consulta. Ele só informa o lojista, não muda o pedido, e a chave de API é só de envio e fica no worker.
+
 ## Consequências e limites conhecidos
 
+- **Bloqueio vale para a conta toda (2c):** depois de uma devolução definitiva ou reclamação, o Resend não entrega mais àquele endereço em nenhuma loja da plataforma. Só se desfaz no painel do Resend.
+- **E-mails anteriores à 2c:** saíram sem etiqueta, e o aviso deles é ignorado.
+- **Deploy da 2c:** migração, depois API e worker. O job que já tinha tentado enviar e repete com o worker novo muda o corpo (ganha as etiquetas): se o primeiro envio deu certo, o Resend responde 409 `invalid_idempotent_request`, tratado como enviado.
 - **Contato não confirmado (2b):** um erro de digitação manda as respostas do comprador, com os dados do pedido citados, para outra pessoa. O painel mostra o endereço salvo; confirmar por e-mail depende da fatia 3.
 - **Resposta chega ao lojista (2b):** um golpe com o nosso domínio passa a ter canal de volta. Reforça a condição, abaixo, para liberar o autocadastro de lojas.
 - **Contato que o Resend recuse (2b):** os e-mails daquela loja virariam `falhou` (422). O formato conferido no contrato torna isso improvável.
@@ -72,13 +94,12 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 - **`EMAILS_LIGADOS=nao`:** a fila acumula. Ao religar, o que passou do prazo é ignorado.
 - **Teto só por loja e sem os pontos do Gmail:** `v.itima@gmail.com` conta como outro endereço, e cada loja tem o seu teto. Antes de abrir para muitas lojas, somar um teto global por destinatário (HMAC no Redis).
 - **Texto do lojista sai com o nosso domínio:** uma loja ou produto com nome enganoso ("Banco X", "acesse golpe.com") sairia autenticado. Condição para liberar o autocadastro de lojas: revisar o nome da loja ou assinar "Loja X via Plataforma", e neutralizar endereços nos nomes.
-- **Entrega não confirmada:** `enviado` quer dizer aceito pelo Resend. Devolução e reclamação dependem do webhook (fatia 2c).
+- **Entrega não confirmada:** `enviado` quer dizer aceito pelo Resend. Devolução e reclamação chegam pelo webhook (2c), se ele estiver cadastrado; a entrega em si não é registrada.
 
 ## Próximas fatias
 
 | Fatia | Conteúdo |
 |---|---|
-| 2c | Webhook do Resend: devolução e reclamação |
 | 3 | Redefinir senha e convite do lojista por e-mail |
 | 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
 

@@ -225,6 +225,13 @@
       "when": 1797910349778,
       "tag": "0031_contato_loja",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797912434816,
+      "tag": "0032_emails_devolucao",
+      "breakpoints": true
     }
   ]
 }

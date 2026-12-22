@@ -63,6 +63,8 @@ x-ambiente-so-api: &ambiente-so-api
   # Desafio anti-robô do checkout: só a API confere (o worker não recebe o segredo).
   TURNSTILE_CHAVE_SITE: ${TURNSTILE_CHAVE_SITE:-}
   TURNSTILE_CHAVE_SECRETA: ${TURNSTILE_CHAVE_SECRETA:-}
+  # Webhook do Resend (docs/integracoes/resend.md): só a API confere. Sem ele, a rota responde 404.
+  RESEND_SEGREDO_WEBHOOK: ${RESEND_SEGREDO_WEBHOOK:-}
   # Obrigatórias (a API recusa as chaves de exemplo com NODE_ENV=production). Defina em infra/.env:
   #   node -e "console.log('v1:' + require('node:crypto').randomBytes(32).toString('base64'))"
   CHAVE_SEGREDOS: ${CHAVE_SEGREDOS:?defina CHAVE_SEGREDOS em infra/.env}

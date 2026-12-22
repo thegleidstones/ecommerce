@@ -16,7 +16,7 @@ import { tenants } from './tenants.js';
 /**
  * E-mails do pedido ao comprador (etapa 6, fatia 1; decisão 0010). Uma linha por pedido e tipo: o id
  * dela é a chave de idempotência no provedor. O destinatário nunca é gravado aqui (relido do pedido).
- * Só o papel app, com RLS forçado; sem DELETE; UPDATE só por coluna (migração 0029).
+ * Só o papel app, com RLS forçado; sem DELETE; UPDATE só por coluna (migrações 0029 e 0032).
  */
 export const emailsPedido = pgTable(
   'emails_pedido',
@@ -35,6 +35,10 @@ export const emailsPedido = pgTable(
     /** Motivo do `ignorado` ou código normalizado da última falha (nunca texto do provedor). */
     erroCodigo: text('erro_codigo'),
     enviadoEm: timestamp('enviado_em', { withTimezone: true, mode: 'date' }),
+    /** Problema avisado pelo provedor depois do envio (fatia 2c); nulo: nenhum aviso. */
+    entrega: text('entrega'),
+    /** Quando o aviso chegou. */
+    entregaEm: timestamp('entrega_em', { withTimezone: true, mode: 'date' }),
     ...marcasDeTempo,
   },
   (t) => [
@@ -68,5 +72,10 @@ export const emailsPedido = pgTable(
       'emails_pedido_externo',
       sql`${t.idExterno} is null or ${t.idExterno} ~ '^[A-Za-z0-9_-]{1,128}$'`,
     ),
+    check(
+      'emails_pedido_entrega_valida',
+      sql`${t.entrega} in ('devolvido', 'reclamado', 'bloqueado')`,
+    ),
+    check('emails_pedido_entrega_coerente', sql`(${t.entrega} is null) = (${t.entregaEm} is null)`),
   ],
 );

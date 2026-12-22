@@ -70,6 +70,16 @@ describe('clientePedidoPainelSchema', () => {
     expect(schema.safeParse({ ...cliente, cpfMascarado: '12345678909' }).success).toBe(false);
     expect(schema.safeParse({ ...cliente, cpfMascarado: '123.456.789-09' }).success).toBe(false);
   });
+
+  it('o problema do e-mail é opcional (API antiga) e só aceita os três valores', () => {
+    const cliente = { nome: 'Ana', email: 'a@b.c', telefone: '11987654321', cpfMascarado: '***' };
+    const schema = pedidoDetalhePainelSchema.shape.cliente;
+    expect(schema.parse(cliente).emailProblema).toBeNull();
+    for (const emailProblema of ['devolvido', 'reclamado', 'bloqueado', null]) {
+      expect(schema.parse({ ...cliente, emailProblema }).emailProblema).toBe(emailProblema);
+    }
+    expect(schema.safeParse({ ...cliente, emailProblema: 'outro' }).success).toBe(false);
+  });
 });
 
 describe('estorno de divergentes', () => {
