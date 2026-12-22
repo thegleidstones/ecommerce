@@ -21,3 +21,7 @@ Thumbs.db
 
 # Claude Code: configuração local
 .claude/settings.local.json
+
+# Saídas do graphify (grafo de conhecimento local)
+graphify-out/
+apps/graphify-out/
