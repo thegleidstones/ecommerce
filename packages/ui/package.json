@@ -35,16 +35,21 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
+    "@hookform/resolvers": "^7.0.0",
     "react": "^19.0.0",
     "react-hook-form": "^7.0.0"
   },
   "peerDependenciesMeta": {
+    "@hookform/resolvers": {
+      "optional": true
+    },
     "react-hook-form": {
       "optional": true
     }
   },
   "devDependencies": {
     "@ecommerce/config": "workspace:*",
+    "@hookform/resolvers": "7.0.19",
     "@types/react": "19.3.4",
     "eslint": "10.17.0",
     "react": "19.3.1",

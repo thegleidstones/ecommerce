@@ -11,6 +11,7 @@ import { ROTULO_PAPEL } from '../lib/textos';
 
 const ITENS_MENU: readonly { href: string; rotulo: string; permissao: PermissaoEquipe }[] = [
   { href: '/lojas', rotulo: 'Lojas', permissao: 'lojas.ler' },
+  { href: '/equipe', rotulo: 'Equipe', permissao: 'equipe.gerir' },
 ];
 
 function Topo({ aoFalharSaida }: { aoFalharSaida: (mensagem: string | null) => void }) {
@@ -36,6 +37,13 @@ function Topo({ aoFalharSaida }: { aoFalharSaida: (mensagem: string | null) => v
           Master · {usuario.nome} <span className="etiqueta">{ROTULO_PAPEL[usuario.papel]}</span>
         </p>
         <div className="topo-acoes">
+          <Link
+            href="/conta"
+            className="botao botao-discreto"
+            aria-current={caminho === '/conta' ? 'page' : undefined}
+          >
+            Minha conta
+          </Link>
           <Botao variante="discreto" ocupado={saindo} onClick={() => void aoSair()}>
             Sair
           </Botao>

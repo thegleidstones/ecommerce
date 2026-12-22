@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { criarSenhaNovaSchema, lerTokenDoLink } from './senha';
+import { criarSenhaNovaSchema, lerTokenDoLink } from './senha.js';
 
 describe('senha nova', () => {
   const senha = 'blusa-de-linho-azul';

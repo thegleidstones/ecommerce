@@ -88,6 +88,29 @@ export function depoisDoErro(
   return { etapa: recomecar ? { tipo: 'senha' } : etapa, mensagem };
 }
 
+export const DICA_CODIGO =
+  'Os 6 dígitos do aplicativo autenticador. O código que você usou para entrar não vale de novo.';
+
+/**
+ * Mensagem do código recusado numa confirmação (400 no campo `codigo`), ou null se o erro é outro. A
+ * API não diz se o código está errado ou repetido, e quem acabou de entrar tende a repetir o mesmo.
+ */
+export function problemaDoCodigo(erro: unknown): string | null {
+  if (!(erro instanceof ErroApi) || erro.status !== 400) return null;
+  const problema = erro.problemas.find(({ campo }) => campo === 'codigo');
+  if (!problema) return null;
+  return problema.mensagem === CODIGO_INCORRETO
+    ? 'Código incorreto ou já usado. Cada código vale uma vez, inclusive o da entrada: espere o aplicativo mostrar o próximo.'
+    : problema.mensagem;
+}
+
+/** Vai na URL de /entrar depois de definir a senha pelo link, para mostrar o aviso. */
+export const CONSULTA_SENHA_DEFINIDA = '?senha=definida';
+
+export const AVISOS_DE_SENHA: ReadonlyMap<string, string> = new Map([
+  [CONSULTA_SENHA_DEFINIDA, 'Senha definida. Entre com o seu e-mail e a senha nova.'],
+]);
+
 /** Segredo em grupos de 4, para digitar no aplicativo. */
 export function agruparSegredo(segredo: string): string {
   return segredo.match(/.{1,4}/g)?.join(' ') ?? '';

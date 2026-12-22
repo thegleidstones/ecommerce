@@ -17,6 +17,7 @@ interface PropsConfirmacao {
   desabilitado: boolean;
   /** Devolve false para continuar na confirmação (ex.: falta preencher um campo). */
   aoConfirmar: () => Promise<boolean>;
+  aoVoltar?: () => void;
 }
 
 /**
@@ -33,6 +34,7 @@ export function Confirmacao({
   ocupado,
   desabilitado,
   aoConfirmar,
+  aoVoltar,
 }: PropsConfirmacao) {
   const [confirmando, setConfirmando] = useState(false);
   const textoPergunta = useRef<HTMLParagraphElement>(null);
@@ -59,34 +61,35 @@ export function Confirmacao({
     );
   }
   return (
-    <div className="pilha">
+    <form
+      className="pilha"
+      noValidate
+      onSubmit={(evento) => {
+        evento.preventDefault();
+        void aoConfirmar().then((concluida) => {
+          if (concluida) setConfirmando(false);
+        });
+      }}
+    >
       <p ref={textoPergunta} tabIndex={-1}>
         {pergunta}
       </p>
       {children}
       <div className="linha">
-        <Botao
-          variante={variante}
-          ocupado={ocupado}
-          disabled={desabilitado}
-          onClick={() =>
-            void aoConfirmar().then((concluida) => {
-              if (concluida) setConfirmando(false);
-            })
-          }
-        >
+        <Botao type="submit" variante={variante} ocupado={ocupado} disabled={desabilitado}>
           {rotuloConfirmar}
         </Botao>
         <Botao
           disabled={desabilitado}
           onClick={() => {
             voltou.current = true;
+            aoVoltar?.();
             setConfirmando(false);
           }}
         >
           Voltar
         </Botao>
       </div>
-    </div>
+    </form>
   );
 }

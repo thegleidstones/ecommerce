@@ -9,12 +9,14 @@ import { Aviso, Botao, Campo, Carregando } from '@ecommerce/ui/painel';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { CodigosRecuperacao } from '../../componentes/codigos-recuperacao';
+import { TituloEtapa } from '../../componentes/titulo-etapa';
 import { api } from '../../lib/api';
 import {
   agruparSegredo,
+  AVISOS_DE_SENHA,
   confirmarCadastro,
   depoisDoErro,
   enviarSegundoFator,
@@ -22,7 +24,7 @@ import {
   type EtapaTela,
   type ModoCodigo,
 } from '../../lib/entrada';
-import { buscarSessao, useRecarregarAoRestaurar } from '../../lib/sessao';
+import { buscarSessao, useEsquecerAoSair, useRecarregarAoRestaurar } from '../../lib/sessao';
 import { FormularioCodigo } from './formulario-codigo';
 import '../../lib/validacao';
 
@@ -31,21 +33,22 @@ export function Entrar() {
   const router = useRouter();
   const [etapa, setEtapa] = useState<EtapaTela>({ tipo: 'verificando' });
   const [erro, setErro] = useState<string | null>(null);
+  const [avisoSenha, setAvisoSenha] = useState<string | null>(null);
   useRecarregarAoRestaurar();
-
-  // Ao sair da página, o segredo e os códigos não ficam na cópia que o "voltar" restaura. Isso também
-  // tira o aviso de `beforeunload`, que poderia barrar a recarga.
-  useEffect(() => {
-    const aoSairDaPagina = (evento: PageTransitionEvent) => {
-      if (evento.persisted) flushSync(() => setEtapa({ tipo: 'verificando' }));
-    };
-    window.addEventListener('pagehide', aoSairDaPagina);
-    return () => window.removeEventListener('pagehide', aoSairDaPagina);
-  }, []);
+  // O segredo e os códigos não ficam na cópia que o "voltar" restaura.
+  useEsquecerAoSair(() => setEtapa({ tipo: 'verificando' }));
 
   // Já entrou? Vai direto para as lojas.
   useEffect(() => {
     let ativo = true;
+    // Quem acabou de definir a senha sempre faz o login: se o "sair" falhou, a sessão aqui pode ser
+    // de outra pessoa.
+    const aviso = AVISOS_DE_SENHA.get(window.location.search);
+    if (aviso) {
+      setAvisoSenha(aviso);
+      setEtapa({ tipo: 'senha' });
+      return;
+    }
     buscarSessao(true)
       .then(() => {
         if (ativo) setEtapa({ tipo: 'concluida' });
@@ -84,6 +87,7 @@ export function Entrar() {
     return (
       <CodigosRecuperacao
         codigos={etapa.codigos}
+        rotuloSeguir="Ir para as lojas"
         aoSeguir={() => setEtapa({ tipo: 'concluida' })}
       />
     );
@@ -92,6 +96,9 @@ export function Entrar() {
   return (
     <>
       {erro ? <Aviso tipo="erro">{erro}</Aviso> : null}
+      {avisoSenha && !erro && etapa.tipo === 'senha' ? (
+        <Aviso tipo="sucesso">{avisoSenha}</Aviso>
+      ) : null}
       {etapa.tipo === 'senha' ? (
         <FormularioSenha aoEnviar={(entrada) => tentar(() => enviarSenha(api, entrada))} />
       ) : null}
@@ -109,17 +116,6 @@ export function Entrar() {
         />
       ) : null}
     </>
-  );
-}
-
-/** Título que recebe o foco quando a etapa aparece: quem usa leitor de tela percebe a troca. */
-function TituloEtapa({ children }: { children: ReactNode }) {
-  const titulo = useRef<HTMLHeadingElement>(null);
-  useEffect(() => titulo.current?.focus(), []);
-  return (
-    <h2 ref={titulo} tabIndex={-1}>
-      {children}
-    </h2>
   );
 }
 
@@ -214,44 +210,6 @@ function CadastroSegundoFator({
       <FormularioCodigo modo="aplicativo" rotuloBotao="Cadastrar" aoEnviar={aoEnviar} />
       <Botao variante="discreto" onClick={aoRecomecar}>
         Entrar com outro e-mail
-      </Botao>
-    </section>
-  );
-}
-
-function CodigosRecuperacao({ codigos, aoSeguir }: { codigos: string[]; aoSeguir: () => void }) {
-  const [guardou, setGuardou] = useState(false);
-
-  // A API não mostra os códigos de novo: fechar ou recarregar antes de guardar pede confirmação.
-  useEffect(() => {
-    if (guardou) return;
-    const aoFechar = (evento: BeforeUnloadEvent) => evento.preventDefault();
-    window.addEventListener('beforeunload', aoFechar);
-    return () => window.removeEventListener('beforeunload', aoFechar);
-  }, [guardou]);
-
-  return (
-    <section className="pilha">
-      <TituloEtapa>Guarde os códigos de recuperação</TituloEtapa>
-      <p>
-        Sem o celular, só um destes códigos deixa você entrar. Cada um vale uma vez, e eles{' '}
-        <strong>não aparecem de novo</strong>. Guarde em um gerenciador de senhas ou em papel.
-      </p>
-      <ul className="codigos" aria-label="Códigos de recuperação">
-        {codigos.map((codigo) => (
-          <li key={codigo}>{codigo}</li>
-        ))}
-      </ul>
-      <label className="caixa">
-        <input
-          type="checkbox"
-          checked={guardou}
-          onChange={(evento) => setGuardou(evento.target.checked)}
-        />
-        Guardei os códigos
-      </label>
-      <Botao variante="primario" disabled={!guardou} onClick={aoSeguir}>
-        Ir para as lojas
       </Botao>
     </section>
   );

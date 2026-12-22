@@ -9,6 +9,7 @@ import {
   enviarSenha,
   type EtapaTela,
   FORMULARIO_CODIGO,
+  problemaDoCodigo,
 } from './entrada';
 
 const CREDENCIAIS = { email: 'ana@equipe.teste', senha: 'qualquer' };
@@ -88,6 +89,30 @@ describe('depois de um erro', () => {
       etapa: { tipo: 'senha' },
       mensagem: erro.message,
     });
+  });
+});
+
+describe('código recusado numa confirmação', () => {
+  const recusado = (status: number, campo: string, mensagem: string) =>
+    new ErroApi('http', status, { mensagem: 'Dados inválidos.', problemas: [{ campo, mensagem }] });
+
+  it('explica que o código já usado não vale de novo', () => {
+    const texto = problemaDoCodigo(recusado(400, 'codigo', 'Código incorreto.'));
+    expect(texto).toContain('já usado');
+    expect(texto).toContain('próximo');
+  });
+
+  it('outra mensagem no campo passa como veio', () => {
+    expect(problemaDoCodigo(recusado(400, 'codigo', 'Informe os 6 dígitos.'))).toBe(
+      'Informe os 6 dígitos.',
+    );
+  });
+
+  it('erro de outro campo ou de outro tipo não é do código', () => {
+    expect(problemaDoCodigo(recusado(400, 'email', 'Inválido.'))).toBeNull();
+    expect(problemaDoCodigo(http(429))).toBeNull();
+    expect(problemaDoCodigo(http(400, 'Link inválido ou vencido.'))).toBeNull();
+    expect(problemaDoCodigo(new Error('x'))).toBeNull();
   });
 });
 

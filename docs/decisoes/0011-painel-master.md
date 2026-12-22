@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2 e 3a feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md` e `etapa-7-fatia-3-equipe.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a e 3b feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md` e `etapa-7-fatia-3-equipe.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -91,15 +91,40 @@ Os e-mails ao dono estão na decisão 0010.
 - Fora desta fatia: mudar nome ou e-mail, recadastrar o próprio segundo fator sem outro administrador e avisos por e-mail à equipe.
 - **Deploy:** migração `0041` antes da API. Quem estiver entre a senha e o código no momento da troca entra de novo.
 
+## Fatia 3b: telas da equipe e da conta
+
+Sem mudança de contrato, banco ou API.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Código comum | `FormularioSenha`, `SenhaPorLink` e a leitura do token foram de `apps/painel` para `@ecommerce/ui/painel`. O cliente da API e a saída são propriedades; o painel do lojista ficou com reexportações. | Uma versão só, sem mexer nas telas. |
+| `/definir-senha#token=…` | O token sai da barra de endereço ao abrir e fica só na memória. Ao terminar, encerra a sessão do navegador e leva a `/entrar?senha=definida`, que sempre pede o login. | A sessão aberta ali pode ser de outra pessoa. |
+| Telas da equipe | `/equipe`, `/equipe/nova` e `/equipe/detalhe?id=`, com menu e telas só para `equipe.gerir`. O detalhe sai da lista, sem rota nova. Na própria ficha não há ações, só o atalho para "Minha conta". | A API confere de novo. |
+| Confirmação | `ConfirmacaoComCodigo`: a ação em dois passos com o campo do código. O código recusado fica no campo; os outros erros fecham a confirmação e aparecem no alto. "Voltar" apaga o código. | |
+| Código recusado | A tela explica que cada código vale uma vez, inclusive o da entrada, e que é preciso esperar o próximo. | A API não diz se está errado ou repetido, e quem acabou de entrar tende a repetir o mesmo. |
+| Link gerado | Endereço com a origem da página, botão "Copiar" e a validade. Fica só na memória e some ao sair da tela ou quando deixa de ser o link aberto (ex.: ao desativar a pessoa). | Aparece uma vez só. |
+| Voltar do navegador | Link, segredo e códigos são apagados no `pagehide` (`useEsquecerAoSair`). | A cópia que o navegador guarda não pode tê-los. |
+| `/conta` | Dados, troca de senha e novos códigos de recuperação, para todos os papéis. | |
+| Sessão que não vale | O 403 de `GET /master/auth/sessao` também leva à entrada. | O guard responde 403 à conta desativada, bloqueada ou com o segundo fator refeito cuja sessão ainda esteja no Redis. |
+
+### Limites da fatia 3b
+
+- Quem perde o papel de administrador com a tela aberta continua vendo o menu "Equipe" até recarregar; a API recusa as ações.
+- Se a resposta que traz o link ou os códigos se perder (queda de rede), é preciso gerar outros, com um código novo do aplicativo.
+- Duas ações seguidas pedem códigos diferentes: a segunda espera até 30 segundos.
+- Se a API não confirmar a saída depois de definir a senha pelo link, a sessão anterior deste navegador continua aberta: `/entrar` pede o login, mas abrir `/lojas` direto a usa.
+- Sair de "Minha conta" pelo menu com os códigos novos na tela não pede confirmação: a tela avisa que os anteriores já não valem.
+- O link copiado fica na área de transferência (e no histórico dela, se o sistema o guardar).
+
 ## Limites
 
-- **Produção:** publicar o Master só com as telas da fatia 3b, com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
+- **Produção:** publicar o Master só com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
 - **Origens da API:** `CORS_ORIGINS` é uma lista única, e as rotas do Master aceitam também a origem do painel do lojista. Um XSS no painel, aberto no navegador de alguém da equipe com sessão no Master, alcançaria essas rotas. Separar as origens antes de publicar, no máximo antes do acesso assistido (fatia 5).
 - O detalhe não mostra o dono nem se o convite foi usado: a API não devolve isso.
 - A busca não sobrevive a abrir uma loja e voltar, consequência de não ir para a URL.
 - A busca vai para a API na query string de `GET /master/lojas`, contrato da decisão 0002. Desde esta fatia, o log de requisição da API guarda só o caminho, sem a consulta, em todas as rotas. Os logs da borda também não podem guardar a consulta.
-- Os códigos de recuperação se perdem se a resposta da confirmação não chegar (queda de rede) ou se a pessoa fechar a tela depois de aceitar o aviso. O cadastro vale, e ela entra pelo aplicativo; gerar códigos novos depende da tela da fatia 3b (a rota existe desde a 3a).
+- Os códigos de recuperação se perdem se a resposta da confirmação não chegar (queda de rede) ou se a pessoa fechar a tela depois de aceitar o aviso. O cadastro vale, e ela entra pelo aplicativo; códigos novos saem em "Minha conta" (fatia 3b).
 
 ## Próximas fatias
 
-3b. Telas da equipe e da conta. 4. Problemas do outbox. 5a e 5b. Acesso assistido.
+4. Problemas do outbox. 5a e 5b. Acesso assistido.
