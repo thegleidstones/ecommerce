@@ -190,7 +190,12 @@ describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
       NODE_ENV: 'production',
       PERMITIR_ADAPTADORES_FALSOS: 'nao',
     } as const;
-    const config = { ...dev(), ...producao };
+    const email = {
+      EMAIL_PROVEDOR: 'resend',
+      EMAIL_REMETENTE: 'a@b.com',
+      RESEND_CHAVE_API: 're_123456789',
+    };
+    const config = { ...dev(email), ...producao };
     expect(() => validarConfiguracaoDoServico(config, 'worker')).not.toThrow();
   });
 
@@ -397,6 +402,70 @@ describe('Melhor Envio (etapa 5, fatia 8a)', () => {
     expect(() => carregarConfiguracao({ ...BASE, RENOVACAO_FRETE_CRON: 'sempre' })).toThrow(
       /RENOVACAO_FRETE_CRON/,
     );
+  });
+});
+
+describe('e-mail transacional (etapa 6, fatia 1)', () => {
+  const RESEND = {
+    EMAIL_PROVEDOR: 'resend',
+    EMAIL_REMETENTE: 'pedidos@plataforma.com.br',
+    RESEND_CHAVE_API: 're_chave-secreta-123',
+  };
+  const dev = (extra: Record<string, string> = {}) =>
+    carregarConfiguracao({
+      ...BASE,
+      NODE_ENV: 'development',
+      CHAVE_SEGREDOS: CHAVE_SEGREDOS_EXEMPLO,
+      CHAVE_HMAC: CHAVE_HMAC_EXEMPLO,
+      API_URL_INTERNA: 'http://api:3000',
+      ...extra,
+    });
+  const emProducao = (extra: Record<string, string>, permitirFalsos: 'sim' | 'nao' = 'nao') => ({
+    ...dev(extra),
+    NODE_ENV: 'production' as const,
+    PERMITIR_ADAPTADORES_FALSOS: permitirFalsos,
+  });
+
+  it('falso e ligado por padrão; a API sobe sem as variáveis, também em produção', () => {
+    const config = dev({ EMAIL_REMETENTE: '', RESEND_CHAVE_API: '' });
+    expect(config).toMatchObject({
+      EMAIL_PROVEDOR: 'falso',
+      EMAILS_LIGADOS: 'sim',
+      RESEND_URL: 'https://api.resend.com',
+    });
+    expect(() => validarConfiguracaoDoServico(config, 'worker')).not.toThrow();
+    expect(() => validarConfiguracaoDoServico(emProducao({}), 'api')).not.toThrow();
+  });
+
+  it('em produção, o worker recusa o falso, a não ser com a liberação explícita', () => {
+    expect(() => validarConfiguracaoDoServico(emProducao({}), 'worker')).toThrow(
+      /EMAIL_PROVEDOR: adaptador de teste em produção/,
+    );
+    expect(() => validarConfiguracaoDoServico(emProducao({}, 'sim'), 'worker')).not.toThrow();
+  });
+
+  it('com o Resend, só o worker exige a chave e o remetente; em produção, também https', () => {
+    const vazia = dev({ EMAIL_PROVEDOR: 'resend' });
+    expect(() => validarConfiguracaoDoServico(vazia, 'worker')).toThrow(
+      /RESEND_CHAVE_API: obrigatória no worker; EMAIL_REMETENTE: obrigatória no worker/,
+    );
+    expect(() => validarConfiguracaoDoServico(vazia, 'api')).not.toThrow();
+    expect(() => validarConfiguracaoDoServico(emProducao(RESEND), 'worker')).not.toThrow();
+    const http = { ...RESEND, RESEND_URL: 'http://localhost:3997' };
+    expect(() => validarConfiguracaoDoServico(dev(http), 'worker')).not.toThrow();
+    let mensagem = '';
+    try {
+      validarConfiguracaoDoServico(emProducao(http), 'worker');
+    } catch (erro) {
+      mensagem = (erro as Error).message;
+    }
+    expect(mensagem).toContain('RESEND_URL: use https em produção');
+    expect(mensagem).not.toContain(RESEND.RESEND_CHAVE_API);
+  });
+
+  it('o remetente é só o endereço, e a URL não termina em barra', () => {
+    expect(() => dev({ EMAIL_REMETENTE: 'Loja <a@b.com>' })).toThrow(/EMAIL_REMETENTE/);
+    expect(() => dev({ RESEND_URL: 'https://api.resend.com/' })).toThrow(/RESEND_URL/);
   });
 });
 

@@ -30,6 +30,10 @@ const CAMPOS_CLIENTE = [
   'chave',
   'destinatario',
   'produtos',
+  // E-mail ao comprador (etapa 6): destinatário e corpo da mensagem.
+  'para',
+  'html',
+  'texto',
 ];
 
 /** Credenciais das integrações das lojas (decisão 0008), decifradas ou não. */
@@ -117,6 +121,8 @@ export function criarLogger(
         '*.ARMAZENAMENTO_CHAVE_SECRETA',
         'TURNSTILE_CHAVE_SECRETA',
         '*.TURNSTILE_CHAVE_SECRETA',
+        'RESEND_CHAVE_API',
+        '*.RESEND_CHAVE_API',
         // Opções do adaptador e corpo do siteverify (chave secreta e token).
         ...['chaveSecreta', 'secret', 'response'].flatMap((campo) => [campo, `*.${campo}`]),
         // Cabeçalhos do envio de imagem. A URL assinada (campo `url`, nome genérico demais para

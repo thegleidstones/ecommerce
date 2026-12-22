@@ -1,0 +1,34 @@
+import type { TipoEmailPedido } from '../../infra/filas/filas.js';
+import { ErroProvedorIntegracao } from '../integracoes/erro-provedor.js';
+
+export const PROVEDOR_EMAIL = Symbol('PROVEDOR_EMAIL');
+
+export interface MensagemEmail {
+  /** Repetir com a mesma chave não envia de novo. */
+  chaveIdempotencia: string;
+  /** Só para o log do provedor falso: não vai ao provedor real. */
+  tipo: TipoEmailPedido;
+  /** Já no formato `"Nome" <endereço>` (ver remetenteDaLoja). */
+  remetente: string;
+  para: string;
+  assunto: string;
+  html: string;
+  texto: string;
+}
+
+/** Provedor de e-mail da plataforma (não da loja). Trocar de provedor é escrever outro adaptador. */
+export interface ProvedorEmail {
+  readonly nome: string;
+  /**
+   * Envia uma mensagem. `idExterno` nulo: o provedor confirma que já a enviou, mas não diz o id.
+   * Lança ErroProvedorEmail, nunca com o destinatário, a chave de API ou a resposta do provedor.
+   */
+  enviar(mensagem: MensagemEmail): Promise<{ idExterno: string | null }>;
+}
+
+export class ErroProvedorEmail extends ErroProvedorIntegracao {
+  constructor(codigo: string, mensagem: string, repetivel: boolean) {
+    super(codigo, mensagem, repetivel);
+    this.name = 'ErroProvedorEmail';
+  }
+}

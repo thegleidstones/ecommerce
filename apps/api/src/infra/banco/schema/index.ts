@@ -16,3 +16,4 @@ export * from './cobrancas-falsas.js';
 export * from './integracoes.js';
 export * from './frete.js';
 export * from './envios.js';
+export * from './emails.js';

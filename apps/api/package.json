@@ -16,6 +16,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "demo:melhor-envio": "tsc --ignoreConfig test/apoio/demonstracao-melhor-envio.ts --outDir node_modules/.cache/demo-melhor-envio --module nodenext --target es2024 --types node --skipLibCheck && node node_modules/.cache/demo-melhor-envio/demonstracao-melhor-envio.js",
+    "demo:resend": "tsc --ignoreConfig test/apoio/demonstracao-resend.ts --outDir node_modules/.cache/demo-resend --module nodenext --target es2024 --types node --skipLibCheck && node node_modules/.cache/demo-resend/demonstracao-resend.js",
     "db:seed": "tsc -p tsconfig.build.json && node --env-file-if-exists=.env dist/infra/banco/semente/executar.js"
   },
   "dependencies": {

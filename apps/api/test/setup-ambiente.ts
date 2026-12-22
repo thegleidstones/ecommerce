@@ -17,6 +17,8 @@ process.env.EXPIRACAO_LIGADA = 'nao';
 process.env.CONCILIACAO_LIGADA = 'nao';
 // E para a renovação dos tokens de frete: test/frete/melhor-envio chama direto.
 process.env.RENOVACAO_FRETE_LIGADA = 'nao';
+// E para os e-mails: test/emails chama direto.
+process.env.EMAILS_LIGADOS = 'nao';
 // Valores só de teste.
 process.env.CHAVE_SEGREDOS = 'v1:dGVzdGVzLWUyZS1jaGF2ZS1kby1jb2ZyZS0zMmJ5dGU=';
 process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';

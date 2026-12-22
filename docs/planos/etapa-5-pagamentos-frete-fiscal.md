@@ -26,13 +26,13 @@ Decidido com o usuário em 17/12/2026 (planejamento da 3b): dividir o Asaas em *
 |---|---|---|---|
 | 1 | **Fatia 7: Turnstile**, feita (`etapa-5-fatia-7-turnstile.md`) | Trava de abertura do checkout | Criar o widget na Cloudflare (só para produção) |
 | 2 | **Frete: Melhor Envio** (8a a 8e), feito no código; falta conferir no sandbox | A produção recusa o frete falso, o único que existe | Conta e aplicativo no sandbox do Melhor Envio |
-| 3 | **E-mail transacional** | Comprador e lojista não são avisados de nada; falta redefinir senha | Escolher o provedor |
+| 3 | **E-mail transacional** (etapa 6): fatia 1 feita em 21/12/2026 (`etapa-6-fatia-1-email.md`: base com o Resend, pedido recebido e pago); faltam as fatias 2 a 4 | Comprador e lojista não são avisados de nada; falta redefinir senha | Conta no Resend e domínio de envio com DNS |
 | 4 | **Cancelar pedido pago** (estorno e devolução do estoque) | Fecha a frente de pagamentos | — |
 | 5 | **Fiscal: NF-e** | Obrigação do MVP | Escolher a API fiscal; contador valida as regras |
 | 6 | **Painel Master**, com acesso assistido e problemas do outbox | `apps/master` ainda não existe | — |
 | 7 | **Pixel e GA4 com consentimento; observabilidade; infra dos pilotos** | Últimos itens antes dos pilotos | AWS ou GCP; textos jurídicos (LGPD) |
 
-As posições 3 a 7 são recomendação, ainda não decididas. Mercado Pago (OAuth) é o segundo gateway do MVP e cabe depois da 4.
+A posição 3 foi decidida com o usuário em 21/12/2026; as 4 a 7 são recomendação. Mercado Pago (OAuth) é o segundo gateway do MVP e cabe depois da 4.
 
 **Paralelos:**
 - `main` está 42 commits atrás de `gleidson` e parada no commit inicial. O CI só roda em PR ou push na `main`: convém abrir um PR antes do frete. Há 1 commit local sem push.

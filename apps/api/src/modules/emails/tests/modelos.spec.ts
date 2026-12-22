@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
+import { pedidoPago } from '../modelos/pedido-pago.js';
+import { type DadosPedidoRecebido, pedidoRecebido } from '../modelos/pedido-recebido.js';
+
+const PIX = '00020126580014br.gov.bcb.pix<teste>&6304ABCD';
+
+const dados = (extra: Partial<DadosPedidoRecebido> = {}): DadosPedidoRecebido => ({
+  lojaNome: 'Loja Aurora',
+  numero: 42,
+  itens: [
+    {
+      produtoNome: 'Vestido midi',
+      variacaoDescricao: 'Azul / M',
+      quantidade: 2,
+      totalCentavos: 25_980,
+    },
+  ],
+  freteCentavos: 2_000,
+  totalCentavos: 27_980,
+  metodo: 'pix',
+  // 01:30 UTC do dia 22 ainda é dia 21 em São Paulo.
+  prazo: new Date('2026-12-22T01:30:00Z'),
+  pixCopiaCola: PIX,
+  urlPagamento: null,
+  ...extra,
+});
+
+/** O Intl usa espaço não separável depois do R$. */
+const semNbsp = (texto: string) => texto.replace(/\u00a0/g, ' ');
+
+describe('modelos dos e-mails do pedido', () => {
+  it('recebido com Pix: itens, frete, total, prazo em São Paulo e o código escapado no HTML', () => {
+    const { assunto, html, texto } = pedidoRecebido(dados());
+    expect(assunto).toBe('Recebemos o pedido nº 42 na Loja Aurora');
+    for (const trecho of ['Vestido midi', 'Azul / M', 'R$ 259,80', 'R$ 20,00', 'R$ 279,80']) {
+      expect(semNbsp(html), trecho).toContain(trecho);
+      expect(semNbsp(texto), trecho).toContain(trecho);
+    }
+    expect(texto).toMatch(/21\/12\/2026,? 22:30 \(horário de Brasília\)/);
+    expect(texto).toContain(PIX);
+    expect(html).toContain('br.gov.bcb.pix&lt;teste&gt;&amp;6304ABCD');
+    expect(html).not.toContain('Pagar com cartão');
+  });
+
+  it('recebido com cartão: botão da fatura; sem fatura, manda voltar à página', () => {
+    const cartao = dados({ metodo: 'cartao', pixCopiaCola: null });
+    const url = 'https://www.asaas.com/i/abc?a=1&b="x"';
+    const com = pedidoRecebido({ ...cartao, urlPagamento: url });
+    expect(com.html).toContain('href="https://www.asaas.com/i/abc?a=1&amp;b=&quot;x&quot;"');
+    expect(com.texto).toContain(url);
+    for (const urlPagamento of [null, 'javascript:alert(1)']) {
+      const sem = pedidoRecebido({ ...cartao, urlPagamento });
+      expect(sem.html).not.toContain('<a ');
+      expect(sem.texto).toContain('volte à página do pedido');
+      expect(sem.texto).not.toContain('javascript');
+    }
+  });
+
+  it('pago: confirma, sem código nem link de pagamento', () => {
+    const { assunto, html, texto } = pedidoPago(dados());
+    expect(assunto).toBe('Pagamento confirmado: pedido nº 42 na Loja Aurora');
+    expect(html).not.toContain('<a ');
+    expect(texto).not.toContain(PIX);
+    expect(texto).toContain('Se você não fez esta compra');
+  });
+
+  it('HTML no nome da loja, do produto e da variação sai escapado', () => {
+    const mau = '<img src=x onerror="alert(1)">';
+    const entrada = dados({
+      lojaNome: mau,
+      itens: [{ produtoNome: mau, variacaoDescricao: mau, quantidade: 1, totalCentavos: 1 }],
+    });
+    for (const { html } of [pedidoRecebido(entrada), pedidoPago(entrada)]) {
+      expect(html).not.toContain('<img');
+      expect(html.match(/&lt;img src=x onerror=&quot;/g)).toHaveLength(3);
+    }
+  });
+
+  it('remetente e assunto: sem quebra de linha, aspas, < > nem caractere invisível', () => {
+    const mau = 'Loja\r\nBcc: x@y.z "A" <golpe@z.com>\\ \u202eB';
+    expect(remetenteDaLoja(mau, 'pedidos@plataforma.test')).toBe(
+      '"Loja Bcc: x@y.z A golpe@z.com B" <pedidos@plataforma.test>',
+    );
+    // eslint-disable-next-line no-control-regex
+    expect(pedidoPago(dados({ lojaNome: mau })).assunto).not.toMatch(/[\x00-\x1f"<>\u202e]/);
+    expect(nomeNoCabecalho('"<>"')).toBe('Loja');
+    expect([...nomeNoCabecalho('👗'.repeat(120))]).toHaveLength(60);
+  });
+});

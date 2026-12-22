@@ -171,6 +171,21 @@ export const configuracaoSchema = z.object({
   /** Tempo máximo da conferência. Menor que o limite da loja para a API (5 s). */
   TURNSTILE_TIMEOUT_MS: z.coerce.number().int().min(500).max(4_000).default(3_000),
   /**
+   * E-mail transacional (etapa 6, fatia 1; docs/integracoes/resend.md), só no worker, que é quem
+   * exige a chave e o remetente com EMAIL_PROVEDOR=resend e recusa o falso em produção
+   * (validarConfiguracaoDoServico). EMAIL_REMETENTE é só o endereço, num domínio da plataforma: o
+   * nome da loja entra na hora do envio. EMAILS_LIGADOS=nao não consome a fila (testes e manutenção).
+   */
+  EMAIL_PROVEDOR: z.enum(['falso', 'resend']).default('falso'),
+  EMAIL_REMETENTE: opcionalVazia(z.email().max(254)),
+  RESEND_CHAVE_API: opcionalVazia(z.string().trim().min(10).max(200)),
+  RESEND_URL: z
+    .url({ protocol: /^https?$/ })
+    .refine((valor) => !valor.endsWith('/'), 'sem barra no fim')
+    .default('https://api.resend.com'),
+  RESEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(10_000),
+  EMAILS_LIGADOS: z.enum(['sim', 'nao']).default('sim'),
+  /**
    * Endereço interno da API (rede privada; ex.: http://api:3000 no compose). Só o worker usa, para
    * enviar o webhook do pagamento falso depois de uma simulação. Obrigatório no worker onde os
    * adaptadores falsos valem (validarConfiguracaoDoServico).
@@ -325,11 +340,21 @@ export function validarConfiguracaoDoServico(
     if (!config.API_URL_INTERNA) faltando.push('API_URL_INTERNA');
     if (!config.CHAVE_HMAC) faltando.push('CHAVE_HMAC');
   }
-  if (faltando.length > 0) {
-    throw new Error(
-      `Configuração inválida. ${faltando.map((nome) => `${nome}: obrigatória no ${servico}`).join('; ')}`,
-    );
+  const problemas: string[] = [];
+  if (servico === 'worker') {
+    if (config.EMAIL_PROVEDOR === 'resend') {
+      if (!config.RESEND_CHAVE_API) faltando.push('RESEND_CHAVE_API');
+      if (!config.EMAIL_REMETENTE) faltando.push('EMAIL_REMETENTE');
+      // A chave de API e os dados do pedido vão na chamada.
+      if (config.NODE_ENV === 'production' && !config.RESEND_URL.startsWith('https://')) {
+        problemas.push('RESEND_URL: use https em produção');
+      }
+    } else if (!adaptadoresFalsosPermitidos(config)) {
+      problemas.push('EMAIL_PROVEDOR: adaptador de teste em produção');
+    }
   }
+  problemas.unshift(...faltando.map((nome) => `${nome}: obrigatória no ${servico}`));
+  if (problemas.length > 0) throw new Error(`Configuração inválida. ${problemas.join('; ')}`);
   return config;
 }
 

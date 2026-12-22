@@ -117,6 +117,17 @@ describe('logger', () => {
     expect(JSON.stringify(linhas[0])).not.toMatch(/secreta-na-/);
   });
 
+  it('oculta a chave do Resend, o destinatário e o corpo do e-mail', () => {
+    const { linhas, logger } = capturar();
+    logger.info({
+      RESEND_CHAVE_API: 'oculto-1',
+      config: { RESEND_CHAVE_API: 'oculto-2' },
+      para: 'oculto-3',
+      mensagem: { para: 'oculto-4', html: 'oculto-5', texto: 'oculto-6', remetente: 'oculto-7' },
+    });
+    expect(JSON.stringify(linhas[0])).not.toContain('oculto-');
+  });
+
   it('oculta os dados do cliente do pedido', () => {
     const { linhas, logger } = capturar();
     logger.info({

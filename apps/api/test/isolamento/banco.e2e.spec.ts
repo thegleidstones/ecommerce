@@ -78,6 +78,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   // Etiqueta (etapa 5, fatia 8d): só o app, sem DELETE, UPDATE só de coluna.
   envios: { app: ['SELECT', 'INSERT'] },
   envio_etiquetas: { app: ['SELECT', 'INSERT'] },
+  // E-mails do pedido (etapa 6, fatia 1): só o app, sem DELETE, UPDATE só de coluna.
+  emails_pedido: { app: ['SELECT', 'INSERT'] },
 };
 
 /** Tabelas de loja do catálogo e da aparência: com a loja A, nada da B aparece; sem loja, nada aparece. */
@@ -107,6 +109,7 @@ const TABELAS_CATALOGO = [
   'frete_loja',
   'envios',
   'envio_etiquetas',
+  'emails_pedido',
 ];
 
 /** Tabela de controle das migrações (do migrador): sem RLS de propósito e sem acesso dos outros papéis. */
@@ -326,6 +329,7 @@ describe('isolamento: estrutura do banco', () => {
         'solicitado_em',
       ],
       envio_etiquetas: ['estado', 'id_externo', 'protocolo', 'rastreio'],
+      emails_pedido: ['enviado_em', 'erro_codigo', 'estado', 'id_externo', 'provedor'],
     };
     for (const [tabela, colunas] of Object.entries(esperado)) {
       const { rows } = await poolApp.query<{ coluna: string }>(
@@ -992,6 +996,89 @@ describe('isolamento: etiquetas de envio entre as lojas A e B (papel app)', () =
     expect(await codigoDoErro(inserir("'declaracao', null"))).toBe('23505');
     expect(await codigoDoErro(inserir("'nfe', null"))).toBe('23514');
     expect(await codigoDoErro(inserir(`'declaracao', '${'1'.repeat(44)}'`))).toBe('23514');
+  });
+});
+
+describe('isolamento: e-mails do pedido entre as lojas A e B (papel app)', () => {
+  /** Pedido mínimo da loja com a linha do e-mail; devolve os ids. */
+  async function emailDaLoja(tenantId: string): Promise<{ pedido: string; email: string }> {
+    return naLoja(poolApp, tenantId, async (c) => {
+      const { rows: pedido } = await c.query<{ id: string }>(
+        `insert into pedidos (tenant_id, numero, status, metodo_pagamento, subtotal_centavos,
+           frete_centavos, total_centavos, cliente_email, cliente_nome, cliente_cpf, cliente_telefone,
+           endereco_entrega, chave_idempotencia, hash_corpo, carrinho_resumo, expira_em, pago_em)
+         values ($1, $2, 'pago', 'pix', 100, 0, 100, 'a@b.c', 'Ana', '52998224725', '11987654321',
+           '{}', gen_random_uuid(), repeat('a', 64), repeat('b', 64), now(), now())
+         returning id`,
+        [tenantId, Math.floor(Math.random() * 1_000_000_000) + 1],
+      );
+      const { rows: email } = await c.query<{ id: string }>(
+        `insert into emails_pedido (tenant_id, pedido_id, tipo) values ($1, $2, 'pedido_pago')
+         returning id`,
+        [tenantId, pedido[0]!.id],
+      );
+      return { pedido: pedido[0]!.id, email: email[0]!.id };
+    });
+  }
+
+  it('com a loja A, ler e alterar o e-mail da B afeta zero linhas; sem loja, nada aparece', async () => {
+    const b = await emailDaLoja(B);
+    const lidos = await naLoja(poolApp, A, async (c) => ({
+      lido: (await c.query('select 1 from emails_pedido where id = $1', [b.email])).rowCount,
+      alterado: (
+        await c.query("update emails_pedido set erro_codigo = 'x' where id = $1", [b.email])
+      ).rowCount,
+    }));
+    expect(lidos).toEqual({ lido: 0, alterado: 0 });
+    const semLoja = await naLoja(poolApp, null, (c) => c.query('select 1 from emails_pedido'));
+    expect(semLoja.rowCount).toBe(0);
+  });
+
+  it('com a loja A, gravar na B, usar o pedido da B, trocar as chaves ou apagar é rejeitado', async () => {
+    const a = await emailDaLoja(A);
+    const b = await emailDaLoja(B);
+    const inserir = (tenant: string, pedido: string) =>
+      naLoja(poolApp, A, (c) =>
+        c.query(
+          "insert into emails_pedido (tenant_id, pedido_id, tipo) values ($1, $2, 'pedido_recebido')",
+          [tenant, pedido],
+        ),
+      );
+    expect(await codigoDoErro(inserir(B, b.pedido))).toBe(SEM_PERMISSAO);
+    // A FK composta não acha o pedido da B na loja A.
+    expect(await codigoDoErro(inserir(A, b.pedido))).toBe('23503');
+    for (const sql of [
+      `update emails_pedido set tenant_id = '${B}' where id = '${a.email}'`,
+      `update emails_pedido set pedido_id = '${b.pedido}' where id = '${a.email}'`,
+      `update emails_pedido set tipo = 'pedido_recebido' where id = '${a.email}'`,
+      'delete from emails_pedido',
+    ]) {
+      expect(await codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql))), sql).toBe(SEM_PERMISSAO);
+    }
+  });
+
+  it('um e-mail por pedido e tipo; estado coerente com a data e o código', async () => {
+    const a = await emailDaLoja(A);
+    const executar = (sql: string) =>
+      codigoDoErro(naLoja(poolApp, A, (c) => c.query(sql, [a.pedido])));
+    expect(
+      await executar(
+        `insert into emails_pedido (tenant_id, pedido_id, tipo) values ('${A}', $1, 'pedido_pago')`,
+      ),
+    ).toBe('23505');
+    for (const valores of [
+      "estado = 'enviado'",
+      'enviado_em = now()',
+      "estado = 'falhou'",
+      "estado = 'ignorado'",
+      "erro_codigo = 'com espaço'",
+      "id_externo = 'a b'",
+    ]) {
+      expect(
+        await executar(`update emails_pedido set ${valores} where pedido_id = $1`),
+        valores,
+      ).toBe('23514');
+    }
   });
 });
 

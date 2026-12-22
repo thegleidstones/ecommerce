@@ -86,6 +86,12 @@ x-ambiente-worker: &ambiente-worker
   CONCILIACAO_LIGADA: ${CONCILIACAO_LIGADA:-sim}
   # Renovação diária dos tokens de frete.
   RENOVACAO_FRETE_LIGADA: ${RENOVACAO_FRETE_LIGADA:-sim}
+  # E-mail ao comprador (docs/integracoes/resend.md): só o worker envia e recebe a chave.
+  EMAIL_PROVEDOR: ${EMAIL_PROVEDOR:-falso}
+  EMAIL_REMETENTE: ${EMAIL_REMETENTE:-}
+  RESEND_CHAVE_API: ${RESEND_CHAVE_API:-}
+  RESEND_URL: ${RESEND_URL:-https://api.resend.com}
+  EMAILS_LIGADOS: ${EMAILS_LIGADOS:-sim}
 
 x-saude: &saude
   interval: 5s
