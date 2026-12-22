@@ -323,8 +323,10 @@ describe('isolamento: estrutura do banco', () => {
       // Serviço, volumes e documento não mudam depois de criados (a troca cria um envio novo).
       envios: [
         'cancelamento_solicitado_em',
+        'entregue_em',
         'erro_codigo',
         'estado',
+        'postado_em',
         'rastreado_em',
         'solicitado_em',
       ],

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
+import { pedidoEntregue } from '../modelos/pedido-entregue.js';
+import { pedidoEnviado } from '../modelos/pedido-enviado.js';
+import { pedidoExpirado } from '../modelos/pedido-expirado.js';
 import { pedidoPago } from '../modelos/pedido-pago.js';
 import { type DadosPedidoRecebido, pedidoRecebido } from '../modelos/pedido-recebido.js';
+import type { DadosEntrega } from '../modelos/rastreio.js';
 
 const PIX = '00020126580014br.gov.bcb.pix<teste>&6304ABCD';
 
@@ -23,6 +27,14 @@ const dados = (extra: Partial<DadosPedidoRecebido> = {}): DadosPedidoRecebido =>
   prazo: new Date('2026-12-22T01:30:00Z'),
   pixCopiaCola: PIX,
   urlPagamento: null,
+  ...extra,
+});
+
+const entrega = (extra: Partial<DadosEntrega> = {}): DadosEntrega => ({
+  ...dados(),
+  transportadora: 'Correios',
+  rastreios: [{ codigo: 'AA1BR', url: 'https://rastreio.exemplo/AA1BR' }],
+  parcial: false,
   ...extra,
 });
 
@@ -65,13 +77,81 @@ describe('modelos dos e-mails do pedido', () => {
     expect(texto).toContain('Se você não fez esta compra');
   });
 
+  it('expirado: Pix e cartão, sem código nem link, e sem dizer que nada foi cobrado', () => {
+    const pix = pedidoExpirado(dados());
+    expect(pix.assunto).toBe('O prazo de pagamento acabou: pedido nº 42 na Loja Aurora');
+    expect(pix.texto).toContain('Não use mais o código Pix');
+    expect(pix.texto).toContain('Se você já pagou, não pague de novo');
+    expect(pix.texto).not.toContain(PIX);
+    expect(pix.html).not.toContain('<a ');
+    expect(pix.texto).not.toMatch(/cobrad/);
+    const cartao = pedidoExpirado(dados({ metodo: 'cartao' }));
+    expect(cartao.texto).toContain('Não use mais a fatura');
+    expect(cartao.texto).not.toContain('Pix');
+  });
+
+  it('enviado: um link por código; sem código, diz que ele aparece depois; parcial', () => {
+    const um = pedidoEnviado(entrega());
+    expect(um.assunto).toBe('Pedido enviado: nº 42 na Loja Aurora');
+    expect(um.texto).toContain('Transportadora: Correios');
+    expect(um.texto).toContain('Código de rastreio: AA1BR\nhttps://rastreio.exemplo/AA1BR');
+    expect(um.html).toContain('href="https://rastreio.exemplo/AA1BR"');
+    expect(um.texto).not.toContain('parte');
+
+    const varios = pedidoEnviado(
+      entrega({
+        parcial: true,
+        rastreios: ['AA1BR', 'BB2BR'].map((codigo) => ({
+          codigo,
+          url: `https://r.exemplo/${codigo}`,
+        })),
+      }),
+    );
+    expect(varios.html.match(/<a /g)).toHaveLength(2);
+    expect(varios.texto).toContain('Uma parte do seu pedido foi enviada');
+
+    const nenhum = pedidoEnviado(entrega({ rastreios: [], transportadora: null }));
+    expect(nenhum.texto).toContain('ainda não está disponível');
+    expect(nenhum.texto).not.toContain('Transportadora');
+    expect(nenhum.html).not.toContain('<a ');
+  });
+
+  it('entregue: inteiro ou só uma parte', () => {
+    const inteiro = pedidoEntregue(entrega());
+    expect(inteiro.assunto).toBe('Pedido entregue: nº 42 na Loja Aurora');
+    expect(inteiro.texto).toContain('O seu pedido foi entregue');
+    expect(pedidoEntregue(entrega({ parcial: true })).texto).toContain(
+      'Uma parte do seu pedido foi entregue',
+    );
+  });
+
+  it('transportadora com HTML e quebra de linha sai escapada; link que não é https não vira link', () => {
+    const mau = entrega({
+      transportadora: 'X\r\n<img src=x>',
+      rastreios: [{ codigo: '<b>1</b>', url: 'javascript:alert(1)' }],
+    });
+    for (const { html, texto } of [pedidoEnviado(mau), pedidoEntregue(mau)]) {
+      expect(html).toContain('Transportadora: X &lt;img src=x&gt;');
+      expect(html).toContain('&lt;b&gt;1&lt;/b&gt;');
+      expect(html).not.toMatch(/<img|<b>|<a |javascript/);
+      expect(texto).toContain('Transportadora: X <img src=x>');
+      expect(texto).not.toContain('javascript');
+    }
+  });
+
   it('HTML no nome da loja, do produto e da variação sai escapado', () => {
     const mau = '<img src=x onerror="alert(1)">';
     const entrada = dados({
       lojaNome: mau,
       itens: [{ produtoNome: mau, variacaoDescricao: mau, quantidade: 1, totalCentavos: 1 }],
     });
-    for (const { html } of [pedidoRecebido(entrada), pedidoPago(entrada)]) {
+    for (const { html } of [
+      pedidoRecebido(entrada),
+      pedidoPago(entrada),
+      pedidoExpirado(entrada),
+      pedidoEnviado({ ...entrega(), ...entrada }),
+      pedidoEntregue({ ...entrega(), ...entrada }),
+    ]) {
       expect(html).not.toContain('<img');
       expect(html.match(/&lt;img src=x onerror=&quot;/g)).toHaveLength(3);
     }

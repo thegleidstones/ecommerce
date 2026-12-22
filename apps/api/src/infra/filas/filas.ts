@@ -134,7 +134,13 @@ export const NOME_FILA_EMAILS = 'emails';
 
 export const TAREFA_ENVIAR_EMAIL_PEDIDO = 'enviar-email-pedido';
 
-export const tipoEmailPedidoSchema = z.enum(['pedido_recebido', 'pedido_pago']);
+export const tipoEmailPedidoSchema = z.enum([
+  'pedido_recebido',
+  'pedido_pago',
+  'pedido_expirado',
+  'pedido_enviado',
+  'pedido_entregue',
+]);
 export type TipoEmailPedido = z.infer<typeof tipoEmailPedidoSchema>;
 
 export const dadosJobEmailPedidoSchema = z.object({

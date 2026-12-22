@@ -18,7 +18,11 @@ import { ContextoRequisicao } from '../../src/infra/contexto/contexto.js';
 import { TAREFA_RASTREAR_ENVIO } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
 import { EnvioRastreioConsumidor } from '../../src/modules/frete/envio-rastreio.consumidor.js';
-import { EVENTO_ENVIO_RASTREIO } from '../../src/modules/frete/envios.js';
+import {
+  EVENTO_ENVIO_ENTREGUE,
+  EVENTO_ENVIO_POSTADO,
+  EVENTO_ENVIO_RASTREIO,
+} from '../../src/modules/frete/envios.js';
 import { EnviosService } from '../../src/modules/frete/envios.service.js';
 import { RastreioEnviosService } from '../../src/modules/frete/rastreio-envios.service.js';
 import { TarefasRenovacao } from '../../src/modules/frete/tarefas-renovacao.js';
@@ -220,6 +224,23 @@ const gravados = async (loja: Loja) => ({
   ),
 });
 
+/** Datas da postagem e da entrega e os eventos delas, para os e-mails (etapa 6, fatia 2a). */
+const entregaDe = async (loja: Loja, envio: Envio) => ({
+  datas: (
+    await consultar<{ postado_em: Date | null; entregue_em: Date | null }>(
+      loja,
+      'select postado_em, entregue_em from envios where id = $1',
+      [envio.id],
+    )
+  )[0]!,
+  eventos: await consultar<{ tipo: string; dados: unknown }>(
+    loja,
+    `select tipo, dados from outbox_eventos where agregado_id = $1 and tipo in ($2, $3)
+     order by criado_em, id`,
+    [envio.id, EVENTO_ENVIO_POSTADO, EVENTO_ENVIO_ENTREGUE],
+  ),
+});
+
 const noJob = <T>(loja: Loja, fn: () => Promise<T>) =>
   executarJobDaLoja(contexto, { tenantId: loja.id }, null, fn);
 const rastrear = (loja: Loja, envio: Envio) => noJob(loja, () => rastreio.rastrear(envio.id));
@@ -409,6 +430,70 @@ describe('webhook de rastreio', () => {
     expect(await rastrear(b, daA)).toBe('ignorado');
     expect(provedor.chamadasDe('orders')).toHaveLength(0);
     expect(await estados(a, daA)).toEqual(['gerado', 'gerada']);
+  });
+});
+
+describe('rastreio: eventos da postagem e da entrega', () => {
+  it('postado e entregue gravam a data e um evento cada; consulta repetida não duplica', async () => {
+    const loja = await novaLoja();
+    const envio = await novoEnvio(loja);
+    const dados = { envioId: envio.id, pedidoId: envio.pedidoId };
+    expect(await entregaDe(loja, envio)).toEqual({
+      datas: { postado_em: null, entregue_em: null },
+      eventos: [],
+    });
+    mudar(envio.etiquetas[0]!, 'posted');
+    await rastrear(loja, envio);
+    const postado = await entregaDe(loja, envio);
+    expect(postado).toEqual({
+      datas: { postado_em: expect.any(Date) as Date, entregue_em: null },
+      eventos: [{ tipo: EVENTO_ENVIO_POSTADO, dados }],
+    });
+    await rastrear(loja, envio);
+    expect(await entregaDe(loja, envio)).toEqual(postado);
+
+    mudar(envio.etiquetas[0]!, 'delivered');
+    await rastrear(loja, envio);
+    await rastrear(loja, envio);
+    expect(await entregaDe(loja, envio)).toEqual({
+      datas: { ...postado.datas, entregue_em: expect.any(Date) as Date },
+      eventos: [
+        { tipo: EVENTO_ENVIO_POSTADO, dados },
+        { tipo: EVENTO_ENVIO_ENTREGUE, dados },
+      ],
+    });
+  });
+
+  it('volta a postado depois de não entregue: mantém a data e o evento da primeira vez', async () => {
+    const loja = await novaLoja();
+    const envio = await novoEnvio(loja, { volumes: 2 });
+    const [um, dois] = envio.etiquetas;
+    mudar(um!, 'posted');
+    mudar(dois!, 'posted');
+    expect(await rastrear(loja, envio)).toBe('postado');
+    const primeira = await entregaDe(loja, envio);
+    mudar(um!, 'undelivered');
+    expect(await rastrear(loja, envio)).toBe('nao_entregue');
+    mudar(um!, 'delivered');
+    expect(await rastrear(loja, envio)).toBe('postado');
+    expect(await entregaDe(loja, envio)).toEqual(primeira);
+  });
+
+  it('gerado direto para entregue grava só o entregue; não entregue não grava evento', async () => {
+    const loja = await novaLoja();
+    const [direto, recusado] = [await novoEnvio(loja), await novoEnvio(loja)];
+    mudar(direto.etiquetas[0]!, 'delivered');
+    expect(await rastrear(loja, direto)).toBe('entregue');
+    const { datas, eventos } = await entregaDe(loja, direto);
+    expect(datas).toEqual({ postado_em: null, entregue_em: expect.any(Date) as Date });
+    expect(eventos.map((e) => e.tipo)).toEqual([EVENTO_ENVIO_ENTREGUE]);
+
+    mudar(recusado.etiquetas[0]!, 'undelivered');
+    expect(await rastrear(loja, recusado)).toBe('nao_entregue');
+    expect(await entregaDe(loja, recusado)).toEqual({
+      datas: { postado_em: null, entregue_em: null },
+      eventos: [],
+    });
   });
 });
 

@@ -91,6 +91,9 @@ Detalhes em `docs/integracoes/melhor-envio.md` (seção Rastreio) e no plano `do
 
 **Limitação confirmada com o usuário em 21/12/2026:** com um volume postado, o envio sai de "A enviar" e os volumes restantes não se cancelam pelo painel (só na conta do Melhor Envio). O detalhe do pedido avisa quantos volumes falta postar.
 
+### Eventos da entrega (etapa 6, fatia 2a)
+O envio que fica `postado` ou `entregue` grava `envio.postado` ou `envio.entregue` (só `envioId` e `pedidoId`) e a data em que soubemos (`postado_em`, `entregue_em`), na mesma transação do estado e uma vez por envio. `registrarEntrega` é chamada nos três pontos que podem levar a esses estados: rastreio, fim da compra e cancelamento recusado. Hoje só os e-mails ao comprador os consomem (decisão 0010). Código novo que mude o envio para esses estados também precisa chamá-la.
+
 ## Fatia 8e-b: rastreio no painel e na loja
 Plano: `docs/planos/etapa-5-fatia-8e-b-telas-rastreio.md`. Contrato, banco, API e worker não mudam. Publicar a API da 8e-a antes da loja e do painel.
 

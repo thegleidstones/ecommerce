@@ -67,6 +67,10 @@ const CELULA = 'padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-
 
 export const paragrafo = (texto: string) => `<p style="${TEXTO}">${escapar(texto)}</p>`;
 
+/** Quem chama confere que a URL é https. */
+export const botao = (url: string, rotulo: string) =>
+  `<p style="margin:0 0 16px"><a href="${escapar(url)}" style="display:inline-block;padding:14px 24px;background:#18181b;border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none">${escapar(rotulo)}</a></p>`;
+
 function tabelaDoPedido(dados: DadosEmailPedido): string {
   const linha = (rotulo: string, valor: string, extra = '') =>
     `<tr><td style="${CELULA};color:#27272a;word-break:break-word${extra}">${rotulo}</td>` +

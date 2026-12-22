@@ -1,11 +1,19 @@
 # Resend (e-mail transacional)
 
-Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1. Só o worker o usa. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
+Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a). Só o worker o usa. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
 
 ## Como funciona
-1. `pagamento.criado` ou `pedido.pago` chega ao consumidor `email-pedido`, que põe um job na fila `emails` só com ids.
+1. Um dos eventos abaixo chega ao consumidor `email-pedido`, que põe um job na fila `emails` só com ids.
 2. O job relê o pedido, confere estado, prazo e teto e chama `POST /emails` com `Idempotency-Key` igual ao id da linha em `emails_pedido`.
 3. O desfecho fica na linha: `enviado`, `ignorado` (com o motivo) ou `falhou` (com o código).
+
+| Evento | E-mail | Sai se |
+|---|---|---|
+| `pagamento.criado` | `pedido_recebido` | Pedido aguardando, cobrança no prazo e teto por destinatário |
+| `pedido.pago` | `pedido_pago` | Pago há até 12 h |
+| `pedido.expirado` | `pedido_expirado` | Expirado há até 12 h, "recebido" enviado e nenhum pagamento recebido |
+| `envio.postado` | `pedido_enviado` | Envio ainda `postado`, há até 12 h |
+| `envio.entregue` | `pedido_entregue` | Envio `entregue`, há até 12 h |
 
 | Resposta do Resend | Tratamento |
 |---|---|
@@ -47,4 +55,4 @@ O `User-Agent` é obrigatório: sem ele o Resend responde 403.
 ## Pendências
 - Envio real, entrega e aparência nos leitores de e-mail (Gmail, Outlook): **não verificados**.
 - Conta, domínio e DNS, antes dos pilotos.
-- Webhook de devolução e reclamação (fatia 2).
+- Webhook de devolução e reclamação (fatia 2c).

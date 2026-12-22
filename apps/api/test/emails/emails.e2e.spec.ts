@@ -13,6 +13,7 @@ import {
   FILA_EVENTOS,
   TAREFA_ENVIAR_EMAIL_PEDIDO,
   type TipoEmailPedido,
+  tipoEmailPedidoSchema,
 } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
 import {
@@ -48,6 +49,8 @@ interface OpcoesPedido {
   /** Minutos até o fim da reserva (negativo: já venceu). */
   expiraMin?: number;
   pagoHaHoras?: number;
+  expiradoHaHoras?: number;
+  metodo?: 'pix' | 'cartao';
   cobranca?: boolean;
 }
 
@@ -60,10 +63,10 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
          frete_centavos, total_centavos, cliente_email, cliente_nome, cliente_cpf, cliente_telefone,
          endereco_entrega, chave_idempotencia, hash_corpo, carrinho_resumo, expira_em, pago_em,
          encerrado_em)
-       values ($1, $2, $3, 'pix', 5000, 2000, 7000, $4, $5, $6, $7, '{"logradouro":"Rua Sigilosa"}',
+       values ($1, $2, $3, $11, 5000, 2000, 7000, $4, $5, $6, $7, '{"logradouro":"Rua Sigilosa"}',
          gen_random_uuid(), repeat('a', 64), repeat('b', 64), now() + make_interval(mins => $8),
          case when $3 = 'pago' then now() - make_interval(hours => $9) end,
-         case when $3 = 'expirado' then now() end)
+         case when $3 = 'expirado' then now() - make_interval(hours => $10) end)
        returning id`,
       [
         loja,
@@ -75,6 +78,8 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
         TELEFONE,
         opcoes.expiraMin ?? 30,
         opcoes.pagoHaHoras ?? 0,
+        opcoes.expiradoHaHoras ?? 0,
+        opcoes.metodo ?? 'pix',
       ],
     );
     const id = rows[0]!.id;
@@ -102,6 +107,51 @@ async function criarPedido(opcoes: OpcoesPedido = {}): Promise<{ id: string; ema
     }
     return { id, email };
   });
+}
+
+interface OpcoesEnvio {
+  estado?: string;
+  haHoras?: number;
+  /** Estado de cada etiqueta; as postadas têm código de rastreio. */
+  etiquetas?: string[];
+}
+
+/** Envio do pedido direto no banco, com a data da postagem ou da entrega. */
+async function criarEnvio(pedidoId: string, opcoes: OpcoesEnvio = {}, loja = A): Promise<string> {
+  const { estado = 'postado', haHoras = 0, etiquetas = ['postada'] } = opcoes;
+  return naLoja(pool, loja, async (c) => {
+    const { rows } = await c.query<{ id: string }>(
+      `insert into envios (tenant_id, pedido_id, provedor, servico_id, nome, transportadora, volumes,
+         documento_tipo, estado, solicitado_em, postado_em, entregue_em)
+       values ($1, $2, 'melhor_envio', '1', 'PAC', 'Correios <X>', '[]', 'declaracao', $3, now(),
+         case when $3 = 'postado' then now() - make_interval(hours => $4) end,
+         case when $3 = 'entregue' then now() - make_interval(hours => $4) end)
+       returning id`,
+      [loja, pedidoId, estado, haHoras],
+    );
+    for (const [volume, etiqueta] of etiquetas.entries()) {
+      await c.query(
+        `insert into envio_etiquetas (tenant_id, envio_id, volume, id_externo, estado, rastreio)
+         values ($1, $2, $3, gen_random_uuid()::text, $4, $5)`,
+        [loja, rows[0]!.id, volume, etiqueta, etiqueta === 'gerada' ? null : `AA${volume}BR`],
+      );
+    }
+    return rows[0]!.id;
+  });
+}
+
+const executarSql = (sql: string, valores: unknown[]) =>
+  naLoja(pool, A, (c) => c.query(sql, valores));
+
+/** Pedido expirado que recebeu o "recebido". */
+async function expiradoComRecebido(opcoes: OpcoesPedido = {}) {
+  const pedido = await criarPedido({ ...opcoes, status: 'expirado' });
+  await executarSql(
+    `insert into emails_pedido (tenant_id, pedido_id, tipo, estado, enviado_em)
+     values ($1, $2, 'pedido_recebido', 'enviado', now())`,
+    [A, pedido.id],
+  );
+  return pedido;
 }
 
 const enviar = (pedidoId: string, tipo: TipoEmailPedido = 'pedido_recebido', loja = A) =>
@@ -223,11 +273,67 @@ describe('e-mails do pedido: do evento ao envio', () => {
     expect(JSON.stringify(jobs.map((j) => j.data as unknown))).not.toContain('@');
   });
 
-  it('evento de pagamento malformado não enfileira nada nem trava a fila', async () => {
-    const job = await publicar({ tipo: 'pagamento.criado', agregadoId: randomUUID(), dados: {} });
-    await ate(async () => (await job.getState()) === 'completed');
-    expect(resend.chamadas).toHaveLength(0);
+  it('pedido.expirado, envio.postado e envio.entregue: um e-mail cada, mesmo com o evento repetido', async () => {
+    const expirado = await expiradoComRecebido();
+    const postado = await criarPedido({ status: 'pago' });
+    const entregue = await criarPedido({ status: 'pago' });
+    const envioPostado = await criarEnvio(postado.id);
+    const envioEntregue = await criarEnvio(entregue.id, {
+      estado: 'entregue',
+      etiquetas: ['entregue'],
+    });
+    const jobs = [];
+    for (let i = 0; i < 2; i++) {
+      jobs.push(
+        await publicar({ tipo: 'pedido.expirado', agregadoId: expirado.id, dados: {} }),
+        await publicar({
+          tipo: 'envio.postado',
+          agregadoId: envioPostado,
+          dados: { envioId: envioPostado, pedidoId: postado.id },
+        }),
+        await publicar({
+          tipo: 'envio.entregue',
+          agregadoId: envioEntregue,
+          dados: { envioId: envioEntregue, pedidoId: entregue.id },
+        }),
+      );
+    }
+    const estadoDe = async (id: string, tipo: TipoEmailPedido) =>
+      (await linhas(id)).find((l) => l.tipo === tipo)?.estado;
+    await ate(
+      async () =>
+        (await estadoDe(expirado.id, 'pedido_expirado')) === 'enviado' &&
+        (await estadoDe(postado.id, 'pedido_enviado')) === 'enviado' &&
+        (await estadoDe(entregue.id, 'pedido_entregue')) === 'enviado',
+    );
+    for (const job of jobs) await ate(async () => (await job.getState()) === 'completed');
+    const filaEmails = worker.get<Queue>(FILA_EMAILS, { strict: false });
+    await ate(async () => (await filaEmails.getJobCountByTypes('active', 'waiting')) === 0);
+
+    const recebidos = [expirado, postado, entregue].map((p) => para(p.email));
+    expect(recebidos.map((e) => e.length)).toEqual([1, 1, 1]);
+    const [x, e, f] = recebidos.map((lista) => lista[0]!);
+    expect(x!.subject).toContain('O prazo de pagamento acabou');
+    expect(x!.text).not.toContain(PIX);
+    expect(e!.subject).toContain('Pedido enviado');
+    expect(e!.html).toContain('Correios &lt;X&gt;');
+    expect(e!.text).toContain('https://www.melhorrastreio.com.br/rastreio/AA0BR');
+    expect(f!.subject).toContain('Pedido entregue');
+    for (const { subject, html, text } of [x!, e!, f!]) {
+      for (const dado of [NOME, CPF, TELEFONE, 'Sigilosa', '@exemplo.com']) {
+        expect(`${subject}${html}${text}`).not.toContain(dado);
+      }
+    }
   });
+
+  it.each(['pagamento.criado', 'envio.postado', 'envio.entregue'])(
+    '%s malformado não enfileira nada nem trava a fila',
+    async (tipo) => {
+      const job = await publicar({ tipo, agregadoId: randomUUID(), dados: {} });
+      await ate(async () => (await job.getState()) === 'completed');
+      expect(resend.chamadas).toHaveLength(0);
+    },
+  );
 });
 
 describe('e-mails do pedido: não repetir', () => {
@@ -265,12 +371,98 @@ describe('e-mails do pedido: fora do estado, do prazo ou do teto', () => {
     ['sem cobrança', 'pedido_recebido', { cobranca: false }, 'sem_cobranca'],
     ['pago há mais de 12 h', 'pedido_pago', { status: 'pago', pagoHaHoras: 13 }, 'prazo_vencido'],
     ['"pago" de pedido que aguarda', 'pedido_pago', {}, 'pedido_nao_pago'],
+    ['"expirado" depois pago', 'pedido_expirado', { status: 'pago' }, 'pedido_nao_expirado'],
+    ['expirado sem "recebido"', 'pedido_expirado', { status: 'expirado' }, 'sem_recebido'],
+    [
+      'expirado há mais de 12 h',
+      'pedido_expirado',
+      { status: 'expirado', expiradoHaHoras: 13 },
+      'prazo_vencido',
+    ],
+    ['"enviado" sem envio', 'pedido_enviado', { status: 'pago' }, 'envio_nao_postado'],
+    ['"entregue" sem envio', 'pedido_entregue', { status: 'pago' }, 'envio_nao_entregue'],
   ])('%s: ignorado', async (_caso, tipo, opcoes, motivo) => {
     const pedido = await criarPedido(opcoes);
     await expect(enviar(pedido.id, tipo)).resolves.toBe('ignorado');
     expect(await linhas(pedido.id)).toMatchObject([{ estado: 'ignorado', erro_codigo: motivo }]);
     await expect(enviar(pedido.id, tipo)).resolves.toBe('ja_concluido');
     expect(resend.chamadas).toHaveLength(0);
+  });
+
+  it('expirado com o "recebido" que não saiu: ignorado', async () => {
+    const pedido = await criarPedido({ status: 'expirado' });
+    await enviar(pedido.id, 'pedido_recebido');
+    await expect(enviar(pedido.id, 'pedido_expirado')).resolves.toBe('ignorado');
+    expect((await linhas(pedido.id))[0]).toMatchObject({ erro_codigo: 'sem_recebido' });
+  });
+
+  it.each(['aprovado', 'estornado'])(
+    'expirado com pagamento %s (tardio sem saldo): ignorado',
+    async (status) => {
+      const pedido = await expiradoComRecebido({ cobranca: false });
+      await executarSql(
+        `insert into pagamentos (tenant_id, pedido_id, provedor, chave_idempotencia, id_externo,
+           metodo, valor_centavos, status, estornado_fora_em)
+         values ($1, $2, 'falso', gen_random_uuid(), $3, 'pix', 7000, $4,
+           case when $4 = 'estornado' then now() end)`,
+        [A, pedido.id, `falso_${randomUUID()}`, status],
+      );
+      await expect(enviar(pedido.id, 'pedido_expirado')).resolves.toBe('ignorado');
+      expect((await linhas(pedido.id))[0]).toMatchObject({ erro_codigo: 'pagamento_recebido' });
+      expect(resend.chamadas).toHaveLength(0);
+    },
+  );
+
+  it('expirado e depois pago: os dois e-mails saem', async () => {
+    const pedido = await expiradoComRecebido({ metodo: 'cartao', cobranca: false });
+    await expect(enviar(pedido.id, 'pedido_expirado')).resolves.toBe('enviado');
+    await executarSql(
+      "update pedidos set status = 'pago', pago_em = now(), encerrado_em = null where id = $1",
+      [pedido.id],
+    );
+    await expect(enviar(pedido.id, 'pedido_pago')).resolves.toBe('enviado');
+    const [expirado, pago] = para(pedido.email);
+    expect(expirado!.text).toContain('a fatura');
+    expect(pago!.subject).toContain('Pagamento confirmado');
+  });
+
+  it.each<[string, TipoEmailPedido, OpcoesEnvio, string]>([
+    ['já entregue', 'pedido_enviado', { estado: 'entregue' }, 'envio_nao_postado'],
+    ['não entregue', 'pedido_enviado', { estado: 'nao_entregue' }, 'envio_nao_postado'],
+    ['cancelado', 'pedido_enviado', { estado: 'cancelado' }, 'envio_nao_postado'],
+    ['ainda postado', 'pedido_entregue', {}, 'envio_nao_entregue'],
+    ['postado há mais de 12 h', 'pedido_enviado', { haHoras: 13 }, 'prazo_vencido'],
+    [
+      'entregue há mais de 12 h',
+      'pedido_entregue',
+      { estado: 'entregue', haHoras: 13 },
+      'prazo_vencido',
+    ],
+  ])('envio %s (%s): ignorado', async (_caso, tipo, envio, motivo) => {
+    const pedido = await criarPedido({ status: 'pago' });
+    await criarEnvio(pedido.id, envio);
+    await expect(enviar(pedido.id, tipo)).resolves.toBe('ignorado');
+    expect(await linhas(pedido.id)).toMatchObject([{ estado: 'ignorado', erro_codigo: motivo }]);
+    expect(resend.chamadas).toHaveLength(0);
+  });
+
+  it('envio postado antes da migração (sem data): ignorado', async () => {
+    const pedido = await criarPedido({ status: 'pago' });
+    const envio = await criarEnvio(pedido.id);
+    await executarSql('update envios set postado_em = null where id = $1', [envio]);
+    await expect(enviar(pedido.id, 'pedido_enviado')).resolves.toBe('ignorado');
+    expect(await linhas(pedido.id)).toMatchObject([{ erro_codigo: 'prazo_vencido' }]);
+  });
+
+  it.each([
+    [['postada', 'postada'], false],
+    [['postada', 'gerada'], true],
+    [['postada', 'cancelada'], true],
+  ])('volumes %j: diz que é uma parte? %s', async (etiquetas, parcial) => {
+    const pedido = await criarPedido({ status: 'pago' });
+    await criarEnvio(pedido.id, { etiquetas });
+    await expect(enviar(pedido.id, 'pedido_enviado')).resolves.toBe('enviado');
+    expect(para(pedido.email)[0]!.text.includes('Uma parte do seu pedido')).toBe(parcial);
   });
 
   it('o 6º "recebido" ao mesmo destinatário em 24 h é ignorado, mesmo simultâneo; em outra loja, sai', async () => {
@@ -367,7 +559,8 @@ describe('e-mails do pedido: falhas', () => {
 describe('e-mails do pedido: isolamento entre lojas', () => {
   it('job da loja A com o pedido da B: nada é enviado nem gravado', async () => {
     const daBrisa = await criarPedido({ loja: B });
-    for (const tipo of ['pedido_recebido', 'pedido_pago'] as const) {
+    await criarEnvio(daBrisa.id, {}, B);
+    for (const tipo of tipoEmailPedidoSchema.options) {
       await expect(enviar(daBrisa.id, tipo, A)).resolves.toBe('ignorado');
     }
     expect(resend.chamadas).toHaveLength(0);

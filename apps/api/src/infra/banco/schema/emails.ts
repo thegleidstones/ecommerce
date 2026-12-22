@@ -46,7 +46,11 @@ export const emailsPedido = pgTable(
       columns: [t.tenantId, t.pedidoId],
       foreignColumns: [pedidos.tenantId, pedidos.id],
     }),
-    check('emails_pedido_tipo_valido', sql`${t.tipo} in ('pedido_recebido', 'pedido_pago')`),
+    check(
+      'emails_pedido_tipo_valido',
+      sql`${t.tipo} in ('pedido_recebido', 'pedido_pago', 'pedido_expirado', 'pedido_enviado',
+        'pedido_entregue')`,
+    ),
     check(
       'emails_pedido_estado_valido',
       sql`${t.estado} in ('pendente', 'enviado', 'ignorado', 'falhou')`,

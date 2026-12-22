@@ -1,5 +1,6 @@
 import type { MetodoPagamento } from '@ecommerce/contratos';
 import {
+  botao,
   type ConteudoEmail,
   type DadosEmailPedido,
   dataHora,
@@ -41,9 +42,7 @@ function comoPagar(dados: DadosPedidoRecebido): { html: string; texto: string } 
   if (dados.metodo === 'cartao' && dados.urlPagamento?.startsWith('https://')) {
     const instrucao = 'Pague com cartão na página segura do provedor de pagamento.';
     return {
-      html:
-        paragrafo(instrucao) +
-        `<p style="margin:0 0 16px"><a href="${escapar(dados.urlPagamento)}" style="display:inline-block;padding:14px 24px;background:#18181b;border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none">Pagar com cartão</a></p>`,
+      html: paragrafo(instrucao) + botao(dados.urlPagamento, 'Pagar com cartão'),
       texto: `${instrucao}\n${dados.urlPagamento}`,
     };
   }

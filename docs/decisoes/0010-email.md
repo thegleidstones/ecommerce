@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026). Plano: `docs/planos/etapa-6-fatia-1-email.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026 e fatia 2a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md` e `docs/planos/etapa-6-fatia-2a-emails-entrega.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -24,23 +24,45 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Destinatário          | Relido do pedido sob RLS; nunca em `emails_pedido`, na fila, no log ou em erro.                                                                        | A mensagem de erro do Resend pode repeti-lo: só o status e o nome do erro são registrados.                                      |
 | Falso                 | `EMAIL_PROVEDOR=falso` é o padrão e não envia. O worker o recusa em produção sem `PERMITIR_ADAPTADORES_FALSOS`.                                        | Igual aos outros adaptadores.                                                                                                   |
 
+## Fatia 2a: enviado, entregue e expirado
+
+**Decidido com o usuário em 21/12/2026:** a fatia 2 vira três (2a, 2b e 2c); o "expirado" sai para Pix e cartão, só a quem recebeu o "recebido".
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Gatilhos | `pedido.expirado`, `envio.postado` e `envio.entregue`. Os dois últimos são novos (decisão 0009), gravados na transação que muda o envio. | O rastreio só gravava auditoria. |
+| Prazo | 12 h desde o fato: `encerrado_em`, `postado_em` ou `entregue_em`. Sem data, conta como vencido. | Mesma regra do "pago". Envios anteriores à migração `0030_emails_entrega` não geram e-mail. |
+| Estado do envio | "Enviado" só com o envio em `postado`; "entregue" só em `entregue`. | Se a entrega chegar antes, o "enviado" vira `ignorado`. |
+| Não entregue | Sem e-mail ao comprador. | O lojista precisa agir antes (fatia 4). |
+| Vários volumes | Um "enviado" por pedido, na primeira postagem, e um "entregue", quando todos chegam. Com volume por postar ou cancelado, o texto diz que é uma parte. | A linha é única por pedido e tipo. |
+| Condições do "expirado" | Pedido ainda expirado, "recebido" em `enviado` e nenhum pagamento aprovado ou estornado. | Herda o teto por destinatário e não diz "expirou" a quem já pagou (pagamento tardio sem saldo). |
+| Texto do "expirado" | Não usar mais o código Pix ou a fatura; se já pagou, não pagar de novo e esperar a confirmação. Não afirma que nada foi cobrado. | O pedido pode expirar sem resposta do provedor. |
+| Rastreio no e-mail | Transportadora, códigos e links, os mesmos da página do pedido (`envioDoComprador`). Nada de nome, CPF, telefone ou endereço. | Mantém a regra da fatia 1. |
+
 ## Consequências e limites conhecidos
 
+- **Atraso do "enviado":** sem o webhook do Melhor Envio, a postagem só é vista na varredura diária.
+- **Teto efetivo de 10 mensagens:** quem usa o e-mail de outra pessoa sem pagar gera até 5 "recebidos" e 5 "expirados" por loja em 24 h. O teto global por destinatário (abaixo) deve contar os dois tipos.
+- **"Expirado" perdido com o "recebido" sem resposta:** se o Resend aceitou o "recebido", a resposta se perdeu e o pedido expirou antes da repetição, os dois ficam `ignorado`, e o comprador não é avisado do prazo. Erra para o lado de não mandar e-mail a mais.
+- **Código de volume ainda não postado:** se o provedor já deu o código, ele aparece no e-mail parcial, como na página do pedido, ainda sem movimento.
+- **Volumes seguintes sem aviso:** só a primeira postagem gera e-mail; os outros códigos aparecem na página do pedido.
+- **Deploy da 2a:** um worker antigo recusa o job com tipo novo e aquele e-mail se perde. Trocar todos os workers juntos (ainda não há produção).
 - **Chave de API recusada:** os e-mails desse período viram `falhou` e não são reenviados. O log traz erro com `status` 401 ou 403. Falta alerta (etapa de observabilidade).
 - **`ignorado` depois de envio com resposta perdida:** se o e-mail saiu, a resposta se perdeu e o pedido foi pago antes da repetição, a linha fica `ignorado` com o e-mail entregue. O comprador não é afetado.
 - **`EMAILS_LIGADOS=nao`:** a fila acumula. Ao religar, o que passou do prazo é ignorado.
 - **Teto só por loja e sem os pontos do Gmail:** `v.itima@gmail.com` conta como outro endereço, e cada loja tem o seu teto. Antes de abrir para muitas lojas, somar um teto global por destinatário (HMAC no Redis).
 - **Texto do lojista sai com o nosso domínio:** uma loja ou produto com nome enganoso ("Banco X", "acesse golpe.com") sairia autenticado. Condição para liberar o autocadastro de lojas: revisar o nome da loja ou assinar "Loja X via Plataforma", e neutralizar endereços nos nomes.
-- **Entrega não confirmada:** `enviado` quer dizer aceito pelo Resend. Devolução e reclamação dependem do webhook (fatia 2).
+- **Entrega não confirmada:** `enviado` quer dizer aceito pelo Resend. Devolução e reclamação dependem do webhook (fatia 2c).
 
 ## Próximas fatias
 
-| Fatia | Conteúdo                                                                                |
-| ----- | --------------------------------------------------------------------------------------- |
-| 2     | Enviado, entregue e expirado; e-mail de contato da loja (`Reply-To`); webhook do Resend |
-| 3     | Redefinir senha e convite do lojista por e-mail                                         |
-| 4     | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha)           |
+| Fatia | Conteúdo |
+|---|---|
+| 2b | E-mail de contato da loja, opcional no painel, usado como `Reply-To` |
+| 2c | Webhook do Resend: devolução e reclamação |
+| 3 | Redefinir senha e convite do lojista por e-mail |
+| 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
 
 ## Dúvida para o jurídico
 
-O e-mail do comprador e os itens do pedido passam pelo Resend, empresa fora do Brasil. Conferir o aviso de privacidade, o contrato de operador e a base para a transferência internacional (LGPD).
+O e-mail do comprador, os itens do pedido e o código de rastreio passam pelo Resend, empresa fora do Brasil. Conferir o aviso de privacidade, o contrato de operador e a base para a transferência internacional (LGPD).

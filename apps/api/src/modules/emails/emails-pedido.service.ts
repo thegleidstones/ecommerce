@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { metodoPagamentoSchema } from '@ecommerce/contratos';
-import { and, asc, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import {
   emailsPedido,
+  envioEtiquetas,
+  envios,
   pagamentos,
   pedidoItens,
   pedidos,
@@ -12,7 +14,12 @@ import {
 } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import type { TipoEmailPedido } from '../../infra/filas/filas.js';
+import { POSTADAS } from '../frete/envios.js';
+import { envioDoComprador } from '../pedidos/envio-do-comprador.js';
 import { type ConteudoEmail, remetenteDaLoja } from './modelos/base.js';
+import { pedidoEntregue } from './modelos/pedido-entregue.js';
+import { pedidoEnviado } from './modelos/pedido-enviado.js';
+import { pedidoExpirado } from './modelos/pedido-expirado.js';
 import { pedidoPago } from './modelos/pedido-pago.js';
 import { pedidoRecebido } from './modelos/pedido-recebido.js';
 import { ErroProvedorEmail, PROVEDOR_EMAIL, type ProvedorEmail } from './provedor-email.js';
@@ -21,10 +28,10 @@ import { ErroProvedorEmail, PROVEDOR_EMAIL, type ProvedorEmail } from './provedo
 export const TETO_RECEBIDOS_POR_DESTINATARIO = 5;
 
 /**
- * Prazo do "pago", contado de `pago_em`. Somado às repetições da fila (cerca de 6 h), fica dentro das
- * 24 h em que o Resend lembra a chave de idempotência.
+ * Prazo dos e-mails de um fato (pago, expirado, enviado, entregue), contado dele. Somado às repetições
+ * da fila (cerca de 6 h), fica dentro das 24 h em que o Resend lembra a chave de idempotência.
  */
-export const PRAZO_EMAIL_PAGO_MS = 12 * 3_600_000;
+export const PRAZO_EMAIL_MS = 12 * 3_600_000;
 
 /** Endereço usado só com o provedor falso, quando EMAIL_REMETENTE não foi definida. */
 const REMETENTE_FALSO = 'pedidos@loja.invalid';
@@ -36,7 +43,12 @@ type MotivoIgnorado =
   | 'pedido_nao_pago'
   | 'prazo_vencido'
   | 'sem_cobranca'
-  | 'limite_destinatario';
+  | 'limite_destinatario'
+  | 'pedido_nao_expirado'
+  | 'sem_recebido'
+  | 'pagamento_recebido'
+  | 'envio_nao_postado'
+  | 'envio_nao_entregue';
 
 interface EmailPronto {
   emailId: string;
@@ -45,13 +57,19 @@ interface EmailPronto {
   conteudo: ConteudoEmail;
 }
 
+type Montado = Pick<EmailPronto, 'remetente' | 'conteudo'>;
+
 type LinhaPedido = typeof pedidos.$inferSelect;
+
+/** Sem data, o fato é anterior ao registro dela: conta como vencido. */
+const venceuPrazo = (fato: Date | null, agora: number) =>
+  !fato || agora - fato.getTime() > PRAZO_EMAIL_MS;
 
 /** `ana+1@x.com` e `ana+2@x.com` caem na mesma caixa: contam juntos no teto. */
 const semSufixo = (email: string) => email.replace(/\+[^@]*@/, '@');
 
 /**
- * E-mails do pedido ao comprador (etapa 6, fatia 1; decisão 0010). Idempotente: uma linha por pedido
+ * E-mails do pedido ao comprador (etapa 6, fatias 1 e 2a; decisão 0010). Idempotente: uma linha por pedido
  * e tipo, cujo id é a chave de idempotência no provedor.
  *   1. Numa transação, relê o pedido sob RLS, cria (ou reaproveita) a linha e confere o estado, o
  *      prazo e o teto; fora deles, `ignorado`.
@@ -219,19 +237,137 @@ export class EmailsPedidoService {
   }
 
   /** Confere o estado e o prazo e monta a mensagem; devolve o motivo quando não cabe enviar. */
-  private async montar(
+  private montar(
     tx: Transacao,
     pedido: LinhaPedido,
     tipo: TipoEmailPedido,
     agora = Date.now(),
-  ): Promise<Pick<EmailPronto, 'remetente' | 'conteudo'> | MotivoIgnorado> {
-    if (tipo === 'pedido_pago') {
-      if (pedido.status !== 'pago' || !pedido.pagoEm) return 'pedido_nao_pago';
-      if (agora - pedido.pagoEm.getTime() > PRAZO_EMAIL_PAGO_MS) return 'prazo_vencido';
-      const base = await this.dadosBase(tx, pedido);
-      return { remetente: this.remetente(base.lojaNome), conteudo: pedidoPago(base) };
+  ): Promise<Montado | MotivoIgnorado> {
+    switch (tipo) {
+      case 'pedido_recebido':
+        return this.montarRecebido(tx, pedido, agora);
+      case 'pedido_pago':
+        return this.montarPago(tx, pedido, agora);
+      case 'pedido_expirado':
+        return this.montarExpirado(tx, pedido, agora);
+      case 'pedido_enviado':
+      case 'pedido_entregue':
+        return this.montarEntrega(tx, pedido, tipo, agora);
     }
+  }
 
+  private async montarPago(
+    tx: Transacao,
+    pedido: LinhaPedido,
+    agora: number,
+  ): Promise<Montado | MotivoIgnorado> {
+    if (pedido.status !== 'pago' || !pedido.pagoEm) return 'pedido_nao_pago';
+    if (venceuPrazo(pedido.pagoEm, agora)) return 'prazo_vencido';
+    const base = await this.dadosBase(tx, pedido);
+    return { remetente: this.remetente(base.lojaNome), conteudo: pedidoPago(base) };
+  }
+
+  /**
+   * Só a quem recebeu o "recebido" (herda o teto por destinatário) e sem pagamento recebido: o tardio
+   * sem saldo deixa o pedido expirado com o dinheiro a devolver.
+   */
+  private async montarExpirado(
+    tx: Transacao,
+    pedido: LinhaPedido,
+    agora: number,
+  ): Promise<Montado | MotivoIgnorado> {
+    if (pedido.status !== 'expirado') return 'pedido_nao_expirado';
+    if (venceuPrazo(pedido.encerradoEm, agora)) return 'prazo_vencido';
+    const [recebido] = await tx
+      .select({ id: emailsPedido.id })
+      .from(emailsPedido)
+      .where(
+        and(
+          eq(emailsPedido.tenantId, pedido.tenantId),
+          eq(emailsPedido.pedidoId, pedido.id),
+          eq(emailsPedido.tipo, 'pedido_recebido'),
+          eq(emailsPedido.estado, 'enviado'),
+        ),
+      );
+    if (!recebido) return 'sem_recebido';
+    const [pagamento] = await tx
+      .select({ id: pagamentos.id })
+      .from(pagamentos)
+      .where(
+        and(
+          eq(pagamentos.tenantId, pedido.tenantId),
+          eq(pagamentos.pedidoId, pedido.id),
+          inArray(pagamentos.status, ['aprovado', 'estornado']),
+        ),
+      )
+      .limit(1);
+    if (pagamento) return 'pagamento_recebido';
+    const base = await this.dadosBase(tx, pedido);
+    return {
+      remetente: this.remetente(base.lojaNome),
+      conteudo: pedidoExpirado({
+        ...base,
+        metodo: metodoPagamentoSchema.parse(pedido.metodoPagamento),
+      }),
+    };
+  }
+
+  /** Enviado e entregue: o envio vigente precisa estar exatamente nesse estado. */
+  private async montarEntrega(
+    tx: Transacao,
+    pedido: LinhaPedido,
+    tipo: 'pedido_enviado' | 'pedido_entregue',
+    agora: number,
+  ): Promise<Montado | MotivoIgnorado> {
+    const { tenantId, id: pedidoId } = pedido;
+    const enviado = tipo === 'pedido_enviado';
+    const foraDoEstado = enviado ? 'envio_nao_postado' : 'envio_nao_entregue';
+    const [envio] = await tx
+      .select({ id: envios.id, postadoEm: envios.postadoEm, entregueEm: envios.entregueEm })
+      .from(envios)
+      .where(
+        and(
+          eq(envios.tenantId, tenantId),
+          eq(envios.pedidoId, pedidoId),
+          eq(envios.estado, enviado ? 'postado' : 'entregue'),
+        ),
+      )
+      // Travado: o estado não muda entre esta leitura e a dos códigos.
+      .for('share');
+    if (!envio) return foraDoEstado;
+    if (venceuPrazo(enviado ? envio.postadoEm : envio.entregueEm, agora)) return 'prazo_vencido';
+    const visto = await envioDoComprador(tx, tenantId, pedidoId);
+    if (!visto) return foraDoEstado;
+    // Volume ainda não postado, ou cancelado: o e-mail fala de uma parte do pedido.
+    const [faltando] = await tx
+      .select({ id: envioEtiquetas.id })
+      .from(envioEtiquetas)
+      .where(
+        and(
+          eq(envioEtiquetas.tenantId, tenantId),
+          eq(envioEtiquetas.envioId, envio.id),
+          notInArray(envioEtiquetas.estado, [...POSTADAS]),
+        ),
+      )
+      .limit(1);
+    const base = await this.dadosBase(tx, pedido);
+    const dados = {
+      ...base,
+      transportadora: visto.transportadora,
+      rastreios: visto.rastreios,
+      parcial: faltando !== undefined,
+    };
+    return {
+      remetente: this.remetente(base.lojaNome),
+      conteudo: enviado ? pedidoEnviado(dados) : pedidoEntregue(dados),
+    };
+  }
+
+  private async montarRecebido(
+    tx: Transacao,
+    pedido: LinhaPedido,
+    agora: number,
+  ): Promise<Montado | MotivoIgnorado> {
     if (pedido.status !== 'aguardando_pagamento') return 'pedido_nao_aguarda';
     const [cobranca] = await tx
       .select({

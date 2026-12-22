@@ -3,7 +3,6 @@ import { Injectable } from '@nestjs/common';
 import {
   type ClienteCheckout,
   type EnderecoEntrega,
-  envioCompradorSchema,
   type EnvioComprador,
   enderecoEntregaSchema,
   type MetodoPagamento,
@@ -13,15 +12,12 @@ import {
   statusPedidoSchema,
   metodoPagamentoSchema,
   statusPagamentoSchema,
-  urlRastreio,
   VALIDADE_RESERVA_MIN,
 } from '@ecommerce/contratos';
-import { and, asc, desc, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
 import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import {
-  envioEtiquetas,
-  envios,
   pagamentos,
   pedidoItens,
   pedidos,
@@ -29,6 +25,7 @@ import {
 } from '../../infra/banco/schema/index.js';
 import { EstoqueService } from '../catalogo/estoque.service.js';
 import { type FreteDoPedido, freteDoPedidoSchema } from '../frete/frete-do-pedido.js';
+import { envioDoComprador } from './envio-do-comprador.js';
 import { efeitoNasReservas, transicaoPermitida } from './transicoes-pedido.js';
 
 type LinhaPedido = typeof pedidos.$inferSelect;
@@ -315,49 +312,8 @@ export class PedidosService {
             simulavel: pagamentoSimulavel(pedido.status, pagamento),
           }
         : null,
-      await this.envioDoComprador(tx, pedido),
+      await envioDoComprador(tx, pedido.tenantId, pedido.id),
     );
-  }
-
-  /**
-   * Entrega vista pelo comprador (etapa 5, fatia 8e): só depois da postagem, e só a situação, a
-   * transportadora e os códigos. No máximo um envio vigente por pedido (envios_pedido_vigente_key).
-   */
-  private async envioDoComprador(
-    tx: Transacao,
-    { tenantId, id }: LinhaPedido,
-  ): Promise<EnvioComprador | null> {
-    const [envio] = await tx
-      .select({ id: envios.id, estado: envios.estado, transportadora: envios.transportadora })
-      .from(envios)
-      .where(
-        and(
-          eq(envios.tenantId, tenantId),
-          eq(envios.pedidoId, id),
-          inArray(envios.estado, envioCompradorSchema.shape.situacao.options),
-        ),
-      );
-    if (!envio) return null;
-    const etiquetas = await tx
-      .select({ rastreio: envioEtiquetas.rastreio })
-      .from(envioEtiquetas)
-      .where(
-        and(
-          eq(envioEtiquetas.tenantId, tenantId),
-          eq(envioEtiquetas.envioId, envio.id),
-          ne(envioEtiquetas.estado, 'cancelada'),
-          isNotNull(envioEtiquetas.rastreio),
-        ),
-      )
-      .orderBy(asc(envioEtiquetas.volume));
-    return {
-      situacao: envioCompradorSchema.shape.situacao.parse(envio.estado),
-      transportadora: envio.transportadora,
-      rastreios: etiquetas.flatMap(({ rastreio: codigo }) => {
-        const url = codigo ? urlRastreio(codigo) : null;
-        return codigo && url ? [{ codigo, url }] : [];
-      }),
-    };
   }
 
   /**

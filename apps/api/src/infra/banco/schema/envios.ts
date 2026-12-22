@@ -20,7 +20,7 @@ import { tenants } from './tenants.js';
 /*
  * Etiqueta de envio dos pedidos (etapa 5, fatia 8d; decisão 0009). Um envio por pedido (fora os
  * cancelados), uma etiqueta por volume. Só o papel app, com RLS forçado; sem DELETE; UPDATE só por
- * coluna (migrações 0027 e 0028). Regras de transição no EnviosService, nunca em trigger.
+ * coluna (migrações 0027, 0028 e 0030). Regras de transição no EnviosService, nunca em trigger.
  */
 
 const tenantId = () =>
@@ -54,6 +54,12 @@ export const envios = pgTable(
     cancelamentoSolicitadoEm: instante('cancelamento_solicitado_em'),
     /** Última tentativa de rastreio (fatia 8e): a varredura consulta uma vez por dia. */
     rastreadoEm: instante('rastreado_em'),
+    /**
+     * Quando soubemos da postagem e da entrega (etapa 6, fatia 2a), não a data da transportadora: o
+     * prazo dos e-mails conta daqui. Nulas nos envios anteriores à migração 0030.
+     */
+    postadoEm: instante('postado_em'),
+    entregueEm: instante('entregue_em'),
     ...marcasDeTempo,
   },
   (t) => [

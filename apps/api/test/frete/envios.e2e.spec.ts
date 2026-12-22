@@ -23,6 +23,7 @@ import { EnvioCancelamentoConsumidor } from '../../src/modules/frete/envio-cance
 import { EnvioSolicitadoConsumidor } from '../../src/modules/frete/envio-solicitado.consumidor.js';
 import {
   EVENTO_ENVIO_CANCELAMENTO,
+  EVENTO_ENVIO_POSTADO,
   EVENTO_ENVIO_SOLICITADO,
 } from '../../src/modules/frete/envios.js';
 import { type DesfechoEnvio, EnviosService } from '../../src/modules/frete/envios.service.js';
@@ -341,6 +342,16 @@ const etiquetasDe = (loja: Loja, pedidoId: string) =>
     [pedidoId],
   );
 
+/** Envios do pedido com a data da postagem, e o evento dela (etapa 6, fatia 2a). */
+const postagens = (loja: Loja, pedidoId: string) =>
+  consultar<{ marcado: boolean; dados: unknown }>(
+    loja.id,
+    `select v.postado_em is not null as marcado, o.dados from envios v
+       left join outbox_eventos o on o.tenant_id = v.tenant_id and o.agregado_id = v.id and o.tipo = $2
+     where v.pedido_id = $1`,
+    [pedidoId, EVENTO_ENVIO_POSTADO],
+  );
+
 beforeAll(async () => {
   provedor = await MelhorEnvioFalso.iniciar();
   const config = carregarConfiguracao({
@@ -559,6 +570,9 @@ describe('etiqueta: compra', () => {
     const { envio } = await detalhe(loja, pedidoId);
     expect(envio!.estado).toBe('postado');
     expect(envio!.etiquetas.map((e) => e.estado)).toEqual(['postada', 'gerada']);
+    expect(await postagens(loja, pedidoId)).toEqual([
+      { marcado: true, dados: { envioId: envio!.id, pedidoId } },
+    ]);
   });
 
   it('recusa definitiva com a etiqueta paga: grava o estado real e a nova tentativa não compra de novo', async () => {
@@ -727,6 +741,9 @@ describe('etiqueta: cancelamento', () => {
       etiquetas: [{ estado: 'postada' }],
       erroCodigo: 'cancelamento_recusado',
     });
+    expect(await postagens(loja, pedidoId)).toEqual([
+      { marcado: true, dados: { envioId: expect.any(String) as string, pedidoId } },
+    ]);
     // Recusa do provedor (422) também volta.
     const outro = await novoPedido(loja);
     await comprarEProcessar(loja, outro);
@@ -737,6 +754,7 @@ describe('etiqueta: cancelamento', () => {
       estado: 'gerado',
       erroCodigo: 'cancelamento_recusado',
     });
+    expect(await postagens(loja, outro)).toEqual([{ marcado: false, dados: null }]);
   });
 });
 
