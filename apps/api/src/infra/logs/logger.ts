@@ -138,7 +138,10 @@ export function criarLogger(
 
 type Nivel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
 
-/** Adapta o pino ao LoggerService do NestJS (mensagem, [stack], [contexto]). */
+/**
+ * Adapta o pino ao LoggerService do NestJS (mensagem ou objeto, [texto], [stack], [contexto]).
+ * O texto vai para `msg`, que não passa pelo redact: só texto fixo, nunca `erro.message`.
+ */
 export class LoggerPino implements LoggerService {
   constructor(private readonly logger: Logger) {}
 
@@ -162,21 +165,35 @@ export class LoggerPino implements LoggerService {
   }
 
   private escrever(nivel: Nivel, mensagem: unknown, extras: unknown[]): void {
-    const ultimo = extras.at(-1);
-    const contexto = typeof ultimo === 'string' ? ultimo : undefined;
-    const stack = nivel === 'error' && extras.length > 1 ? extras[0] : undefined;
-    const campos = { contexto, ...(typeof stack === 'string' ? { stack } : {}) };
+    const { contexto, texto, stack } = separarExtras(nivel, mensagem, extras);
+    const campos = { contexto, ...(stack ? { stack } : {}) };
     if (mensagem instanceof Error && erroDeBanco(mensagem)) {
-      // Erro do Drizzle/pg: a mensagem traz consulta e parâmetros; o detail, valores. Só o resumo.
-      this.logger[nivel]({ ...campos, erro: resumoDoErro(mensagem) }, 'erro de banco');
+      // Erro do Drizzle/pg: a mensagem (e a stack, que a repete) traz consulta e parâmetros; o
+      // detail, valores. Só o resumo.
+      this.logger[nivel]({ contexto, erro: resumoDoErro(mensagem) }, 'erro de banco');
     } else if (mensagem instanceof Error) {
-      this.logger[nivel]({ ...campos, err: mensagem }, mensagem.message);
+      this.logger[nivel]({ ...campos, err: mensagem }, texto ?? mensagem.message);
     } else if (typeof mensagem === 'string') {
-      this.logger[nivel](campos, mensagem);
+      this.logger[nivel](campos, texto ? `${mensagem}: ${texto}` : mensagem);
     } else {
-      this.logger[nivel]({ ...campos, dados: mensagem });
+      this.logger[nivel]({ ...campos, dados: mensagem }, texto);
     }
   }
+}
+
+/**
+ * Separa o que vem depois da mensagem. O Logger do Nest acrescenta o próprio contexto por último;
+ * sem contexto, o único extra de `warn({ ... }, 'texto do aviso')` é o texto. O contexto é um nome
+ * de classe, sem espaços: é o que distingue os dois. A stack só é registrada em `error`; nos outros
+ * níveis é descartada, para nunca ir parar em `msg`.
+ */
+function separarExtras(nivel: Nivel, mensagem: unknown, extras: unknown[]) {
+  const textos = extras.filter((extra) => typeof extra === 'string');
+  const posicao = textos.findIndex((texto) => /\n\s+at /.test(texto));
+  const stack = posicao >= 0 ? textos.splice(posicao, 1)[0] : undefined;
+  const soTexto = typeof mensagem !== 'string' && textos.length === 1 && /\s/.test(textos[0] ?? '');
+  const contexto = soTexto ? undefined : textos.pop();
+  return { contexto, texto: textos[0], stack: nivel === 'error' ? stack : undefined };
 }
 
 /** Erro vindo do banco (Drizzle embrulha o do pg em `cause`, com `code` SQLSTATE). */

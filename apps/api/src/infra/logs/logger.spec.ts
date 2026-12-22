@@ -1,5 +1,6 @@
 import { Writable } from 'node:stream';
 import { setTimeout as esperar } from 'node:timers/promises';
+import { Logger } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { ContextoRequisicao } from '../contexto/contexto.js';
 import { criarLogger, LoggerPino } from './logger.js';
@@ -185,5 +186,100 @@ describe('logger', () => {
     expect(linhas[0]).toMatchObject({
       erro: { codigo: '23505', restricao: 'pedidos_tenant_chave_key' },
     });
+  });
+});
+
+describe('LoggerPino pelo Logger do Nest', () => {
+  function capturarNest(contexto?: string) {
+    const { linhas, logger } = capturar();
+    Logger.overrideLogger(new LoggerPino(logger));
+    return { linhas, nest: contexto ? new Logger(contexto) : new Logger() };
+  }
+
+  for (const nivel of ['warn', 'error'] as const) {
+    it(`${nivel} com objeto e texto: texto em msg, objeto em dados e contexto`, () => {
+      const { linhas, nest } = capturarNest('MeuServico');
+      nest[nivel]({ pedidoId: 'p1' }, 'cobrança recusada');
+      expect(linhas[0]).toMatchObject({
+        contexto: 'MeuServico',
+        dados: { pedidoId: 'p1' },
+        msg: 'cobrança recusada',
+      });
+      expect(linhas[0]).not.toHaveProperty('stack');
+    });
+
+    it(`${nivel} com objeto e texto, sem contexto`, () => {
+      const { linhas, nest } = capturarNest();
+      nest[nivel]({ pedidoId: 'p1' }, 'cobrança recusada');
+      expect(linhas[0]).toMatchObject({ dados: { pedidoId: 'p1' }, msg: 'cobrança recusada' });
+      expect(linhas[0]).not.toHaveProperty('contexto');
+      expect(linhas[0]).not.toHaveProperty('stack');
+    });
+
+    it(`${nivel} só com objeto mantém o contexto e não inventa msg`, () => {
+      const { linhas, nest } = capturarNest('MeuServico');
+      nest[nivel]({ pedidoId: 'p1' });
+      expect(linhas[0]).toMatchObject({ contexto: 'MeuServico', dados: { pedidoId: 'p1' } });
+      expect(linhas[0]).not.toHaveProperty('msg');
+    });
+
+    it(`${nivel} com objeto e texto continua ocultando os campos sensíveis`, () => {
+      const { linhas, nest } = capturarNest('MeuServico');
+      nest[nivel](
+        { email: 'oculto-1', chaveApi: 'oculto-2', pedido: { clienteCpf: 'oculto-3' } },
+        'cobrança recusada',
+      );
+      expect(linhas[0]).toMatchObject({ msg: 'cobrança recusada', dados: { email: '[oculto]' } });
+      expect(JSON.stringify(linhas[0])).not.toContain('oculto-');
+    });
+  }
+
+  it('a stack de verdade sai em stack, com texto ou objeto e com ou sem contexto', () => {
+    const stack = new Error('falhou').stack;
+    const { linhas, nest } = capturarNest('MeuServico');
+    nest.error('falha ao cobrar', stack);
+    nest.error({ pedidoId: 'p1' }, 'falha ao cobrar', stack);
+    new Logger().error('falha ao cobrar', stack);
+    expect(linhas[0]).toMatchObject({ contexto: 'MeuServico', msg: 'falha ao cobrar', stack });
+    expect(linhas[1]).toMatchObject({
+      contexto: 'MeuServico',
+      dados: { pedidoId: 'p1' },
+      msg: 'falha ao cobrar',
+      stack,
+    });
+    expect(linhas[2]).toMatchObject({ msg: 'falha ao cobrar', stack });
+    expect(linhas[2]).not.toHaveProperty('contexto');
+  });
+
+  it('warn e fatal descartam a stack, sem levá-la para msg', () => {
+    const { linhas, nest } = capturarNest('MeuServico');
+    const { stack } = new Error('Failed query: params: 52998224725');
+    nest.warn('falhou', stack);
+    nest.warn({ pedidoId: 'p1' }, stack);
+    nest.fatal('falhou', stack);
+    expect(linhas).toHaveLength(3);
+    expect(JSON.stringify(linhas)).not.toContain('52998224725');
+    expect(linhas[0]).toMatchObject({ contexto: 'MeuServico', msg: 'falhou' });
+  });
+
+  it('Error com texto: texto em msg, erro e stack em err', () => {
+    const { linhas, nest } = capturarNest('MeuServico');
+    const erro = new Error('falhou');
+    nest.error(erro, 'falha ao cobrar');
+    nest.error(erro);
+    expect(linhas[0]).toMatchObject({
+      contexto: 'MeuServico',
+      msg: 'falha ao cobrar',
+      err: { message: 'falhou', stack: erro.stack },
+    });
+    expect(linhas[1]).toMatchObject({ contexto: 'MeuServico', msg: 'falhou' });
+  });
+
+  it('erro de banco com a stack junto continua só com o resumo', () => {
+    const { linhas, nest } = capturarNest('MeuServico');
+    const erro = new Error('Failed query: insert ... params: 52998224725');
+    nest.error(erro, erro.stack);
+    expect(linhas[0]).toMatchObject({ contexto: 'MeuServico', msg: 'erro de banco' });
+    expect(JSON.stringify(linhas[0])).not.toContain('52998224725');
   });
 });
