@@ -10,7 +10,7 @@ Login do lojista, login da equipe com segundo fator obrigatório e convite do do
 |---|---|---|
 | Banco da 0002 | Funções SECURITY DEFINER e papéis mínimos, como no resto do núcleo | Precisa de um papel com CRUD genérico nas tabelas de usuário e de colunas que ele impõe |
 | Dois logins (lojista e equipe) | Sessão marcada com o domínio de login, conferida pelo autenticador | Duas instâncias, com rotas genéricas expostas em cada uma |
-| Acesso assistido (2b) | Mais um tipo de sessão no mesmo mecanismo | O plugin de impersonação não atende (motivo, prazo, papel na loja) |
+| Acesso assistido (2b) | A sessão da equipe, mais um acesso aberto à loja (etapa 7, fatia 5a; decisão 0011) | O plugin de impersonação não atende (motivo, prazo, papel na loja) |
 | Pronto de fábrica | Não: verificação de e-mail e passkeys ficam para depois (a redefinição de senha veio na etapa 6, fatia 3b) | Sim |
 
 O risco de manter código de segurança próprio é mitigado com bibliotecas consagradas (`@node-rs/argon2`, `otpauth`, `@fastify/cookie`), revisão do `seguranca-revisor` e o teste de invasão antes do lançamento comercial (seção 5).

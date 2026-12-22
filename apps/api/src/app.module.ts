@@ -9,6 +9,7 @@ import { ErrosModule } from './infra/erros/erros.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { AuthLojistaModule } from './modules/auth-lojista/auth-lojista.module.js';
+import { MasterAcessoModule } from './modules/master-acesso/master-acesso.module.js';
 import { MasterAuthModule } from './modules/master-auth/master-auth.module.js';
 import { MasterEquipeModule } from './modules/master-equipe/master-equipe.module.js';
 import { MasterEventosModule } from './modules/master-eventos/master-eventos.module.js';
@@ -46,6 +47,7 @@ export class AppModule {
         MasterEquipeModule,
         MasterLojasModule,
         MasterEventosModule,
+        MasterAcessoModule,
         PainelLojaModule,
         CatalogoModule,
         AparenciaModule,

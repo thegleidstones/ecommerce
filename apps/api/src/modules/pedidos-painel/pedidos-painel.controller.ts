@@ -29,8 +29,9 @@ import { PedidosPainelService } from './pedidos-painel.service.js';
 /**
  * Pedidos no painel do lojista (loja no cabeçalho x-loja, conferida pelo guard). Leitura, o estorno
  * de pagamento divergente (só o dono; etapa 5, fatia 5a), a etiqueta de envio (fatia 8d) e o
- * cancelamento do pedido pago (fatia 9a), os dois do dono e do gerente, auditados no serviço. A leitura do lojista não é auditada, como no catálogo; o acesso assistido da equipe (Master), quando
- * existir, terá de auditar estas rotas (decisão 0007).
+ * cancelamento do pedido pago (fatia 9a), os dois do dono e do gerente, auditados no serviço. A leitura
+ * do lojista não é auditada, como no catálogo; a da equipe, no acesso assistido, é: o GuardLojista
+ * grava cada requisição (decisão 0011).
  */
 @Controller('painel')
 export class PedidosPainelController {

@@ -1,6 +1,7 @@
 // Schemas das tabelas (Drizzle). Toda tabela de dados de loja segue a skill nova-tabela-multitenant
 // (tenant_id, política RLS com TO <papel>, grants explícitos e teste de isolamento).
 // RLS, políticas, grants, partições e funções ficam na migração custom (drizzle/0001_*.sql).
+export * from './acessos-assistidos.js';
 export * from './auditoria-loja.js';
 export * from './auditoria-plataforma.js';
 export * from './credenciais.js';

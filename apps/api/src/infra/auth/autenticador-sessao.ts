@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import type { Autenticador } from './autenticador.js';
+import { type Autenticador, dominioDaSessao } from './autenticador.js';
 import { COOKIES } from './cookies.js';
 import type { TipoAcesso } from './metadados.js';
 import { SessoesService } from './sessoes.service.js';
@@ -15,7 +15,8 @@ export class AutenticadorSessao implements Autenticador {
   constructor(private readonly sessoes: SessoesService) {}
 
   async autenticar(requisicao: FastifyRequest, tipo: TipoAcesso): Promise<Principal | null> {
-    const usuarioId = await this.sessoes.ler(tipo, requisicao.cookies[COOKIES[tipo]]);
-    return usuarioId ? { tipo, id: usuarioId } : null;
+    const dominio = dominioDaSessao(requisicao, tipo);
+    const usuarioId = await this.sessoes.ler(dominio, requisicao.cookies[COOKIES[dominio]]);
+    return usuarioId ? { tipo: dominio, id: usuarioId } : null;
   }
 }

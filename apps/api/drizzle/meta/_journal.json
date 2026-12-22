@@ -295,6 +295,13 @@
       "when": 1797959254635,
       "tag": "0041_equipe_links_acesso",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797974522385,
+      "tag": "0042_acessos_assistidos",
+      "breakpoints": true
     }
   ]
 }

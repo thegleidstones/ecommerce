@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { LinkAcesso } from '@ecommerce/contratos';
+import { type LinkAcesso, papelEquipeSchema, type PapelEquipe } from '@ecommerce/contratos';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { type AutorRegistro, registrarAuditoriaPlataforma } from '../auditoria/auditoria.js';
 import { hashDoToken } from '../auth/token-link.js';
@@ -17,6 +17,29 @@ import type { TransacaoPlataforma } from './banco-plataforma.service.js';
  */
 
 const VALIDADE_LINK_MS = 24 * 3600_000;
+
+/** O papel da pessoa, ou null se ela estiver inativa ou sem o acesso em dia. */
+export async function papelAtivo(
+  tx: TransacaoPlataforma,
+  usuarioId: string,
+): Promise<PapelEquipe | null> {
+  const [usuario] = await tx
+    .select({
+      papel: usuariosEquipe.papel,
+      ativo: usuariosEquipe.ativo,
+      totpAtivadoEm: credenciaisEquipe.totpAtivadoEm,
+      cadastroLiberado: credenciaisEquipe.cadastro2faLiberado,
+      bloqueadoEm: credenciaisEquipe.segundoFatorBloqueadoEm,
+    })
+    .from(usuariosEquipe)
+    .innerJoin(credenciaisEquipe, eq(credenciaisEquipe.usuarioId, usuariosEquipe.id))
+    .where(eq(usuariosEquipe.id, usuarioId));
+  // Bloqueada ou com o segundo fator refeito, a pessoa depende de um link novo: a sessão antiga não
+  // vale, mesmo que ainda esteja no Redis (o comando do primeiro administrador não o acessa).
+  const precisaDeLink =
+    usuario?.bloqueadoEm || (!usuario?.totpAtivadoEm && !usuario?.cadastroLiberado);
+  return usuario?.ativo && !precisaDeLink ? papelEquipeSchema.parse(usuario.papel) : null;
+}
 
 /** Condição do link que ainda não foi usado nem revogado (pode estar vencido). */
 export const linkAberto = and(

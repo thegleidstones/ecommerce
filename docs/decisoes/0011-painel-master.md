@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a, 3b e 4 feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md`, `etapa-7-fatia-3-equipe.md` e `etapa-7-fatia-4-problemas-outbox.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2, 3a, 3b, 4 e 5a feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md`, `etapa-7-fatia-3-equipe.md`, `etapa-7-fatia-4-problemas-outbox.md` e `etapa-7-fatia-5a-acesso-assistido-api.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -43,7 +43,7 @@ Os e-mails ao dono estão na decisão 0010.
 
 ### Limites da fatia 2
 
-- Com o painel fechado, o lojista não envia pedidos já pagos nem devolve dinheiro. A equipe só poderá ajudar com o acesso assistido (fatia 5).
+- Com o painel fechado, o lojista não envia pedidos já pagos nem devolve dinheiro. A equipe faz isso pelo acesso assistido (fatia 5a).
 - Os links do pedido nos e-mails ao comprador dão 404 durante a suspensão.
 - Os outros avisos ao lojista, como "pedido pago", continuam saindo, com links para o painel fechado.
 - Uma compra que já passou pelo guard no instante da suspensão ainda é concluída.
@@ -150,6 +150,40 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 - Se o Redis perder os dados, a lista se perde. Os eventos continuam em `outbox_eventos`.
 - A fila antiga `eventos-problema` pode sobrar no Redis, sem efeito.
 
+## Fatia 5a: acesso assistido (API)
+
+**Decidido com o usuário em 22/12/2026:** administrador e suporte entram e fazem tudo o que o dono faz, inclusive o que mexe em dinheiro (gateway, cancelamento de pedido pago, devolução, etiqueta); financeiro e somente leitura não entram; iniciar não pede o código do aplicativo; o lojista fica sabendo só pelo histórico da loja, sem nome da pessoa nem motivo, e sem e-mail.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Rotas | `POST /master/lojas/:id/acesso-assistido` (`lojas.acessar`), `GET /painel/acesso-assistido` e `POST /painel/acesso-assistido/encerrar`. | |
+| Sessão | Sem cookie novo: o da equipe, mais o cabeçalho `x-acesso-assistido` com o id do acesso e uma linha aberta em `acessos_assistidos` (migração `0042`). | O cookie da equipe é da API e já segue nas chamadas do painel. Sair do Master, trocar a senha, bloquear ou desativar a pessoa corta o acesso na hora. |
+| Id do acesso | Não é segredo: sozinho não abre nada. | Pode ir na URL ao abrir o painel. |
+| Com e sem cabeçalho | Com ele, só a sessão da equipe vale, mesmo que não valha (401). Sem ele, só a do lojista. | A pessoa pode ter as duas no mesmo navegador. |
+| Uma loja só | A linha é lida com a loja do `x-loja` na transação (RLS), pelo id e pela pessoa. | O id de outra loja ou de outra pessoa não encontra nada. |
+| Prazo | 60 minutos, sem renovação, além dos 30 de inatividade do Master. Um aberto por pessoa e loja: iniciar de novo encerra o anterior. | Lojas diferentes ficam abertas em abas diferentes, porque o cabeçalho é por aba. |
+| Status da loja | Pendente, ativa ou suspensa. | A suspensa é a que mais precisa. |
+| Permissões | As do dono, menos `avisos.receber`. As rotas `@SessaoLojista` (senha, sessão) recusam a equipe (403). | Preferência e senha são da pessoa. |
+| Motivo | Lista fixa (`chamado`, `configuracao`, `investigacao`, `pedido_lojista`, `outro`) e número do chamado opcional. | Texto livre poderia trazer dado pessoal. |
+| Auditoria da plataforma | Início, fim e cada requisição aceita (`acesso_assistido.requisicao`), inclusive leitura, gravada pelo guard antes de responder. Se não gravar, a requisição falha. As negadas ficam em `acesso.negado`. | Cobre rota nova sozinha. |
+| Histórico da loja | Início, fim e `acesso_assistido.alteracao` em cada escrita com sucesso, como "equipe de suporte". Sem motivo nem id do acesso. | O catálogo quase não audita: sem isso, o lojista não veria a mudança. |
+| Fim do acesso para a tela | 403 com `motivo: 'acesso_assistido_encerrado'`: vencido, encerrado, de outra loja ou de quem perdeu o papel. | A auditoria guarda o motivo real. |
+
+### Limites da fatia 5a
+
+- **Risco aceito:** uma sessão roubada de suporte ou administrador abre qualquer loja, com os dados dos clientes, e pode trocar o gateway de pagamento, sem confirmação por código. Restam os 30 minutos de inatividade, a auditoria e a restrição de acesso na borda.
+- **O painel do lojista não tem tela de histórico:** hoje ele só existe em `GET /painel/auditoria`. Até a fatia 5b, o lojista não vê o acesso.
+- Escritas que já auditam geram duas linhas no histórico. Um `POST` que só consulta (cotar ou imprimir a etiqueta) também gera a linha de alteração.
+- As linhas trazem a rota e o id do recurso do caminho. Criações e a edição em massa ficam sem os ids: para o preço mudado em massa, vê-se que houve alteração, não em quais variações.
+- Cada requisição da equipe ao painel usa uma conexão do papel `plataforma` (as escritas, duas, uma depois da outra), a mesma reserva do Master. Com muita gente em paralelo, aumentar `DB_POOL_PLATAFORMA_MAX` (padrão 2), dentro da conta de conexões por réplica.
+- Se a linha de alteração falhar, a mudança vale e fica só na auditoria da plataforma e no log.
+- Uma requisição que já passou pelo guard termina, mesmo que o acesso seja encerrado nesse instante.
+- Um acesso que vence sozinho não gera linha de fim; o prazo está em `acessos_assistidos`.
+- Conectar o Melhor Envio exige a conta do lojista: a equipe configura e testa, mas a autorização é dele.
+- Aviso de conflito em edição simultânea: só onde já existe (aparência).
+- **Jurídico, sem decisão no código:** base contratual para a equipe ver dados dos clientes e agir no dinheiro da loja, e prazo de guarda destes registros.
+- **Deploy:** migração `0042` e `MASTER_ORIGINS` antes da API.
+
 ## Limites
 
 - **Produção:** publicar o Master só com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
@@ -161,4 +195,4 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 
 ## Próximas fatias
 
-5a e 5b. Acesso assistido.
+5b. Telas do acesso assistido: botão "Acessar painel" com motivo no Master, painel aberto em outra aba, faixa "Acesso de suporte" com o tempo restante e "Encerrar", e a tela de histórico do lojista.

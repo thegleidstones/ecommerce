@@ -4,6 +4,7 @@ import {
   lojistaPode,
   papelEquipeSchema,
   papelLojistaSchema,
+  PERMISSOES_ACESSO_ASSISTIDO,
   PERMISSOES_POR_PAPEL_EQUIPE,
   PERMISSOES_POR_PAPEL_LOJISTA,
 } from './acesso.js';
@@ -43,6 +44,20 @@ describe('papéis e permissões', () => {
       papelEquipeSchema.options.filter((papel) => equipePode(papel, permissao));
     expect(quemPode('eventos.reenviar')).toEqual(['administrador', 'suporte']);
     expect(quemPode('eventos.descartar')).toEqual(['administrador']);
+  });
+
+  it('administrador e suporte usam o acesso assistido', () => {
+    const comPermissao = papelEquipeSchema.options.filter((papel) =>
+      equipePode(papel, 'lojas.acessar'),
+    );
+    expect(comPermissao).toEqual(['administrador', 'suporte']);
+  });
+
+  it('no acesso assistido, só os avisos pessoais do dono ficam de fora', () => {
+    const fora = PERMISSOES_POR_PAPEL_LOJISTA.dono.filter(
+      (permissao) => !PERMISSOES_ACESSO_ASSISTIDO.includes(permissao),
+    );
+    expect(fora).toEqual(['avisos.receber']);
   });
 
   it('operador não vê o histórico de auditoria', () => {

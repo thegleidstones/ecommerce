@@ -18,6 +18,8 @@ export type PapelLojista = z.infer<typeof papelLojistaSchema>;
  * Separada de `lojas.ler` por minimização da LGPD: as demais respostas trazem o documento mascarado.
  * `lojas.suspender`: suspender e reativar uma loja (etapa 7, fatia 2). Só o administrador.
  * `lojas.convidar_dono`: gerar novo link para o dono definir a primeira senha.
+ * `lojas.acessar`: usar o painel de uma loja pelo acesso assistido (etapa 7, fatia 5a), com o que o
+ * dono pode, inclusive mexer em dinheiro. Administrador e suporte.
  * `equipe.gerir`: ver e alterar a equipe do Master (etapa 7, fatia 3). Só o administrador.
  * `eventos.reenviar`: ver os eventos que falharam e mandá-los de volta à fila (etapa 7, fatia 4).
  * `eventos.descartar`: tirar da lista um evento, que não será mais processado. Só o administrador.
@@ -29,6 +31,7 @@ export const permissoesEquipe = [
   'lojas.suspender',
   'lojas.documento.ler',
   'lojas.convidar_dono',
+  'lojas.acessar',
   'equipe.gerir',
   'eventos.reenviar',
   'eventos.descartar',
@@ -83,11 +86,12 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
     'lojas.suspender',
     'lojas.documento.ler',
     'lojas.convidar_dono',
+    'lojas.acessar',
     'equipe.gerir',
     'eventos.reenviar',
     'eventos.descartar',
   ],
-  suporte: ['lojas.ler', 'eventos.reenviar'],
+  suporte: ['lojas.ler', 'lojas.acessar', 'eventos.reenviar'],
   financeiro: ['lojas.ler', 'lojas.documento.ler'],
   somente_leitura: ['lojas.ler'],
 };
@@ -126,6 +130,13 @@ export const PERMISSOES_POR_PAPEL_LOJISTA: Readonly<
   operador: ['loja.ler', 'catalogo.ler', 'catalogo.editar', 'estoque.ajustar', 'pedidos.ler'],
   somente_leitura: ['loja.ler', 'catalogo.ler', 'pedidos.ler'],
 };
+
+/**
+ * O que a equipe pode no painel de uma loja, no acesso assistido: tudo o que o dono pode, menos
+ * `avisos.receber`, que é preferência pessoal dele.
+ */
+export const PERMISSOES_ACESSO_ASSISTIDO: readonly PermissaoLojista[] =
+  PERMISSOES_POR_PAPEL_LOJISTA.dono.filter((permissao) => permissao !== 'avisos.receber');
 
 export function equipePode(papel: PapelEquipe, permissao: PermissaoEquipe): boolean {
   return PERMISSOES_POR_PAPEL_EQUIPE[papel].includes(permissao);

@@ -36,6 +36,9 @@ const CHAVES_PERMITIDAS = new Set([
   // Problemas do outbox (etapa 7, fatia 4): tipo do evento e id da loja, nunca os dados do evento.
   'tipo',
   'loja_id',
+  // Acesso assistido (etapa 7, fatia 5a): id do acesso (só na plataforma) e do recurso da rota.
+  'acesso_id',
+  'recurso',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

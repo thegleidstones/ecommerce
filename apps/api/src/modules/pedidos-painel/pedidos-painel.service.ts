@@ -18,7 +18,6 @@ import {
   type ListarPedidosConsulta,
   type PagamentoPainel,
   type PedidoDetalhePainel,
-  lojistaPode,
   type OpcaoFrete,
 } from '@ecommerce/contratos';
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
@@ -31,7 +30,7 @@ import {
   pedidos,
   variacoes,
 } from '../../infra/banco/schema/index.js';
-import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { atorPode, ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { CotacaoFreteService, FreteIndisponivelError } from '../frete/cotacao-frete.service.js';
 import { conflitoEnvio } from '../frete/envios.js';
 import {
@@ -308,10 +307,8 @@ export class PedidosPainelService {
     if (!detalhe) throw new NotFoundException();
     const { pedido, itens, cobrancas, envio, pendencia, impedimentoEnvio, emailProblema } = detalhe;
     const pagamentosPainel = await this.paraPagamentosPainel(tenantId, cobrancas);
-    const ator = this.contexto.atual()?.ator;
     const podeGerirEnvio =
-      ator?.tipo === 'lojista' &&
-      lojistaPode(ator.papel, 'envios.gerir') &&
+      atorPode(this.contexto.atual()?.ator, 'envios.gerir') &&
       pedido.status === 'pago' &&
       !pendencia &&
       Boolean((await this.envios.operacoes(tenantId))?.etiquetas);

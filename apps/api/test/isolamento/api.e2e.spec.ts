@@ -4,6 +4,8 @@ import { RequestMethod } from '@nestjs/common';
 import { ModulesContainer, Reflector } from '@nestjs/core';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
+  acessoAssistidoIniciadoSchema,
+  CABECALHO_ACESSO_ASSISTIDO,
   documentoLojaRespostaSchema,
   listaAuditoriaRespostaSchema,
   listaLojasRespostaSchema,
@@ -240,6 +242,45 @@ describe('isolamento: rotas da API', () => {
         expect(resposta.statusCode, rotulo).toBe(200);
         expect(resposta.body, rotulo).not.toContain(B);
       }
+    }
+  });
+
+  it('com acesso assistido à loja A: a B em qualquer rota dá 403, e ids da B na A dão 404', async () => {
+    const inicio = await app.inject({
+      method: 'POST',
+      url: `/master/lojas/${A}/acesso-assistido`,
+      headers: comoEquipe(suporte),
+      payload: { motivo: 'investigacao' },
+    });
+    expect(inicio.statusCode, inicio.body).toBe(201);
+    const { id } = acessoAssistidoIniciadoSchema.parse(inicio.json());
+    const pedir = (rota: Rota, loja: string, requestId = novoRequestId()) =>
+      app.inject({
+        method: rota.metodo as 'GET',
+        url: preencher(rota.caminho, idAuditoriaDeB),
+        headers: {
+          ...comoEquipe(suporte),
+          origin: ORIGEM_PAINEL,
+          'x-loja': loja,
+          [CABECALHO_ACESSO_ASSISTIDO]: id,
+          'x-request-id': requestId,
+        },
+      });
+    for (const rota of rotasDeLoja()) {
+      const rotulo = `${rota.metodo} ${rota.caminho}`;
+      const requestId = novoRequestId();
+      expect((await pedir(rota, B, requestId)).statusCode, rotulo).toBe(403);
+      expect(await negacaoDaRequisicao(requestId), rotulo).toMatchObject([
+        { ator_tipo: 'equipe', ator_id: suporte, alvo: rotulo, dados: { loja_id: B } },
+      ]);
+
+      if (rota.caminho.endsWith('/acesso-assistido/encerrar')) continue;
+      const resposta = await pedir(rota, A);
+      expect(resposta.body, rotulo).not.toContain(B);
+      // Preferência pessoal do dono.
+      if (rota.caminho === '/painel/conta/avisos') expect(resposta.statusCode).toBe(403);
+      else if (rota.metodo !== 'GET') expect([400, 404], rotulo).toContain(resposta.statusCode);
+      else expect(resposta.statusCode, rotulo).toBe(rota.caminho.includes(':') ? 404 : 200);
     }
   });
 

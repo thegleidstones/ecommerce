@@ -1,13 +1,30 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable } from '@nestjs/common';
-import type { PapelEquipe, PapelLojista } from '@ecommerce/contratos';
+import {
+  lojistaPode,
+  type PapelEquipe,
+  type PapelLojista,
+  type PermissaoLojista,
+  PERMISSOES_ACESSO_ASSISTIDO,
+} from '@ecommerce/contratos';
 
 export type Ator =
-  | { tipo: 'equipe'; id: string; papel: PapelEquipe }
+  /** `acessoAssistidoId`: só dentro do painel de uma loja, conferido pelo GuardLojista. */
+  | { tipo: 'equipe'; id: string; papel: PapelEquipe; acessoAssistidoId?: string }
   | { tipo: 'lojista'; id: string; papel: PapelLojista }
   | { tipo: 'sistema'; id: null }
   /** Cliente anônimo da vitrine (rotas /vitrine). Nunca tem permissão de painel. */
   | { tipo: 'visitante'; id: null };
+
+/** Se quem age pode isto no painel da loja: o lojista pelo papel, a equipe só no acesso assistido. */
+export function atorPode(ator: Ator | null | undefined, permissao: PermissaoLojista): boolean {
+  if (ator?.tipo === 'lojista') return lojistaPode(ator.papel, permissao);
+  return (
+    ator?.tipo === 'equipe' &&
+    ator.acessoAssistidoId !== undefined &&
+    PERMISSOES_ACESSO_ASSISTIDO.includes(permissao)
+  );
+}
 
 /**
  * Contexto de uma requisição ou de um job. Imutável: a loja é definida uma única vez,

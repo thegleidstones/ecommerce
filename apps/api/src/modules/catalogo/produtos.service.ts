@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import {
   gerarSlug,
-  lojistaPode,
   MAXIMO_VARIACOES_POR_PRODUTO,
   pendenciasFiscais,
   pendenciasPublicacao,
@@ -43,7 +42,7 @@ import {
   variacoes,
 } from '../../infra/banco/schema/index.js';
 import type { Transacao } from '../../infra/banco/banco-loja.service.js';
-import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
+import { atorPode, ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { carregarProduto, carregarVariacoes, paraLoja } from './catalogo.leitura.js';
 import { assinatura, combinacoes, escaparLike, skuLivre, slugLivre } from './catalogo.regras.js';
 import { EstoqueService } from './estoque.service.js';
@@ -511,10 +510,7 @@ export class ProdutosService {
   // ---------------------------------------------------------------- apoio
 
   private exigir(permissao: PermissaoLojista): void {
-    const ator = this.contexto.atual()?.ator;
-    if (ator?.tipo !== 'lojista' || !lojistaPode(ator.papel, permissao)) {
-      throw new ForbiddenException();
-    }
+    if (!atorPode(this.contexto.atual()?.ator, permissao)) throw new ForbiddenException();
   }
 
   private async travarProduto(tx: Transacao, id: string) {

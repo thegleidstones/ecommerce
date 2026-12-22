@@ -117,7 +117,7 @@ Seção "Cancelar pedido" no fim do detalhe, para dono e gerente (`pedidos.cance
 - **Exportação dos pedidos** (CSV) e **busca por e-mail ou nome do cliente**: fora da fatia 1. Busca por CPF continua fora (minimização); se o atendimento exigir, avaliar busca por CPF completo que só compara, sem devolver.
 - **Fuso da loja:** guardar o fuso na loja quando houver loja fora do horário de Brasília; o filtro de período e as datas do painel passam a usá-lo.
 - **Auditoria de leitura de dado pessoal** (ver o detalhe do pedido): decidir com o jurídico.
-- **Acesso assistido da equipe (Master):** quando existir, `GET /painel/pedidos` e `GET /painel/pedidos/:id` feitos por sessão de suporte geram registro em auditoria, com o motivo, independentemente da decisão sobre a auditoria de leitura do lojista (ARQUITETURA, seções 5 e 6: "todo acesso gera auditoria").
+- ~~**Acesso assistido da equipe (Master)**~~: resolvido na etapa 7, fatia 5a (decisão 0011). Toda requisição da equipe ao painel, inclusive a leitura de pedidos, gera registro com o id do acesso; o motivo está no início dele.
 - **`redact` do logger** (já na 0006): `email` e `documento` em qualquer nível; vale também para os campos do cliente (`clienteEmail`, `clienteNome`, `clienteCpf`, `clienteTelefone`) se algum dia forem logados.
 - **Loja fixa nas chamadas encadeadas das outras telas (médio, revisão da fatia 4a):** usar `clienteDaLoja` também nas imagens do produto e nos formulários do catálogo, ou levar a loja da sessão ao cliente num lugar só.
 

@@ -48,6 +48,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   codigos_recuperacao_equipe: { plataforma: ['SELECT', 'INSERT', 'DELETE'] },
   // Links de acesso da equipe (etapa 7, fatia 3a): UPDATE só de usado_em e revogado_em.
   links_acesso_equipe: { plataforma: ['SELECT', 'INSERT'] },
+  // Acesso assistido (etapa 7, fatia 5a): só o Master, com a loja definida; UPDATE só do fim.
+  acessos_assistidos: { plataforma: ['SELECT', 'INSERT'] },
   // Catálogo (decisão 0004): exclusão lógica em produtos, variações e imagens (sem DELETE);
   // movimentações imutáveis; plataforma sem acesso até existir rota do Master.
   produtos: { app: ['SELECT', 'INSERT', 'UPDATE'] },
@@ -1206,6 +1208,37 @@ describe('isolamento: papéis plataforma e sistema', () => {
       lojas: (await c.query('select id from tenants where id = any($1)', [[A, B]])).rowCount,
     }));
     expect(resultado).toEqual({ membros: [{ tenant_id: A }], lojas: 2 });
+  });
+
+  it('acesso assistido: com a loja A, o da B não aparece, não muda e não é gravado; só o fim muda', async () => {
+    const inserir = (loja: string | null, tenantId: string) =>
+      naLoja(poolPlataforma, loja, (c) =>
+        c.query<{ id: string }>(
+          `insert into acessos_assistidos (tenant_id, usuario_id, motivo, expira_em)
+           values ($1, $2, 'outro', now() + interval '1 hour') returning id`,
+          [tenantId, SEMENTE.equipe.suporte.id],
+        ),
+      );
+    const id = (await inserir(B, B)).rows[0]!.id;
+    const naA = (sql: string) => naLoja(poolPlataforma, A, (c) => c.query(sql, [id]));
+    const ler = 'select 1 from acessos_assistidos where id = $1';
+    const encerrar = 'update acessos_assistidos set encerrado_em = now() where id = $1';
+    expect((await naA(ler)).rowCount).toBe(0);
+    expect((await naA(encerrar)).rowCount).toBe(0);
+    expect((await naLoja(poolPlataforma, null, (c) => c.query(ler, [id]))).rowCount).toBe(0);
+    expect(await codigoDoErro(inserir(A, B))).toBe(SEM_PERMISSAO);
+    // Um aberto por pessoa e loja.
+    expect(await codigoDoErro(inserir(B, B))).toBe('23505');
+
+    const naB = (sql: string) => naLoja(poolPlataforma, B, (c) => c.query(sql, [id]));
+    for (const sql of [
+      `update acessos_assistidos set expira_em = now() + interval '9 hours' where id = $1`,
+      'delete from acessos_assistidos where id = $1',
+    ]) {
+      expect(await codigoDoErro(naB(sql))).toBe(SEM_PERMISSAO);
+    }
+    expect((await naB(encerrar)).rowCount).toBe(1);
+    expect(await codigoDoErro(naLoja(poolApp, B, (c) => c.query(ler, [id])))).toBe(SEM_PERMISSAO);
   });
 
   it('plataforma não apaga lojas nem altera auditoria', async () => {
