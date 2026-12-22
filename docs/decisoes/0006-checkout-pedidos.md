@@ -89,7 +89,7 @@ Plano em `docs/planos/etapa-4b-fatia-4-pagamento.md` (seção 4b).
 
 ### Fatia 5: expiração das reservas e pagamento tardio (17/12/2026)
 
-Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:vitrine:<host>` e `host:sub:*` ficou para a rota de suspensão do Master (decidido em 17/12/2026).
+Plano em `docs/planos/etapa-4b-fatia-5-expiracao.md`. A invalidação de `host:vitrine:<host>` e `host:sub:*` ficou para a rota de suspensão do Master (decidido em 17/12/2026; feita na etapa 7, fatia 2, decisão 0011).
 
 | Tema | Decisão | Motivo |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ Revisão de segurança (`seguranca-revisor`, 21/12/2026): nada crítico, alto ou
 - Retenção de `webhooks_recebidos` (partição ou limpeza por data, mantendo a deduplicação por outro meio; guardar só os campos necessários ou o hash do corpo) antes do volume real dos gateways.
 - Prazo de guarda e exclusão dos dados do cliente no pedido (LGPD, convivendo com a guarda fiscal): registrar com o jurídico. O atendimento a um pedido de eliminação exige rotina própria (grant específico e auditoria): o papel `app` não altera os dados do cliente.
 - Tela de problemas do outbox no Master, com prazo de limpeza de `eventos-problema` e conciliação com os `failed` de `eventos`.
-- Suspender a loja, trocar ou liberar subdomínio apagam `host:vitrine:<host>` e `host:sub:*` (com a rota de suspensão do Master; hoje o Master só cadastra e ativa).
+- ~~Suspender a loja apaga o cache do endereço~~: feito na etapa 7, fatia 2 (decisão 0011). Trocar ou liberar subdomínio, quando existirem, apagam `host:vitrine:<host>` e `host:sub:*`.
 - `LoggerPino` descarta o texto da mensagem quando o primeiro argumento é um objeto (padrão antigo, achado baixo da revisão da fatia 1).
 
 ## Revisão transversal da 4b (fecho, 17/12/2026)
@@ -186,7 +186,7 @@ Nada crítico nem alto. Corrigidos dois médios: a loja do caminho entra na assi
 Baixos registrados:
 - A simulação confere o prazo numa transação e o falso marca a cobrança paga noutra, sem prazo próprio (`cobrancas_falsas` não tem vencimento): na borda do prazo sai um pagamento tardio, registrado como `pagamento.divergente`. Guardar `expira_em` no falso e recusar o vencido, se o ruído incomodar.
 - A rota `/webhooks/` é pública, sem limite por IP, e cada assinatura inválida gera um `warn`. Limite no proxy (ou `LimitesService`) e log por amostragem antes da produção.
-- Loja suspensa ou cancelada continua recebendo e confirmando webhooks (só a FK barra loja inexistente). Provável regra: aceitar e confirmar, porque o dinheiro entrou; decidir com a suspensão (fatia 5).
+- ~~Webhooks de loja suspensa~~: decidido em 22/12/2026 (decisão 0011). Continuam sendo aceitos e confirmados, porque o dinheiro entrou. A loja cancelada ainda não existe.
 - `PedidosService.transicionar` filtrava só por `id`: **resolvido na fatia 5** (recebe a loja e filtra por `tenant_id`).
 
 ## Revisão de segurança da fatia 4a (17/12/2026)

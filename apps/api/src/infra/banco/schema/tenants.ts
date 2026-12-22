@@ -20,6 +20,11 @@ export const tenants = pgTable(
     /** "Banco da loja" (seção 5): seguro para isolar clientes grandes no futuro. */
     banco: text('banco').notNull().default('principal'),
     ativadaEm: timestamp('ativada_em', { withTimezone: true, mode: 'date' }),
+    suspensaEm: timestamp('suspensa_em', { withTimezone: true, mode: 'date' }),
+    /** Só para a equipe: nenhuma rota do painel do lojista ou da vitrine o devolve. */
+    motivoSuspensao: text('motivo_suspensao', {
+      enum: ['falta_pagamento', 'violacao_termos', 'suspeita_fraude', 'pedido_lojista', 'outro'],
+    }),
     ...marcasDeTempo,
   },
   (t) => [
@@ -30,6 +35,15 @@ export const tenants = pgTable(
     ),
     check('tenants_documento_formato', sql`${t.documento} ~ '^([0-9]{11}|[0-9]{14})$'`),
     check('tenants_status_valido', sql`${t.status} in ('pendente', 'ativa', 'suspensa')`),
+    check(
+      'tenants_motivo_suspensao_valido',
+      sql`${t.motivoSuspensao} in ('falta_pagamento', 'violacao_termos', 'suspeita_fraude', 'pedido_lojista', 'outro')`,
+    ),
+    // As duas preenchidas com a loja suspensa e nulas nos outros status.
+    check(
+      'tenants_suspensao_coerente',
+      sql`(${t.status} = 'suspensa') = (${t.suspensaEm} is not null) and (${t.status} = 'suspensa') = (${t.motivoSuspensao} is not null)`,
+    ),
     check('tenants_nome_tamanho', sql`char_length(${t.nome}) between 2 and 120`),
   ],
 );

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Redis } from 'ioredis';
 import { ContextoRequisicao } from '../contexto/contexto.js';
 import { executarJobDaLoja } from '../filas/job-da-loja.js';
 import type { DadosJobEvento } from '../filas/filas.js';
 import { InvalidacaoVitrineConsumidor } from '../../modules/vitrine/invalidacao-vitrine.consumidor.js';
+import { ResolucaoLojaService } from '../../modules/vitrine/resolucao-loja.service.js';
+import type { ResolvedorAcesso } from '../banco/resolvedor-acesso.service.js';
 import { type ConsumidorEvento, despachar } from './consumidores.js';
 
 const LOJA_A = '0a000000-0000-4000-8000-00000000000a';
@@ -88,5 +91,16 @@ describe('InvalidacaoVitrineConsumidor', () => {
         'loja.contato_alterado',
       ]),
     );
+  });
+});
+
+describe('ResolucaoLojaService: limpeza do cache', () => {
+  const fora = { del: vi.fn(() => Promise.reject(new Error('redis fora'))) };
+  const resolucao = new ResolucaoLojaService(fora as unknown as Redis, {} as ResolvedorAcesso);
+
+  it('com o Redis fora, o Master segue e o worker falha, para a fila repetir', async () => {
+    await expect(resolucao.invalidar('aurora', LOJA_A)).resolves.toBeUndefined();
+    await expect(resolucao.apagarCache('aurora', LOJA_A)).rejects.toThrow('redis fora');
+    expect(fora.del).toHaveBeenCalledWith('host:sub:aurora', `tenant:${LOJA_A}:vitrine`);
   });
 });

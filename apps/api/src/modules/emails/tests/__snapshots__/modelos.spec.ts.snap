@@ -198,6 +198,41 @@ Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
 Este e-mail não recebe respostas."
 `;
 
+exports[`avisos ao lojista > loja_reativada: só o dono, sem o motivo 1`] = `
+"Loja reativada na Loja Aurora
+---
+Plataforma
+
+Loja reativada
+
+Loja: Loja Aurora
+
+A loja foi reativada. O site e o painel estão abertos de novo.
+
+Confira no painel os pedidos pagos durante a suspensão.
+https://painel.exemplo/pedidos?loja=l1
+
+Você recebe este aviso porque é dono desta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > loja_suspensa: só o dono, sem o motivo 1`] = `
+"Loja suspensa na Loja Aurora
+---
+Plataforma
+
+Loja suspensa
+
+Loja: Loja Aurora
+
+A loja foi suspensa. O site e o painel estão fechados, mas os pagamentos já feitos continuam sendo confirmados.
+
+Para saber mais e reativar a loja, fale com a equipe da plataforma.
+
+Você recebe este aviso porque é dono desta loja.
+Este e-mail não recebe respostas."
+`;
+
 exports[`avisos ao lojista > não entregue: assunto e texto iguais aos gravados 1`] = `
 "Pedido não entregue: nº 42 na Loja Aurora
 ---

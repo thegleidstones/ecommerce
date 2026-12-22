@@ -612,7 +612,10 @@ describe('painel: status da loja', () => {
   async function criarLoja(status: 'pendente' | 'suspensa'): Promise<string> {
     const sufixo = randomUUID().slice(0, 8);
     const { rows } = await poolPlataforma.query<{ id: string }>(
-      `insert into tenants (nome, subdominio, documento, status) values ($1, $2, '52998224725', $3) returning id`,
+      `insert into tenants (nome, subdominio, documento, status, suspensa_em, motivo_suspensao)
+       values ($1, $2, '52998224725', $3, case when $3 = 'suspensa' then now() end,
+         case when $3 = 'suspensa' then 'outro' end)
+       returning id`,
       [`Loja ${status}`, `status-${sufixo}`, status],
     );
     const id = rows[0]!.id;

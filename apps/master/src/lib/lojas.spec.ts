@@ -24,16 +24,30 @@ describe('ações por papel', () => {
     ['suporte', { ativar: false, convidar: false, verDocumento: false }],
     ['somente_leitura', { ativar: false, convidar: false, verDocumento: false }],
   ] as const)('%s', (nome, esperado) => {
-    expect(acoesDaLoja({ status: 'pendente', documentoMascarado: CPF }, papel(nome))).toEqual(
-      esperado,
-    );
+    expect(acoesDaLoja({ status: 'pendente', documentoMascarado: CPF }, papel(nome))).toEqual({
+      ...esperado,
+      suspender: false,
+      reativar: false,
+    });
   });
 
-  it('só ativa loja pendente e só revela documento mascarado', () => {
-    const pode = papel('administrador');
-    for (const status of ['ativa', 'suspensa'] as const) {
-      expect(acoesDaLoja({ status, documentoMascarado: CPF }, pode).ativar).toBe(false);
+  it.each([
+    ['pendente', 'ativar'],
+    ['ativa', 'suspender'],
+    ['suspensa', 'reativar'],
+  ] as const)('loja %s: o administrador só pode %s; os outros papéis, nada', (status, acao) => {
+    const mudancas = (nome: PapelEquipe) => {
+      const acoes = acoesDaLoja({ status, documentoMascarado: CPF }, papel(nome));
+      return (['ativar', 'suspender', 'reativar'] as const).filter((a) => acoes[a]);
+    };
+    expect(mudancas('administrador')).toEqual([acao]);
+    for (const nome of ['financeiro', 'suporte', 'somente_leitura'] as const) {
+      expect(mudancas(nome)).toEqual([]);
     }
+  });
+
+  it('só revela documento mascarado', () => {
+    const pode = papel('administrador');
     expect(acoesDaLoja({ status: 'pendente', documentoMascarado: CNPJ }, pode).verDocumento).toBe(
       false,
     );

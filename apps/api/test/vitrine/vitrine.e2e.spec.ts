@@ -152,7 +152,11 @@ describe('vitrine: resolução Host → loja', () => {
   it('loja suspensa: 404, sem revelar a suspensão', async () => {
     const loja = await cadastrarPendente();
     await naLoja(poolPlataforma, loja.id, (c) =>
-      c.query(`update tenants set status = 'suspensa' where id = $1`, [loja.id]),
+      c.query(
+        `update tenants set status = 'suspensa', suspensa_em = now(), motivo_suspensao = 'outro'
+          where id = $1`,
+        [loja.id],
+      ),
     );
     const resposta = await pedirLoja(hostDaLoja(loja.subdominio));
     expect(resposta.statusCode).toBe(404);

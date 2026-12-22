@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { lojistaPode, motivoDivergenciaSchema } from '@ecommerce/contratos';
+import { motivoDivergenciaSchema } from '@ecommerce/contratos';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { DestinatariosLojista } from '../../infra/banco/destinatarios-lojista.service.js';
 import {
   envios,
   integracoesLoja,
+  outboxEventos,
   pagamentos,
   pedidos,
   tenants,
@@ -15,6 +16,7 @@ import type { DadosJobEmailAviso, TipoAvisoLojista } from '../../infra/filas/fil
 import { type DesfechoEmail, venceuPrazo } from './emails-pedido.service.js';
 import { EnvioPlataforma } from './envio-plataforma.service.js';
 import { avisoLojista, type FatoAviso, type FatoPedido } from './modelos/avisos-lojista.js';
+import { recebeAviso } from './recebe-aviso.js';
 
 type LinhaPagamento = typeof pagamentos.$inferSelect;
 
@@ -45,14 +47,14 @@ export class EmailsAvisoService {
 
   async enviar(dados: Omit<DadosJobEmailAviso, 'tenantId'>): Promise<DesfechoEmail> {
     const tenantId = this.contexto.tenantIdObrigatorio();
-    const { aviso, alvoId, usuarioId } = dados;
+    const { aviso, usuarioId } = dados;
     const tipo = `aviso_${aviso}` as const;
     const chave = this.chave(dados);
-    const pronto = await this.banco.transacao((tx) => this.preparar(tx, tenantId, aviso, alvoId));
+    const pronto = await this.banco.transacao((tx) => this.preparar(tx, tenantId, dados));
     if (!pronto) return this.envio.ignorar(tipo, chave);
     // O papel pode ter mudado, e a pessoa pode ter saído da loja, desde o evento.
     const membro = await this.destinatarios.doAviso(tenantId, usuarioId);
-    if (!membro || !lojistaPode(membro.papel, 'avisos.receber')) {
+    if (!membro || !recebeAviso(membro.papel, aviso)) {
       return this.envio.ignorar(tipo, chave);
     }
     const { pagina, ...conteudo } = pronto;
@@ -83,9 +85,11 @@ export class EmailsAvisoService {
   private async preparar(
     tx: Transacao,
     tenantId: string,
-    aviso: TipoAvisoLojista,
-    alvoId: string,
+    { aviso, alvoId, eventoId }: Pick<DadosJobEmailAviso, 'aviso' | 'alvoId' | 'eventoId'>,
   ): Promise<AvisoPronto | null> {
+    if (aviso === 'loja_suspensa' || aviso === 'loja_reativada') {
+      return this.daLoja(tx, tenantId, aviso, eventoId);
+    }
     if (aviso === 'frete_desconectado') return this.doFrete(tx, tenantId, alvoId);
     let pedidoId = alvoId;
     let pagamento: LinhaPagamento | undefined;
@@ -134,6 +138,31 @@ export class EmailsAvisoService {
       pagina: `/pedidos/detalhe?id=${pedidoId}&loja=${tenantId}`,
       numero: pedido.numero,
       fato: ocorrido.fato,
+    };
+  }
+
+  /**
+   * Null: a loja já mudou de estado de novo, o evento não é dela ou passou do prazo. A data vem do
+   * evento: a reativação não fica gravada na loja.
+   */
+  private async daLoja(
+    tx: Transacao,
+    tenantId: string,
+    aviso: 'loja_suspensa' | 'loja_reativada',
+    eventoId: string,
+  ): Promise<AvisoPronto | null> {
+    const [loja] = await tx
+      .select({ nome: tenants.nome, status: tenants.status, em: outboxEventos.criadoEm })
+      .from(outboxEventos)
+      .innerJoin(tenants, eq(tenants.id, outboxEventos.tenantId))
+      .where(and(eq(outboxEventos.tenantId, tenantId), eq(outboxEventos.id, eventoId)));
+    if (loja?.status !== (aviso === 'loja_suspensa' ? 'suspensa' : 'ativa')) return null;
+    if (venceuPrazo(loja.em, Date.now())) return null;
+    return {
+      lojaNome: loja.nome,
+      pagina: `/pedidos?loja=${tenantId}`,
+      numero: null,
+      fato: { aviso },
     };
   }
 
@@ -202,6 +231,8 @@ export class EmailsAvisoService {
       case 'etiqueta_falhou':
       case 'nao_entregue':
       case 'frete_desconectado':
+      case 'loja_suspensa':
+      case 'loja_reativada':
         return null;
       case 'estorno_falhou':
         // Estornado por outro caminho: não há o que devolver. Contestação aberta: o painel não

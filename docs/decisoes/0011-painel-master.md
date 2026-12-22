@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatia 1 feita em 22/12/2026). Plano: `docs/planos/etapa-7-painel-master.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1 e 2 feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md` e `etapa-7-fatia-2-suspender-loja.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -21,7 +21,38 @@ Sem mudança de contrato, banco ou rotas (na API, só o log de requisição mudo
 | Sair | Se a API não confirmar, a tela mostra o erro e fica. | A sessão continuaria aberta. |
 | Busca de lojas | Texto e página só no estado do React, nunca na URL da tela. | A busca pode ser um CPF, que ficaria no histórico do navegador. |
 | Documento completo | Botão só quando o documento está mascarado (CPF). Some ao sair da tela. | Cada consulta fica auditada, e o CNPJ já aparece inteiro. |
-| Ativar | Só a loja `pendente`, com confirmação. | A rota também ativaria uma suspensa: reativar é da fatia 2. |
+| Ativar | Só a loja `pendente`, com confirmação. Desde a fatia 2, a rota recusa a suspensa (409). | Reativar tem rota, permissão e evento próprios. |
+
+## Fatia 2: suspender e reativar loja
+
+**Decidido com o usuário em 22/12/2026:** a vitrine inteira dá 404, inclusive a página do pedido; o motivo é obrigatório, de lista fixa, e só a equipe o vê; o dono recebe e-mail na suspensão e na reativação, sem o motivo.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Rotas | `POST /master/lojas/:id/suspender` (com `motivo`) e `/reativar`, com a permissão `lojas.suspender`, só do administrador. | Separada de `lojas.ativar`. |
+| Transições | `ativa` → `suspensa` → `ativa`. A pendente dá 409 nas duas. | Ela nem está no ar. |
+| Repetição | Devolve a loja como está, sem novo evento e sem trocar o motivo. A linha é travada (`FOR UPDATE`). | Idempotência. |
+| Banco | `suspensa_em` e `motivo_suspensao` em `tenants` (migração `0040_suspender_loja`), preenchidas só com a loja suspensa (CHECK). `ativada_em` não muda na reativação. | |
+| Motivos | `falta_pagamento`, `violacao_termos`, `suspeita_fraude`, `pedido_lojista`, `outro`. | Um texto livre poderia trazer dado pessoal. |
+| Onde o motivo aparece | `tenants`, respostas do Master e `auditoria_plataforma`. Nunca em `auditoria_loja`, evento, log ou e-mail. | `GET /painel/auditoria` devolve `dados` inteiro ao lojista. |
+| O que continua | Webhooks, confirmação, expiração, conciliação, estornos já pedidos, rastreio e renovação do frete. O pedido aguardando pagamento é pago ou expira no prazo normal. | O dinheiro entrou, e a suspensão é reversível. Nada disso olha o status da loja. |
+| Cache | Apagado depois do commit (`host:sub:<subdominio>` e `tenant:<id>:vitrine`) e de novo pelo worker (`InvalidacaoLojaConsumidor`). | Uma leitura simultânea poderia regravar `ativa` por até 300 s. |
+| Painel do lojista | Uma tela única, "Loja suspensa.", com "Sair" e "Trocar loja". | Cada página abriria com erro. |
+
+Os e-mails ao dono estão na decisão 0010.
+
+### Limites da fatia 2
+
+- Com o painel fechado, o lojista não envia pedidos já pagos nem devolve dinheiro. A equipe só poderá ajudar com o acesso assistido (fatia 5).
+- Os links do pedido nos e-mails ao comprador dão 404 durante a suspensão.
+- Os outros avisos ao lojista, como "pedido pago", continuam saindo, com links para o painel fechado.
+- Uma compra que já passou pelo guard no instante da suspensão ainda é concluída.
+- Com o Redis fora do ar, a vitrine pode seguir aberta até o cache vencer (até 300 s).
+- Uma leitura que comece antes da suspensão e só grave depois da limpeza do worker regrava o cache antigo: até 300 s no endereço e 60 s nas páginas.
+- Suspender, reativar e suspender de novo em menos de 12 h, com o provedor de e-mail fora do ar, manda dois avisos iguais ao dono.
+- O e-mail não traz contato da plataforma: não há endereço de suporte configurado.
+- O papel `app` consegue ler o motivo da própria loja em `tenants`; nenhuma rota do painel ou da vitrine o devolve.
+- **Deploy:** migração, depois todos os workers, depois a API e as telas. Um worker antigo ignora os eventos novos: o e-mail não sai e o cache não é limpo de novo. A migração falha se houver loja suspensa à mão, sem data e motivo.
 
 ## Limites
 
@@ -35,4 +66,4 @@ Sem mudança de contrato, banco ou rotas (na API, só o log de requisição mudo
 
 ## Próximas fatias
 
-2. Suspender e reativar loja. 3. Equipe e primeiro administrador. 4. Problemas do outbox. 5a e 5b. Acesso assistido.
+3. Equipe e primeiro administrador. 4. Problemas do outbox. 5a e 5b. Acesso assistido.

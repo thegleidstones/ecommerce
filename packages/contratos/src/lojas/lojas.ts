@@ -115,6 +115,23 @@ export const statusLojaSchema = z.enum(['pendente', 'ativa', 'suspensa']);
 export type StatusLoja = z.infer<typeof statusLojaSchema>;
 
 /**
+ * Por que a loja foi suspensa. Lista fixa: um texto livre poderia trazer dado pessoal. Só a equipe
+ * vê o motivo; nenhuma resposta do painel do lojista ou da vitrine o leva.
+ */
+export const motivoSuspensaoSchema = z.enum([
+  'falta_pagamento',
+  'violacao_termos',
+  'suspeita_fraude',
+  'pedido_lojista',
+  'outro',
+]);
+export type MotivoSuspensao = z.infer<typeof motivoSuspensaoSchema>;
+
+/** POST /master/lojas/:id/suspender. Reativar não tem corpo. */
+export const suspenderLojaEntradaSchema = z.object({ motivo: motivoSuspensaoSchema });
+export type SuspenderLojaEntrada = z.infer<typeof suspenderLojaEntradaSchema>;
+
+/**
  * POST /master/lojas. O dono entra pelo e-mail: se ainda não tem login, recebe um convite; se já
  * tem (um login para várias lojas), só ganha o vínculo e vê a loja no próximo acesso.
  */
@@ -130,7 +147,7 @@ export const cadastrarLojaEntradaSchema = z.object({
 export type CadastrarLojaEntrada = z.infer<typeof cadastrarLojaEntradaSchema>;
 
 /**
- * Loja vista pelo Master (detalhe, cadastro, ativação e listagem). O documento vem sempre
+ * Loja vista pelo Master (detalhe, cadastro, ativação, suspensão e listagem). O documento vem sempre
  * mascarado quando for CPF (CNPJ inteiro); o completo só por GET /master/lojas/:id/documento.
  */
 export const lojaRespostaSchema = z.object({
@@ -140,6 +157,8 @@ export const lojaRespostaSchema = z.object({
   documentoMascarado: z.string(),
   status: statusLojaSchema,
   ativadaEm: z.iso.datetime().nullable(),
+  /** Só com a loja suspensa. */
+  suspensao: z.object({ em: z.iso.datetime(), motivo: motivoSuspensaoSchema }).nullable(),
   criadaEm: z.iso.datetime(),
 });
 export type LojaResposta = z.infer<typeof lojaRespostaSchema>;

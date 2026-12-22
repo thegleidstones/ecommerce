@@ -12,6 +12,10 @@ export function paraLojaResposta(linha: LinhaLoja): LojaResposta {
     documentoMascarado: mascararDocumento(linha.documento),
     status: linha.status,
     ativadaEm: linha.ativadaEm?.toISOString() ?? null,
+    suspensao:
+      linha.suspensaEm && linha.motivoSuspensao
+        ? { em: linha.suspensaEm.toISOString(), motivo: linha.motivoSuspensao }
+        : null,
     criadaEm: linha.createdAt.toISOString(),
   };
 }

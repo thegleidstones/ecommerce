@@ -4,6 +4,7 @@ import {
   documentoSchema,
   mascararDocumento,
   subdominioSchema,
+  suspenderLojaEntradaSchema,
 } from './lojas.js';
 
 describe('subdominioSchema', () => {
@@ -48,6 +49,17 @@ describe('mascararDocumento', () => {
 
   it('mostra o CNPJ formatado', () => {
     expect(mascararDocumento('11222333000181')).toBe('11.222.333/0001-81');
+  });
+});
+
+describe('suspenderLojaEntradaSchema', () => {
+  it('exige um motivo da lista e descarta texto livre', () => {
+    expect(
+      suspenderLojaEntradaSchema.parse({ motivo: 'falta_pagamento', detalhe: 'Ana não pagou' }),
+    ).toEqual({ motivo: 'falta_pagamento' });
+    for (const entrada of [{}, { motivo: null }, { motivo: 'porque sim' }]) {
+      expect(suspenderLojaEntradaSchema.safeParse(entrada).success).toBe(false);
+    }
   });
 });
 

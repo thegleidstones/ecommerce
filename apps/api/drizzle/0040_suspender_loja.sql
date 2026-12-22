@@ -1,0 +1,4 @@
+ALTER TABLE "tenants" ADD COLUMN "suspensa_em" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "tenants" ADD COLUMN "motivo_suspensao" text;--> statement-breakpoint
+ALTER TABLE "tenants" ADD CONSTRAINT "tenants_motivo_suspensao_valido" CHECK ("tenants"."motivo_suspensao" in ('falta_pagamento', 'violacao_termos', 'suspeita_fraude', 'pedido_lojista', 'outro'));--> statement-breakpoint
+ALTER TABLE "tenants" ADD CONSTRAINT "tenants_suspensao_coerente" CHECK (("tenants"."status" = 'suspensa') = ("tenants"."suspensa_em" is not null) and ("tenants"."status" = 'suspensa') = ("tenants"."motivo_suspensao" is not null));

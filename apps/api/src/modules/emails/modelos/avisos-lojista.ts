@@ -22,15 +22,17 @@ export type FatoPedido =
   | { aviso: 'contestacao_encerrada'; desfecho: 'ganha' | 'perdida'; valorCentavos: number }
   | { aviso: 'estornado_fora'; valorCentavos: number; pedidoPago: boolean };
 
+type AvisoDaLoja = 'frete_desconectado' | 'loja_suspensa' | 'loja_reativada';
+
 /** O fato e o número do pedido; null no aviso que é da loja, não de um pedido. */
 export type FatoAviso =
-  { numero: number; fato: FatoPedido } | { numero: null; fato: { aviso: 'frete_desconectado' } };
+  { numero: number; fato: FatoPedido } | { numero: null; fato: { aviso: AvisoDaLoja } };
 
 /** Nada do comprador: nem nome, contato ou endereço. */
 export type DadosAvisoLojista = FatoAviso & {
   plataforma: string;
   lojaNome: string;
-  /** Página do painel em que se resolve: o pedido ou as integrações. */
+  /** Página do painel em que se resolve: o pedido, as integrações ou a lista de pedidos. */
   link: string;
 };
 
@@ -59,12 +61,37 @@ function textosDaDivergencia(
   }
 }
 
-const FRETE_DESCONECTADO: Textos = {
-  titulo: 'Melhor Envio desconectado',
-  ocorrido:
-    'O Melhor Envio não renovou a autorização da loja. Sem uma autorização válida, a loja não calcula o frete por ele nem compra etiquetas.',
-  oQueFazer:
-    'Só o dono da loja pode resolver, em Integrações: conecte de novo, teste a conexão e ative o frete.',
+const RECEBE_DONO_OU_GERENTE =
+  'Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.';
+const RECEBE_DONO = 'Você recebe este aviso porque é dono desta loja.';
+
+/** Avisos da loja, sem pedido. `botao` null: não há página do painel que resolva. */
+const AVISOS_DA_LOJA: Record<AvisoDaLoja, Textos & { botao: string | null; porQue: string }> = {
+  frete_desconectado: {
+    titulo: 'Melhor Envio desconectado',
+    ocorrido:
+      'O Melhor Envio não renovou a autorização da loja. Sem uma autorização válida, a loja não calcula o frete por ele nem compra etiquetas.',
+    oQueFazer:
+      'Só o dono da loja pode resolver, em Integrações: conecte de novo, teste a conexão e ative o frete.',
+    botao: 'Abrir as integrações',
+    porQue: RECEBE_DONO_OU_GERENTE,
+  },
+  // Sem o motivo: ele fica só com a equipe (decisão 0011).
+  loja_suspensa: {
+    titulo: 'Loja suspensa',
+    ocorrido:
+      'A loja foi suspensa. O site e o painel estão fechados, mas os pagamentos já feitos continuam sendo confirmados.',
+    oQueFazer: 'Para saber mais e reativar a loja, fale com a equipe da plataforma.',
+    botao: null,
+    porQue: RECEBE_DONO,
+  },
+  loja_reativada: {
+    titulo: 'Loja reativada',
+    ocorrido: 'A loja foi reativada. O site e o painel estão abertos de novo.',
+    oQueFazer: 'Confira no painel os pedidos pagos durante a suspensão.',
+    botao: 'Abrir os pedidos',
+    porQue: RECEBE_DONO,
+  },
 };
 
 /** Mesmas orientações do painel (`lib/conciliacao.ts`, `lib/estornos.ts` e `lib/envios.ts`). */
@@ -135,11 +162,22 @@ function textosDoPedido(numero: number, fato: FatoPedido): Textos {
   }
 }
 
-/** Aviso da loja ao dono e ao gerente. Quem assina é a plataforma; a loja vai no assunto. */
+/** Aviso da loja ao dono e, na maioria, ao gerente. Quem assina é a plataforma; a loja vai no assunto. */
 export function avisoLojista(dados: DadosAvisoLojista): ConteudoEmail {
   const loja = umaLinha(dados.lojaNome) || 'Loja';
-  const { titulo, ocorrido, oQueFazer } =
-    dados.numero === null ? FRETE_DESCONECTADO : textosDoPedido(dados.numero, dados.fato);
+  const {
+    titulo,
+    ocorrido,
+    oQueFazer,
+    botao: rotulo,
+    porQue,
+  } = dados.numero === null
+    ? AVISOS_DA_LOJA[dados.fato.aviso]
+    : {
+        ...textosDoPedido(dados.numero, dados.fato),
+        botao: 'Abrir o pedido',
+        porQue: RECEBE_DONO_OU_GERENTE,
+      };
   const doPedido = dados.numero === null ? '' : `: nº ${dados.numero}`;
   return montarMoldura({
     assunto: `${titulo}${doPedido} na ${nomeNoCabecalho(dados.lojaNome)}`,
@@ -149,15 +187,10 @@ export function avisoLojista(dados: DadosAvisoLojista): ConteudoEmail {
       { html: paragrafo(`Loja: ${loja}`), texto: `Loja: ${loja}` },
       { html: paragrafo(ocorrido), texto: ocorrido },
       {
-        html:
-          paragrafo(oQueFazer) +
-          botao(dados.link, doPedido ? 'Abrir o pedido' : 'Abrir as integrações'),
-        texto: `${oQueFazer}\n${dados.link}`,
+        html: paragrafo(oQueFazer) + (rotulo ? botao(dados.link, rotulo) : ''),
+        texto: rotulo ? `${oQueFazer}\n${dados.link}` : oQueFazer,
       },
     ],
-    rodape: [
-      'Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.',
-      'Este e-mail não recebe respostas.',
-    ],
+    rodape: [porQue, 'Este e-mail não recebe respostas.'],
   });
 }

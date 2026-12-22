@@ -178,6 +178,29 @@ async function criarFreteRecusado(loja: Loja, haHoras = 0): Promise<string> {
   return rows[0]!.id;
 }
 
+const suspender = (loja: Loja) =>
+  plataforma.query(
+    `update tenants set status = 'suspensa', suspensa_em = now(),
+       motivo_suspensao = 'suspeita_fraude' where id = $1`,
+    [loja.id],
+  );
+
+/** O aviso da suspensão e o da reativação leem a data no próprio evento. */
+async function criarEventoDaLoja(
+  loja: Loja,
+  tipo: 'loja.suspensa' | 'loja.reativada',
+  haHoras = 0,
+): Promise<string> {
+  const { rows } = await naLoja(plataforma, loja.id, (c) =>
+    c.query<{ id: string }>(
+      `insert into outbox_eventos (tenant_id, tipo, agregado_id, dados, chave_idempotencia, criado_em)
+       values ($1, $2, $1, '{}', $3, now() - make_interval(hours => $4)) returning id`,
+      [loja.id, tipo, randomUUID(), haHoras],
+    ),
+  );
+  return rows[0]!.id;
+}
+
 const criarAlvo = (loja: Loja, aviso: TipoAvisoLojista, haHoras = 0) =>
   aviso === 'etiqueta_falhou' || aviso === 'nao_entregue'
     ? criarEnvio(loja, aviso, haHoras)
@@ -192,8 +215,8 @@ const filas = () => [FILA_EVENTOS, FILA_EMAILS].map((f) => worker.get<Queue>(f, 
 async function publicar(
   loja: Loja,
   evento: Pick<DadosJobEvento, 'tipo' | 'agregadoId'> & Partial<Pick<DadosJobEvento, 'dados'>>,
+  eventoId: string = randomUUID(),
 ): Promise<string> {
-  const eventoId = randomUUID();
   for (let i = 0; i < 2; i++) {
     await filas()[0]!.add(evento.tipo, { tenantId: loja.id, eventoId, dados: {}, ...evento });
   }
@@ -217,7 +240,7 @@ const enviar = (
   aviso: TipoAvisoLojista,
   alvoId: string,
   usuarioId: string,
-  { eventoId = randomUUID(), attemptsMade = 0 } = {},
+  { eventoId = randomUUID(), attemptsMade = 0 }: { eventoId?: string; attemptsMade?: number } = {},
 ) => {
   const data: DadosJobEmailAviso = { tenantId: loja, eventoId, usuarioId, aviso, alvoId };
   return worker.get(TarefasEmails, { strict: false }).executar({
@@ -344,6 +367,23 @@ describe('avisos ao lojista: do evento ao envio', () => {
       expect(subject).toBe('Melhor Envio desconectado na Loja & Avisos');
       expect(text).toContain(`http://painel.teste/integracoes?loja=${loja.id}`);
     }
+  });
+
+  it.each([
+    ['loja.suspensa', 'suspensa', 'Loja suspensa na Loja & Avisos'],
+    ['loja.reativada', 'ativa', 'Loja reativada na Loja & Avisos'],
+  ] as const)('%s: só o dono recebe, uma vez e sem o motivo', async (tipo, status, assunto) => {
+    const loja = await criarLoja();
+    if (status === 'suspensa') await suspender(loja);
+    const eventoId = await criarEventoDaLoja(loja, tipo);
+    await publicar(loja, { tipo, agregadoId: loja.id }, eventoId);
+    expect(destinos(resend.emails)).toEqual([loja.dono.email]);
+    const [aviso] = resend.emails;
+    expect(aviso).toMatchObject({ subject: assunto, chave: `${eventoId}_${loja.dono.id}` });
+    expect(`${aviso!.html}${aviso!.text}`).not.toMatch(/fraude|motivo/i);
+    expect(aviso!.text.includes(`http://painel.teste/pedidos?loja=${loja.id}`)).toBe(
+      status === 'ativa',
+    );
   });
 
   it('quem desligou o pedido pago não o recebe, mas recebe os de problema', async () => {
@@ -480,6 +520,29 @@ describe('avisos ao lojista: quando não sai', () => {
     );
     await expect(avisar(a, integracao)).resolves.toBe('ignorado');
     expect(resend.chamadas).toHaveLength(0);
+  });
+
+  it('suspensão e reativação: a loja mudou de estado, passou de 12 h, gerente ou evento alheio', async () => {
+    const [a, b] = [await criarLoja(), await criarLoja()];
+    const suspensao = await criarEventoDaLoja(a, 'loja.suspensa');
+    const avisar = (
+      loja: Loja,
+      aviso: 'loja_suspensa' | 'loja_reativada',
+      eventoId: string,
+      pessoa = loja.dono,
+    ) => enviar(loja.id, aviso, loja.id, pessoa.id, { eventoId });
+    // Já reativada quando o aviso da suspensão chega.
+    await expect(avisar(a, 'loja_suspensa', suspensao)).resolves.toBe('ignorado');
+    await suspender(a);
+    await suspender(b);
+    const reativacao = await criarEventoDaLoja(a, 'loja.reativada');
+    await expect(avisar(a, 'loja_reativada', reativacao)).resolves.toBe('ignorado');
+    const antiga = await criarEventoDaLoja(a, 'loja.suspensa', 13);
+    await expect(avisar(a, 'loja_suspensa', antiga)).resolves.toBe('ignorado');
+    await expect(avisar(a, 'loja_suspensa', suspensao, a.gerente)).resolves.toBe('ignorado');
+    await expect(avisar(b, 'loja_suspensa', suspensao)).resolves.toBe('ignorado');
+    expect(resend.chamadas).toHaveLength(0);
+    await expect(avisar(a, 'loja_suspensa', suspensao)).resolves.toBe('enviado');
   });
 
   it('envio de outra loja não gera aviso', async () => {

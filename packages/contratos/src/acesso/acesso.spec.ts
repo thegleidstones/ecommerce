@@ -24,6 +24,13 @@ describe('papéis e permissões', () => {
     expect(equipePode('somente_leitura', 'lojas.cadastrar')).toBe(false);
   });
 
+  it('só o administrador suspende e reativa lojas', () => {
+    const comPermissao = papelEquipeSchema.options.filter((papel) =>
+      equipePode(papel, 'lojas.suspender'),
+    );
+    expect(comPermissao).toEqual(['administrador']);
+  });
+
   it('operador não vê o histórico de auditoria', () => {
     expect(lojistaPode('dono', 'auditoria.ler')).toBe(true);
     expect(lojistaPode('operador', 'auditoria.ler')).toBe(false);

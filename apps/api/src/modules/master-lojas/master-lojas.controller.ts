@@ -19,6 +19,8 @@ import {
   type LojaCadastradaResposta,
   listarLojasConsultaSchema,
   type LojaResposta,
+  type SuspenderLojaEntrada,
+  suspenderLojaEntradaSchema,
 } from '@ecommerce/contratos';
 import { AcessoEquipe } from '../../infra/plataforma/decoradores.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
@@ -54,6 +56,26 @@ export class MasterLojasController {
   @Header('Cache-Control', 'no-store')
   ativar(@Param('id', new ParseUUIDPipe()) id: string): Promise<LojaResposta> {
     return this.lojas.ativar(id);
+  }
+
+  /** Fecha a vitrine e o painel do lojista. O motivo fica só com a equipe. */
+  @Post(':id/suspender')
+  @AcessoEquipe('lojas.suspender')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  suspender(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ValidacaoZod(suspenderLojaEntradaSchema)) entrada: SuspenderLojaEntrada,
+  ): Promise<LojaResposta> {
+    return this.lojas.suspender(id, entrada.motivo);
+  }
+
+  @Post(':id/reativar')
+  @AcessoEquipe('lojas.suspender')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  reativar(@Param('id', new ParseUUIDPipe()) id: string): Promise<LojaResposta> {
+    return this.lojas.reativar(id);
   }
 
   @Get()

@@ -56,7 +56,7 @@ Resolução Host → loja, rotas públicas de leitura do catálogo, tema fase 1,
 
 ## Pendências
 
-- **4b:** consumidor de `tema.publicado` e dos eventos do catálogo apaga `tenant:<id>:vitrine`. Suspender a loja (rota nova), trocar ou liberar subdomínio apagam `host:*` dos endereços envolvidos (`ResolucaoLojaService.invalidar` e `host:vitrine:<host>`) e `tenant:<id>:vitrine`. Checkout reaproveita o `rawBody` no webhook e o carrinho.
+- **4b:** consumidor de `tema.publicado` e dos eventos do catálogo apaga `tenant:<id>:vitrine`. ~~Suspender a loja apaga o cache~~: feito na etapa 7, fatia 2 (decisão 0011). Trocar ou liberar subdomínio apagam `host:*` dos endereços envolvidos (`ResolucaoLojaService.invalidar` e `host:vitrine:<host>`) e `tenant:<id>:vitrine`. Checkout reaproveita o `rawBody` no webhook e o carrinho.
 - **4c:** envio e processamento de `imagens_loja`, histórico e "voltar à anterior" do tema, tela Aparência.
 - Tabela `dominios` (domínio próprio) na resolução.
 - `next/font/local` com os arquivos no repositório, para o CI.

@@ -16,12 +16,14 @@ export type PapelLojista = z.infer<typeof papelLojistaSchema>;
 /**
  * `lojas.documento.ler`: ver o CPF completo do lojista (GET /master/lojas/:id/documento).
  * Separada de `lojas.ler` por minimização da LGPD: as demais respostas trazem o documento mascarado.
+ * `lojas.suspender`: suspender e reativar uma loja (etapa 7, fatia 2). Só o administrador.
  * `lojas.convidar_dono`: gerar novo link para o dono definir a primeira senha.
  */
 export const permissoesEquipe = [
   'lojas.ler',
   'lojas.cadastrar',
   'lojas.ativar',
+  'lojas.suspender',
   'lojas.documento.ler',
   'lojas.convidar_dono',
 ] as const;
@@ -72,6 +74,7 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
     'lojas.ler',
     'lojas.cadastrar',
     'lojas.ativar',
+    'lojas.suspender',
     'lojas.documento.ler',
     'lojas.convidar_dono',
   ],

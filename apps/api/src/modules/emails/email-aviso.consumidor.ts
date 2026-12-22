@@ -1,5 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { lojistaPode } from '@ecommerce/contratos';
 import type { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
@@ -17,11 +16,13 @@ import {
 import { EVENTO_ENVIO_FALHOU, EVENTO_ENVIO_NAO_ENTREGUE } from '../frete/envios.js';
 import { EVENTO_INTEGRACAO_REAUTORIZAR } from '../frete/renovacao-frete.service.js';
 import { EVENTO_PAGAMENTO_CONTESTADO } from '../pagamentos/confirmacao-pagamento.service.js';
+import { EVENTO_LOJA_REATIVADA, EVENTO_LOJA_SUSPENSA } from '../master-lojas/eventos-loja.js';
 import {
   EVENTO_CONTESTACAO_ENCERRADA,
   EVENTO_ESTORNO_FALHOU,
   EVENTO_PAGAMENTO_ESTORNADO,
 } from '../pagamentos/estorno-pagamento.js';
+import { recebeAviso } from './recebe-aviso.js';
 
 /** O agregado do evento é o alvo do aviso. */
 const AVISO_DO_EVENTO = new Map<string, TipoAvisoLojista>([
@@ -34,6 +35,8 @@ const AVISO_DO_EVENTO = new Map<string, TipoAvisoLojista>([
   [EVENTO_ENVIO_FALHOU, 'etiqueta_falhou'],
   [EVENTO_ENVIO_NAO_ENTREGUE, 'nao_entregue'],
   [EVENTO_INTEGRACAO_REAUTORIZAR, 'frete_desconectado'],
+  [EVENTO_LOJA_SUSPENSA, 'loja_suspensa'],
+  [EVENTO_LOJA_REATIVADA, 'loja_reativada'],
 ]);
 
 /** Null: o evento não gera aviso. O estorno pedido pelo painel não gera: foi o dono quem pediu. */
@@ -76,7 +79,7 @@ export class EmailAvisoConsumidor implements ConsumidorEvento {
         .where(eq(membrosLoja.tenantId, tenantId)),
     );
     for (const { usuarioId, papel, avisarPedidoPago } of membros) {
-      if (!lojistaPode(papel, 'avisos.receber')) continue;
+      if (!recebeAviso(papel, aviso)) continue;
       // O único que dá para desligar: os avisos de problema sempre saem.
       if (aviso === 'pedido_pago' && !avisarPedidoPago) continue;
       const dados: DadosJobEmailAviso = {

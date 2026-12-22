@@ -6,6 +6,7 @@ import {
   type SessaoLojistaResposta,
   sessaoLojistaRespostaSchema,
 } from '@ecommerce/contratos';
+import { Aviso, Botao } from '@ecommerce/ui/painel';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import {
   api,
@@ -126,6 +127,21 @@ export function ProvedorSessao({
   }
 
   const { dados, loja } = estado;
+  // A API recusa todas as rotas da loja suspensa: sem isto, cada página abriria com um erro.
+  if (loja.status === 'suspensa') {
+    return (
+      <main className="conteudo-estreito">
+        <h1>{loja.nome}</h1>
+        <Aviso tipo="alerta" titulo="Loja suspensa.">
+          <p>Fale com a equipe da plataforma.</p>
+        </Aviso>
+        <div className="linha">
+          {dados.lojas.length > 1 ? <Botao onClick={trocarLoja}>Trocar loja</Botao> : null}
+          <Botao onClick={() => void sair()}>Sair</Botao>
+        </div>
+      </main>
+    );
+  }
   const sessao: Sessao = {
     usuario: dados.usuario,
     lojas: dados.lojas,

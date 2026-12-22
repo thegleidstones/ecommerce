@@ -3,7 +3,7 @@ import { statusLojaSchema, type StatusLoja } from '@ecommerce/contratos';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
 import { ResolvedorAcesso } from '../../infra/banco/resolvedor-acesso.service.js';
-import { chaveRedisGlobal } from '../../infra/redis/chaves.js';
+import { chaveRedisDaLoja, chaveRedisGlobal } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
 
 /** Loja ativa: o cache dura pouco para uma suspensão valer rápido nas réplicas. */
@@ -76,9 +76,18 @@ export class ResolucaoLojaService {
    * banco. Nunca lança: com o Redis fora do ar, o prazo do cache limita a defasagem, e a mudança
    * já confirmada no banco não vira erro para quem a fez.
    */
-  async invalidar(subdominio: string): Promise<void> {
-    await this.redis.del(this.chave(subdominio)).catch((erro: unknown) => {
+  async invalidar(subdominio: string, tenantId: string): Promise<void> {
+    await this.apagarCache(subdominio, tenantId).catch((erro: unknown) => {
       this.logger.warn({ erro: String(erro) }, 'cache de endereço não invalidado');
     });
+  }
+
+  /**
+   * O mesmo, mas lança se o Redis falhar: para o worker, que repete o evento. Apaga também o cache
+   * da vitrine da loja, de onde a loja (BFF) serviria as páginas sem consultar a API;
+   * `host:vitrine:<host>` só guarda o id e pode ficar.
+   */
+  async apagarCache(subdominio: string, tenantId: string): Promise<void> {
+    await this.redis.del(this.chave(subdominio), chaveRedisDaLoja(tenantId, 'vitrine'));
   }
 }

@@ -34,7 +34,7 @@ O frete passa a ser uma integração por loja, na mesma tabela e com as mesmas r
 | Desconectar | `POST /painel/integracoes/frete/melhor_envio/desconectar`: mantém a linha e zera credencial, vencimento, dica, teste e `ativa`; audita `integracao.desconectada`. Idempotente; 404 sem linha; não depende da fábrica. A tela mostra "Não conectada" (`configurada: false`). Testar sem credencial responde 404. | A tabela não permite DELETE, e os tokens guardados permitiam comprar etiqueta mesmo desativada. |
 | Alcance de desconectar | Só o Melhor Envio. | O falso não tem credencial. No Asaas, apagar o token quebraria o webhook de cobranças antigas. |
 | Renovação durante desconectar | Descartada (`substituida`): a gravação só acontece se a credencial ainda é a lida. | Já garantido pela 8a. |
-| Lojas suspensas | A renovação **continua**. Reavaliar com a rota de suspensão do Master, que ainda não existe. | A suspensão é reversível; parar faria a autorização vencer. |
+| Lojas suspensas | A renovação **continua**, confirmado com a rota de suspensão do Master (22/12/2026, decisão 0011). | A suspensão é reversível; parar faria a autorização vencer. |
 | Ativar | Nesta ordem: `conexao_nao_testada`, `remetente_incompleto` (fábrica com `exigeRemetente`, conferido pela linha em `frete_loja` na mesma transação), `cotacao_indisponivel`. O falso não exige remetente. | O lojista resolve um passo de cada vez. O PUT dos dados de envio só grava o remetente completo. |
 | Tela | Seção Frete em Integrações, com estado por categoria e provedor (o falso existe nas duas); aviso "Sua loja não calcula o frete" sem frete ativo; formulário "Dados de envio". O cartão do Melhor Envio explica que a ativação chega na 8c, no lugar do botão. | Um botão que sempre responde 409 confunde. |
 | Página de retorno | `/integracoes/melhor-envio/retorno`, fora do grupo `(painel)`: lê `code`, `state` e `error` e limpa a URL antes de carregar a sessão; `referrer: no-referrer`; chama o concluir uma vez só (o StrictMode roda os efeitos duas vezes). O valor de `error` nunca é exibido. | Dentro do grupo, os valores ficariam na URL até a sessão responder. |
@@ -120,7 +120,7 @@ Nada crítico nem alto. Corrigidos o médio (com um volume postado, os outros n�
 Nada crítico nem alto. Corrigidos os dois médios (recusa definitiva do provedor caía na contingência e podia ser provocada pelo comprador; sem teto por loja, quem variasse CEP e carrinho esgotava a cota do Melhor Envio da loja e abria o disjuntor para todos) e os baixos (remoção do cookie `__Host-` sem `Secure`; ids estranhos e listas sem teto nos volumes; limites de texto e valor na opção de frete, com aviso de frete zerado; teste do disjuntor entre lojas; aviso de variação sem medida uma vez a cada 15 min). A verificação achou também que o serviço de cotação subia no worker sem os tetos: ele passou a existir só na API (módulo da vitrine).
 
 ## Pendências
-- ~~**Desconectar (fatia 8b)**~~: feito na 8b (ver acima). A varredura continua renovando lojas suspensas; reavaliar com a suspensão do Master.
+- ~~**Desconectar (fatia 8b)**~~: feito na 8b (ver acima). A varredura continua renovando lojas suspensas, confirmado na decisão 0011.
 
 ## Revisão de segurança (21/12/2026)
 Nada crítico nem alto. Corrigidos o médio (tempo e gravação da renovação) e três baixos (testar apagava o aviso `reautorizar`; integração sem solução ficava para sempre na varredura; colunas do remetente fora do `redact`). O quarto baixo é a pendência "Desconectar".

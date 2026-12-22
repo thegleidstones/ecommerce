@@ -12,8 +12,9 @@ export type Pode = (permissao: PermissaoEquipe) => boolean;
 /** Ações que a tela oferece para a loja. A API confere a permissão de novo. */
 export function acoesDaLoja(loja: Pick<LojaResposta, 'status' | 'documentoMascarado'>, pode: Pode) {
   return {
-    // Só a pendente: a rota também ativaria uma suspensa, e reativar é da fatia 2 da etapa 7.
     ativar: loja.status === 'pendente' && pode('lojas.ativar'),
+    suspender: loja.status === 'ativa' && pode('lojas.suspender'),
+    reativar: loja.status === 'suspensa' && pode('lojas.suspender'),
     convidar: pode('lojas.convidar_dono'),
     // O CNPJ já aparece inteiro: consultar de novo só geraria um registro de auditoria à toa.
     verDocumento: loja.documentoMascarado.includes('*') && pode('lojas.documento.ler'),

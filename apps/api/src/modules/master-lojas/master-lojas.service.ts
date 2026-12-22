@@ -8,8 +8,9 @@ import type {
   ListarLojasConsulta,
   LojaCadastradaResposta,
   LojaResposta,
+  MotivoSuspensao,
 } from '@ecommerce/contratos';
-import { and, count, desc, eq, ilike, isNull, ne, or, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, isNull, or, type SQL } from 'drizzle-orm';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import {
   autorDoContexto,
@@ -29,7 +30,8 @@ import {
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { BancoPlataforma } from '../../infra/plataforma/banco-plataforma.service.js';
 import { ResolucaoLojaService } from '../vitrine/resolucao-loja.service.js';
-import { escaparLike, paraLojaResposta } from './master-lojas.mapeamento.js';
+import { EVENTO_LOJA_REATIVADA, EVENTO_LOJA_SUSPENSA } from './eventos-loja.js';
+import { escaparLike, type LinhaLoja, paraLojaResposta } from './master-lojas.mapeamento.js';
 
 const VALIDADE_CONVITE_MS = 72 * 3600_000;
 
@@ -188,26 +190,117 @@ export class MasterLojasService {
   /**
    * Ativa a loja. Idempotente: a linha é travada (FOR UPDATE) e só uma ativação muda o estado e grava
    * o evento loja.ativada no outbox, na mesma transação. Chamar de novo devolve a loja sem novo evento.
-   * Depois do commit, limpa o cache endereço → loja da vitrine (a loja aparece na hora).
+   * A suspensa é recusada: reativar tem rota, permissão e evento próprios.
    */
   async ativar(id: string): Promise<LojaResposta> {
-    const loja = await this.ativarNoBanco(id);
-    await this.resolucaoVitrine.invalidar(loja.subdominio);
+    return this.limparCache(await this.ativarNoBanco(id));
+  }
+
+  /**
+   * Suspende uma loja ativa: a vitrine e o painel do lojista fecham. Pedidos, webhooks, estornos e
+   * conciliação seguem, porque o dinheiro já entrou e a suspensão é reversível (decisão 0011).
+   * Repetir devolve a loja como está, sem novo evento nem troca do motivo.
+   */
+  async suspender(id: string, motivo: MotivoSuspensao): Promise<LojaResposta> {
+    const loja = await this.banco.transacaoNaLoja(id, async (tx) => {
+      const atual = await this.travar(tx, id);
+      if (atual.status === 'suspensa') return paraLojaResposta(atual);
+      if (atual.status !== 'ativa') {
+        throw new ConflictException('Só dá para suspender uma loja ativa.');
+      }
+      const suspensaEm = new Date();
+      const [suspensa] = await tx
+        .update(tenants)
+        .set({ status: 'suspensa', suspensaEm, motivoSuspensao: motivo })
+        .where(eq(tenants.id, id))
+        .returning();
+      await this.registrarMudanca(tx, atual, suspensa!, EVENTO_LOJA_SUSPENSA, suspensaEm, motivo);
+      return paraLojaResposta(suspensa!);
+    });
+    return this.limparCache(loja);
+  }
+
+  /** Reativa uma loja suspensa. `ativadaEm` continua sendo a data da ativação. Repetir não muda nada. */
+  async reativar(id: string): Promise<LojaResposta> {
+    const loja = await this.banco.transacaoNaLoja(id, async (tx) => {
+      const atual = await this.travar(tx, id);
+      if (atual.status === 'ativa') return paraLojaResposta(atual);
+      if (atual.status !== 'suspensa') {
+        throw new ConflictException('Só dá para reativar uma loja suspensa.');
+      }
+      const [reativada] = await tx
+        .update(tenants)
+        .set({ status: 'ativa', suspensaEm: null, motivoSuspensao: null })
+        .where(eq(tenants.id, id))
+        .returning();
+      await this.registrarMudanca(tx, atual, reativada!, EVENTO_LOJA_REATIVADA, atual.suspensaEm!);
+      return paraLojaResposta(reativada!);
+    });
+    return this.limparCache(loja);
+  }
+
+  /** Depois do commit: a vitrine abre ou fecha na hora. */
+  private async limparCache(loja: LojaResposta): Promise<LojaResposta> {
+    await this.resolucaoVitrine.invalidar(loja.subdominio, loja.id);
     return loja;
+  }
+
+  private async travar(tx: TransacaoPlataforma, id: string): Promise<LinhaLoja> {
+    const [loja] = await tx.select().from(tenants).where(eq(tenants.id, id)).for('update');
+    if (!loja) throw new NotFoundException();
+    return loja;
+  }
+
+  /**
+   * Evento e auditoria da suspensão ou da reativação, na transação da mudança. O motivo vai só para
+   * a auditoria da plataforma: o lojista lê a da loja inteira (GET /painel/auditoria).
+   * `suspensaEm` identifica a suspensão: cada uma gera no máximo um evento de cada tipo.
+   */
+  private async registrarMudanca(
+    tx: TransacaoPlataforma,
+    anterior: LinhaLoja,
+    nova: LinhaLoja,
+    acao: typeof EVENTO_LOJA_SUSPENSA | typeof EVENTO_LOJA_REATIVADA,
+    suspensaEm: Date,
+    motivo?: MotivoSuspensao,
+  ): Promise<void> {
+    const { id } = nova;
+    const eventoId = randomUUID();
+    await tx.insert(outboxEventos).values({
+      id: eventoId,
+      tenantId: id,
+      tipo: acao,
+      agregadoId: id,
+      dados: { tenantId: id },
+      chaveIdempotencia: `${acao}:${id}:${suspensaEm.toISOString()}`,
+    });
+    const alvo = `loja:${id}`;
+    const dados = {
+      status_anterior: anterior.status,
+      status_novo: nova.status,
+      evento_id: eventoId,
+    };
+    await registrarAuditoriaLoja(tx, this.autor(), id, { acao, alvo, dados });
+    await registrarAuditoriaPlataforma(tx, this.autor(), {
+      acao,
+      alvo,
+      dados: motivo ? { ...dados, motivo } : dados,
+    });
   }
 
   private ativarNoBanco(id: string): Promise<LojaResposta> {
     return this.banco.transacaoNaLoja(id, async (tx) => {
-      const [atual] = await tx.select().from(tenants).where(eq(tenants.id, id)).for('update');
-      if (!atual) throw new NotFoundException();
+      const atual = await this.travar(tx, id);
       if (atual.status === 'ativa') return paraLojaResposta(atual);
+      if (atual.status === 'suspensa') {
+        throw new ConflictException('A loja está suspensa. Use a reativação.');
+      }
 
       const [ativada] = await tx
         .update(tenants)
         .set({ status: 'ativa', ativadaEm: new Date() })
-        .where(and(eq(tenants.id, id), ne(tenants.status, 'ativa')))
+        .where(eq(tenants.id, id))
         .returning();
-      if (!ativada) return paraLojaResposta(atual);
 
       const eventoId = randomUUID();
       await tx.insert(outboxEventos).values({
@@ -215,15 +308,15 @@ export class MasterLojasService {
         tenantId: id,
         tipo: 'loja.ativada',
         agregadoId: id,
-        dados: { tenantId: id, ativadaEm: ativada.ativadaEm!.toISOString() },
-        chaveIdempotencia: `loja.ativada:${id}:${ativada.ativadaEm!.toISOString()}`,
+        dados: { tenantId: id, ativadaEm: ativada!.ativadaEm!.toISOString() },
+        chaveIdempotencia: `loja.ativada:${id}:${ativada!.ativadaEm!.toISOString()}`,
       });
       await registrarAuditoriaLoja(tx, this.autor(), id, {
         acao: 'loja.ativada',
         alvo: `loja:${id}`,
         dados: { status_anterior: atual.status, status_novo: 'ativa', evento_id: eventoId },
       });
-      return paraLojaResposta(ativada);
+      return paraLojaResposta(ativada!);
     });
   }
 

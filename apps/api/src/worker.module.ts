@@ -30,7 +30,9 @@ import { PagamentosModule } from './modules/pagamentos/pagamentos.module.js';
 import { PagamentosWorkerModule } from './modules/pagamentos/pagamentos-worker.module.js';
 import { WebhookFalsoConsumidor } from './modules/pagamentos/webhook-falso.consumidor.js';
 import { SaudeModule } from './modules/saude/saude.module.js';
+import { InvalidacaoLojaConsumidor } from './modules/vitrine/invalidacao-loja.consumidor.js';
 import { InvalidacaoVitrineConsumidor } from './modules/vitrine/invalidacao-vitrine.consumidor.js';
+import { ResolucaoLojaModule } from './modules/vitrine/resolucao-loja.module.js';
 
 /**
  * Módulo raiz do worker: mesma imagem da API, outro comando (`node dist/worker.js`).
@@ -62,6 +64,7 @@ export class WorkerModule {
         EventosWorkerModule.registrar(
           [
             InvalidacaoVitrineConsumidor,
+            InvalidacaoLojaConsumidor,
             CobrancaPedidoConsumidor,
             WebhookFalsoConsumidor,
             ConfirmacaoPagamentoConsumidor,
@@ -82,6 +85,7 @@ export class WorkerModule {
             FreteModule,
             IntegracoesModule,
             EmailsWorkerModule,
+            ResolucaoLojaModule,
           ],
         ),
       ],

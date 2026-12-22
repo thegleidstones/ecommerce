@@ -507,6 +507,43 @@ describe('pagamento tardio (reconsulta depois da expiração)', () => {
   });
 });
 
+// Decisão 0011: a suspensão fecha a loja, mas o dinheiro que entrou continua sendo confirmado.
+describe('loja suspensa', () => {
+  it('o pagamento é confirmado e o pedido vencido expira, sem mudança', async () => {
+    const plataforma = new pg.Pool({ connectionString: inject('bancoE2E').urlPlataforma, max: 1 });
+    let loja: string;
+    try {
+      const { rows } = await plataforma.query<{ id: string }>(
+        `insert into tenants (nome, subdominio, documento, status, ativada_em, suspensa_em,
+           motivo_suspensao)
+         values ('Loja suspensa', $1, '52998224725', 'suspensa', now(), now(), 'falta_pagamento')
+         returning id`,
+        [`suspensa-${randomUUID().slice(0, 8)}`],
+      );
+      loja = rows[0]!.id;
+    } finally {
+      await plataforma.end();
+    }
+    const vencidos = [
+      await criarPedido(loja, { vencido: true }),
+      await criarPedido(loja, { vencido: true }),
+    ] as const;
+    const [pago, abandonado] = [vencidos[0].pedido, vencidos[1].pedido];
+    const { idExterno, pagamentoId } = await cobrar(loja, pago.id, pago.totalCentavos);
+    await pagarNoProvedor(loja, idExterno);
+
+    expect(await varredor.pedidosAExpirar(1000)).toEqual(
+      expect.arrayContaining(
+        [pago, abandonado].map(({ id }) => ({ tenantId: loja, pedidoId: id })),
+      ),
+    );
+    expect(await expirar(loja, pago.id)).toBe('pago');
+    expect(await statusPagamento(loja, pagamentoId)).toBe('aprovado');
+    expect(await expirar(loja, abandonado.id)).toBe('expirado');
+    expect(await statusPedido(loja, abandonado.id)).toBe('expirado');
+  });
+});
+
 describe('expiração: isolamento entre lojas', () => {
   it('a varredura lista pedidos das duas lojas, mas o job só altera a loja do contexto', async () => {
     const deA = await criarPedido(A, { vencido: true });

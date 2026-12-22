@@ -154,6 +154,21 @@ Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eve
 | Volta após entrar | Sem sessão ou sem loja escolhida, a página atual (sem o fragmento, onde vão os tokens) fica no `sessionStorage` e abre depois do login. "Sair" e "Trocar loja" limpam. Só caminhos do próprio painel. | O link do e-mail leva ao pedido, não aos produtos. |
 | Voltar do navegador | Uma tela restaurada da memória do navegador recarrega. | Ela mostraria uma loja com outra já escolhida na aba, e o que se salvasse iria para a outra. |
 
+## Loja suspensa e reativada (etapa 7, fatia 2)
+
+Mesmas regras da 4a, com estas diferenças. Decisão da suspensão em `0011-painel-master.md`.
+
+| Aviso | Evento | Sai se |
+|---|---|---|
+| `loja_suspensa` | `loja.suspensa` | Loja ainda `suspensa` |
+| `loja_reativada` | `loja.reativada` | Loja ainda `ativa` |
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Quem recebe | Só o `dono` (`recebeAviso`), conferido ao enfileirar e no envio. Não dá para desligar. | É assunto do dono com a plataforma. |
+| Prazo | 12 h a partir de `outbox_eventos.criado_em`, lido pelo id do evento e pela loja. | A reativação não fica gravada na loja. |
+| Conteúdo | Sem o motivo. A suspensão não tem botão; a reativação leva aos pedidos. | Só a equipe vê o motivo, e o painel está fechado. |
+
 ## Pedido cancelado (etapa 5, fatia 9b)
 
 | Tema | Decisão | Motivo |

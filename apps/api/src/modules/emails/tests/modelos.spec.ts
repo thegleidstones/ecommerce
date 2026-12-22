@@ -323,4 +323,21 @@ describe('avisos ao lojista', () => {
     expect(html).toContain('href="https://painel.exemplo/integracoes?loja=l1"');
     expect(html).toContain('Abrir as integrações');
   });
+
+  it.each(['loja_suspensa', 'loja_reativada'] as const)('%s: só o dono, sem o motivo', (aviso) => {
+    const link = 'https://painel.exemplo/pedidos?loja=l1';
+    const { assunto, html, texto } = avisoLojista({
+      plataforma: 'Plataforma',
+      lojaNome: 'Loja Aurora',
+      numero: null,
+      link,
+      fato: { aviso },
+    });
+    expect(`${assunto}\n---\n${texto}`).toMatchSnapshot();
+    expect(texto).toContain('porque é dono desta loja');
+    // Suspensa, o painel está fechado: sem botão nem link.
+    expect(html.includes('href=')).toBe(aviso === 'loja_reativada');
+    expect(texto.includes(link)).toBe(aviso === 'loja_reativada');
+    expect(texto).not.toMatch(/motivo|fraude|termos/i);
+  });
 });

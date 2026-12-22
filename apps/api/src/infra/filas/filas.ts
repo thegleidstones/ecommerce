@@ -212,6 +212,8 @@ export const tipoAvisoLojistaSchema = z.enum([
   'etiqueta_falhou',
   'nao_entregue',
   'frete_desconectado',
+  'loja_suspensa',
+  'loja_reativada',
 ]);
 export type TipoAvisoLojista = z.infer<typeof tipoAvisoLojistaSchema>;
 
@@ -220,7 +222,7 @@ export const dadosJobEmailAvisoSchema = z.object({
   eventoId: z.uuid(),
   usuarioId: z.uuid(),
   aviso: tipoAvisoLojistaSchema,
-  /** O agregado do evento: o pedido, o pagamento, o envio ou a integração, conforme o aviso. */
+  /** O agregado do evento: o pedido, o pagamento, o envio, a integração ou a loja, conforme o aviso. */
   alvoId: z.uuid(),
 });
 export type DadosJobEmailAviso = z.infer<typeof dadosJobEmailAvisoSchema>;
