@@ -8,9 +8,11 @@ export const EVENTO_ENVIO_SOLICITADO = 'envio.solicitado';
 export const EVENTO_ENVIO_CANCELAMENTO = 'envio.cancelamento_solicitado';
 /** Evento do outbox de um aviso de rastreio aceito (só o id do envio; fatia 8e). */
 export const EVENTO_ENVIO_RASTREIO = 'envio.rastreio_notificado';
-/** Eventos do outbox do envio que ficou postado ou entregue (só ids; ver registrarEntrega). */
+/** Eventos do outbox do que aconteceu com o envio (só ids; ver registrarFatoEnvio). */
 export const EVENTO_ENVIO_POSTADO = 'envio.postado';
 export const EVENTO_ENVIO_ENTREGUE = 'envio.entregue';
+export const EVENTO_ENVIO_NAO_ENTREGUE = 'envio.nao_entregue';
+export const EVENTO_ENVIO_FALHOU = 'envio.falhou';
 
 const MENSAGENS: Record<EnvioConflito['motivo'], string> = {
   nao_pago: 'O pedido ainda não está pago.',

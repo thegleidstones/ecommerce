@@ -23,6 +23,7 @@ import { EnvioCancelamentoConsumidor } from '../../src/modules/frete/envio-cance
 import { EnvioSolicitadoConsumidor } from '../../src/modules/frete/envio-solicitado.consumidor.js';
 import {
   EVENTO_ENVIO_CANCELAMENTO,
+  EVENTO_ENVIO_FALHOU,
   EVENTO_ENVIO_POSTADO,
   EVENTO_ENVIO_SOLICITADO,
 } from '../../src/modules/frete/envios.js';
@@ -352,6 +353,16 @@ const postagens = (loja: Loja, pedidoId: string) =>
     [pedidoId, EVENTO_ENVIO_POSTADO],
   );
 
+/** Eventos da etiqueta com falha, para o aviso ao lojista (etapa 6, fatia 4b). */
+const falhas = async (loja: Loja) =>
+  (
+    await consultar<{ dados: unknown }>(
+      loja.id,
+      'select dados from outbox_eventos where tipo = $1 order by criado_em, id',
+      [EVENTO_ENVIO_FALHOU],
+    )
+  ).map((e) => e.dados);
+
 beforeAll(async () => {
   provedor = await MelhorEnvioFalso.iniciar();
   const config = carregarConfiguracao({
@@ -543,6 +554,31 @@ describe('etiqueta: compra', () => {
     expect(provedor.chamadasDe('checkout')).toHaveLength(3);
     ({ envio } = await detalhe(loja, pedidoId));
     expect(envio!.etiquetas.map((e) => e.estado)).toEqual(['gerada', 'gerada']);
+  });
+
+  it('envio.falhou: um por pedido de compra; cancelamento recusado que volta a falhou não repete', async () => {
+    const loja = await novaLoja();
+    provedor.volumesPac = 2;
+    const pedidoId = await novoPedido(loja);
+    expect((await comprar(loja, pedidoId)).statusCode).toBe(202);
+    provedor.saldoPara = 1;
+    const job = await evento(loja, EVENTO_ENVIO_SOLICITADO);
+    expect(await processar(loja, job)).toBe('falhou');
+    expect(await processar(loja, job)).toBe('ignorado');
+    const dados = { envioId: job.agregadoId, pedidoId };
+    expect(await falhas(loja)).toEqual([dados]);
+
+    provedor.recusarCancelamento = true;
+    const cancelar = await painel('POST', `/painel/pedidos/${pedidoId}/envio/cancelar`, loja);
+    expect(cancelar.statusCode, cancelar.body).toBe(202);
+    expect(await processarCancelamento(loja)).toBe('voltou');
+    expect((await detalhe(loja, pedidoId)).envio!.estado).toBe('falhou');
+    expect(await falhas(loja)).toEqual([dados]);
+
+    provedor.saldoPara = 0;
+    expect((await comprar(loja, pedidoId)).statusCode).toBe(202);
+    expect(await processar(loja, await evento(loja, EVENTO_ENVIO_SOLICITADO))).toBe('falhou');
+    expect(await falhas(loja)).toEqual([dados, dados]);
   });
 
   it('nova tentativa com um volume já postado: não o recompra nem regride, e o envio fica postado', async () => {

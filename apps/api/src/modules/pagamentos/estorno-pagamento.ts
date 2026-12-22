@@ -8,6 +8,8 @@ import { pagamentos } from '../../infra/banco/schema/index.js';
 export const EVENTO_ESTORNO_SOLICITADO = 'pagamento.estorno_solicitado';
 /** Evento do outbox do estorno confirmado pelo provedor. */
 export const EVENTO_PAGAMENTO_ESTORNADO = 'pagamento.estornado';
+/** Evento do outbox do estorno que não se concluiu (só ids; etapa 6, fatia 4b). */
+export const EVENTO_ESTORNO_FALHOU = 'pagamento.estorno_falhou';
 /** Contestação encerrada: `desfecho` 'ganha' (o dinheiro ficou) ou 'perdida' (voltou; fatia 6a). */
 export const EVENTO_CONTESTACAO_ENCERRADA = 'pagamento.contestacao_encerrada';
 

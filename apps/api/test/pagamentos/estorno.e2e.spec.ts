@@ -21,7 +21,10 @@ import type { DadosJobEvento } from '../../src/infra/filas/filas.js';
 import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
 import { CobrancaPedidoConsumidor } from '../../src/modules/pagamentos/cobranca-pedido.consumidor.js';
 import { ConfirmacaoPagamentoService } from '../../src/modules/pagamentos/confirmacao-pagamento.service.js';
-import { EVENTO_ESTORNO_SOLICITADO } from '../../src/modules/pagamentos/estorno-pagamento.js';
+import {
+  EVENTO_ESTORNO_FALHOU,
+  EVENTO_ESTORNO_SOLICITADO,
+} from '../../src/modules/pagamentos/estorno-pagamento.js';
 import { EstornoPagamentoConsumidor } from '../../src/modules/pagamentos/estorno-pagamento.consumidor.js';
 import { EstornoPagamentoService } from '../../src/modules/pagamentos/estorno-pagamento.service.js';
 import { chaveRedisDaLoja } from '../../src/infra/redis/chaves.js';
@@ -509,14 +512,25 @@ describe('estorno pelo dono', () => {
       estornavel: true,
     });
 
+    // Um aviso ao lojista por tentativa (etapa 6, fatia 4b), só com ids.
+    const dados = { pagamentoId, pedidoId: pedido.id };
+    const falhas = async () =>
+      (await eventosDe(aurora.id, EVENTO_ESTORNO_FALHOU, pagamentoId)).map((e) => e.dados);
+    expect(await processarEstorno(aurora.id, pagamentoId)).toBe('ignorado');
+    expect(await falhas()).toEqual([dados]);
+    expect((await estornar(LOJAS.aurora, pedido.id, pagamentoId)).statusCode).toBe(202);
+    expect(await processarEstorno(aurora.id, pagamentoId)).toBe('falhou');
+    expect(await falhas()).toEqual([dados, dados]);
+
     await consultar(
       aurora.id,
       "update cobrancas_falsas set status = 'pago', pago_em = now() where id_externo = $1",
       [idExterno],
     );
     expect((await estornar(LOJAS.aurora, pedido.id, pagamentoId)).statusCode).toBe(202);
-    expect(await eventosDe(aurora.id, EVENTO_ESTORNO_SOLICITADO, pagamentoId)).toHaveLength(2);
+    expect(await eventosDe(aurora.id, EVENTO_ESTORNO_SOLICITADO, pagamentoId)).toHaveLength(3);
     expect(await processarEstorno(aurora.id, pagamentoId)).toBe('concluido');
+    expect(await falhas()).toHaveLength(2);
     expect(await pagamentoDo(aurora.id, pagamentoId)).toMatchObject({
       status: 'estornado',
       estorno_estado: 'concluido',
@@ -526,8 +540,42 @@ describe('estorno pelo dono', () => {
       'pagamento.estorno_solicitado',
       'pagamento.estorno_falhou',
       'pagamento.estorno_solicitado',
+      'pagamento.estorno_falhou',
+      'pagamento.estorno_solicitado',
       'pagamento.estornado',
     ]);
+  });
+
+  it('a transação da falha volta: nem o estado nem o evento ficam', async () => {
+    const { pedido, pagamentoId } = await divergente();
+    expect((await estornar(LOJAS.aurora, pedido.id, pagamentoId)).statusCode).toBe(202);
+    const real = app.get(BancoLoja);
+    let transacoes = 0;
+    const instavel = {
+      transacao: (fn: Parameters<BancoLoja['transacao']>[0]) =>
+        real.transacao(async (tx) => {
+          const resultado = await fn(tx);
+          // 1ª: leitura. 2ª: a gravação da falha, que cai antes do commit.
+          if (++transacoes === 2) throw new Error('conexão caiu');
+          return resultado;
+        }),
+    } as unknown as BancoLoja;
+    const recusado: ProvedorPagamento = {
+      ...provedorLento(),
+      estornar: () =>
+        Promise.reject(new ErroProvedorPagamento('estorno_recusado', 'Recusado.', false)),
+    };
+    const servico = new EstornoPagamentoService(
+      instavel,
+      contexto,
+      resolvedorCom(recusado),
+      app.get<Redis>(REDIS),
+    );
+    await expect(processarEstorno(aurora.id, pagamentoId, servico)).rejects.toThrow('conexão caiu');
+    expect((await pagamentoDo(aurora.id, pagamentoId)).estorno_estado).toBe('solicitado');
+    expect(await eventosDe(aurora.id, EVENTO_ESTORNO_FALHOU, pagamentoId)).toEqual([]);
+    expect(await processarEstorno(aurora.id, pagamentoId, servico)).toBe('falhou');
+    expect(await eventosDe(aurora.id, EVENTO_ESTORNO_FALHOU, pagamentoId)).toHaveLength(1);
   });
 });
 

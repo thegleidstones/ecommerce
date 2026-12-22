@@ -10,7 +10,7 @@ import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/a
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
 import { envioEtiquetas, envios } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
-import { registrarEntrega } from './entrega-envio.js';
+import { registrarFatoEnvio } from './fato-envio.js';
 import { codigosDaSituacao, estadoPelasEtiquetas, estadoPelaSituacao, POSTADAS } from './envios.js';
 import { ErroProvedorFrete, type SituacaoEtiqueta } from './provedor-frete.js';
 import { ResolvedorProvedorFrete } from './resolvedor-provedor-frete.js';
@@ -168,7 +168,13 @@ export class RastreioEnviosService {
       const erroCodigo = incompleto ? 'etiqueta_cancelada' : null;
       await tx.update(envios).set({ estado: novo, erroCodigo }).where(doEnvio);
       if (novo !== anterior) {
-        await registrarEntrega(tx, { tenantId, envioId, pedidoId: envio.pedidoId, estado: novo });
+        await registrarFatoEnvio(tx, {
+          tenantId,
+          envioId,
+          pedidoId: envio.pedidoId,
+          estado: novo,
+          canceladaPorFora: incompleto,
+        });
       }
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: novo === anterior ? 'envio.etiqueta_cancelada' : `envio.${novo}`,

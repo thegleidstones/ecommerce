@@ -14,9 +14,12 @@ import {
   TAREFA_ENVIAR_EMAIL_AVISO,
   type TipoAvisoLojista,
 } from '../../infra/filas/filas.js';
+import { EVENTO_ENVIO_FALHOU, EVENTO_ENVIO_NAO_ENTREGUE } from '../frete/envios.js';
+import { EVENTO_INTEGRACAO_REAUTORIZAR } from '../frete/renovacao-frete.service.js';
 import { EVENTO_PAGAMENTO_CONTESTADO } from '../pagamentos/confirmacao-pagamento.service.js';
 import {
   EVENTO_CONTESTACAO_ENCERRADA,
+  EVENTO_ESTORNO_FALHOU,
   EVENTO_PAGAMENTO_ESTORNADO,
 } from '../pagamentos/estorno-pagamento.js';
 
@@ -27,6 +30,10 @@ const AVISO_DO_EVENTO = new Map<string, TipoAvisoLojista>([
   [EVENTO_PAGAMENTO_CONTESTADO, 'contestacao_aberta'],
   [EVENTO_CONTESTACAO_ENCERRADA, 'contestacao_encerrada'],
   [EVENTO_PAGAMENTO_ESTORNADO, 'estornado_fora'],
+  [EVENTO_ESTORNO_FALHOU, 'estorno_falhou'],
+  [EVENTO_ENVIO_FALHOU, 'etiqueta_falhou'],
+  [EVENTO_ENVIO_NAO_ENTREGUE, 'nao_entregue'],
+  [EVENTO_INTEGRACAO_REAUTORIZAR, 'frete_desconectado'],
 ]);
 
 /** Null: o evento não gera aviso. O estorno pedido pelo painel não gera: foi o dono quem pediu. */
@@ -39,7 +46,7 @@ export function avisoDoEvento({
 }
 
 /**
- * Enfileira os avisos da loja (etapa 6, fatia 4a): um job por membro que pode recebê-los, só com
+ * Enfileira os avisos da loja (etapa 6, fatias 4a e 4b): um job por membro que pode recebê-los, só com
  * ids. Assim ninguém vê o endereço dos outros, e a falha de um não repete o envio aos demais. A loja
  * vem do contexto do job, nunca dos dados.
  */

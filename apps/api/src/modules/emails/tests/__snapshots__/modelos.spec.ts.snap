@@ -54,6 +54,24 @@ Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
 Este e-mail não recebe respostas."
 `;
 
+exports[`avisos ao lojista > devolução que falhou: assunto e texto iguais aos gravados 1`] = `
+"Devolução não concluída: nº 42 na Loja Aurora
+---
+Plataforma
+
+Devolução não concluída
+
+Loja: Loja Aurora
+
+A devolução de R$ 279,80 ao comprador do pedido nº 42 não foi concluída.
+
+Veja o motivo na página do pedido. Só o dono da loja pode tentar a devolução de novo.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
 exports[`avisos ao lojista > divergente (encerrado): assunto e texto iguais aos gravados 1`] = `
 "Pagamento a devolver: nº 42 na Loja Aurora
 ---
@@ -138,6 +156,60 @@ Loja: Loja Aurora
 O pagamento do pedido nº 42, de R$ 279,80, voltou ao comprador por fora do painel, na conta da loja no provedor.
 
 O pedido continua como pago: decida se ainda vai enviar.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > etiqueta com falha: assunto e texto iguais aos gravados 1`] = `
+"Etiqueta com falha: nº 42 na Loja Aurora
+---
+Plataforma
+
+Etiqueta com falha
+
+Loja: Loja Aurora
+
+O envio do pedido nº 42 tem uma etiqueta com falha.
+
+Veja na página do pedido o motivo e o que fazer.
+https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > frete desconectado: fala da loja, sem pedido, e leva às integrações 1`] = `
+"Melhor Envio desconectado na Loja Aurora
+---
+Plataforma
+
+Melhor Envio desconectado
+
+Loja: Loja Aurora
+
+O Melhor Envio não renovou a autorização da loja. Sem uma autorização válida, a loja não calcula o frete por ele nem compra etiquetas.
+
+Só o dono da loja pode resolver, em Integrações: conecte de novo, teste a conexão e ative o frete.
+https://painel.exemplo/integracoes?loja=l1
+
+Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.
+Este e-mail não recebe respostas."
+`;
+
+exports[`avisos ao lojista > não entregue: assunto e texto iguais aos gravados 1`] = `
+"Pedido não entregue: nº 42 na Loja Aurora
+---
+Plataforma
+
+Pedido não entregue
+
+Loja: Loja Aurora
+
+A transportadora informou que não conseguiu entregar o pedido nº 42.
+
+Veja o rastreio na página do pedido e combine com a transportadora e o comprador o que fazer.
 https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1
 
 Você recebe este aviso porque tem acesso de dono ou gerente a esta loja.

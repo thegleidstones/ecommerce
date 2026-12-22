@@ -9,9 +9,10 @@ import {
   umaLinha,
 } from './base.js';
 
-/** O que aconteceu. `valorCentavos` é o que o comprador pagou. */
-export type FatoAviso =
-  | { aviso: 'pedido_pago' | 'contestacao_aberta'; valorCentavos: number }
+/** O que aconteceu com um pedido. `valorCentavos` é o que o comprador pagou. */
+export type FatoPedido =
+  | { aviso: 'pedido_pago' | 'contestacao_aberta' | 'estorno_falhou'; valorCentavos: number }
+  | { aviso: 'etiqueta_falhou' | 'nao_entregue' }
   | {
       aviso: 'pagamento_divergente';
       motivo: MotivoDivergencia;
@@ -21,15 +22,17 @@ export type FatoAviso =
   | { aviso: 'contestacao_encerrada'; desfecho: 'ganha' | 'perdida'; valorCentavos: number }
   | { aviso: 'estornado_fora'; valorCentavos: number; pedidoPago: boolean };
 
+/** O fato e o número do pedido; null no aviso que é da loja, não de um pedido. */
+export type FatoAviso =
+  { numero: number; fato: FatoPedido } | { numero: null; fato: { aviso: 'frete_desconectado' } };
+
 /** Nada do comprador: nem nome, contato ou endereço. */
-export interface DadosAvisoLojista {
+export type DadosAvisoLojista = FatoAviso & {
   plataforma: string;
   lojaNome: string;
-  numero: number;
-  /** Página do pedido no painel. */
+  /** Página do painel em que se resolve: o pedido ou as integrações. */
   link: string;
-  fato: FatoAviso;
-}
+};
 
 interface Textos {
   titulo: string;
@@ -40,7 +43,7 @@ interface Textos {
 
 function textosDaDivergencia(
   pedido: string,
-  fato: Extract<FatoAviso, { aviso: 'pagamento_divergente' }>,
+  fato: Extract<FatoPedido, { aviso: 'pagamento_divergente' }>,
 ): string {
   const valor = reais(fato.valorCentavos);
   switch (fato.motivo) {
@@ -53,10 +56,18 @@ function textosDaDivergencia(
   }
 }
 
-/** Mesmas orientações do painel (`lib/conciliacao.ts` e `lib/estornos.ts`). */
-function textos(numero: number, fato: FatoAviso): Textos {
+const FRETE_DESCONECTADO: Textos = {
+  titulo: 'Melhor Envio desconectado',
+  ocorrido:
+    'O Melhor Envio não renovou a autorização da loja. Sem uma autorização válida, a loja não calcula o frete por ele nem compra etiquetas.',
+  oQueFazer:
+    'Só o dono da loja pode resolver, em Integrações: conecte de novo, teste a conexão e ative o frete.',
+};
+
+/** Mesmas orientações do painel (`lib/conciliacao.ts`, `lib/estornos.ts` e `lib/envios.ts`). */
+function textosDoPedido(numero: number, fato: FatoPedido): Textos {
   const pedido = `pedido nº ${numero}`;
-  const valor = reais(fato.valorCentavos);
+  const valor = 'valorCentavos' in fato ? reais(fato.valorCentavos) : '';
   switch (fato.aviso) {
     case 'pedido_pago':
       return {
@@ -98,22 +109,46 @@ function textos(numero: number, fato: FatoAviso): Textos {
           ? 'O pedido continua como pago: decida se ainda vai enviar.'
           : 'O pedido não está pago: não envie os produtos.',
       };
+    case 'estorno_falhou':
+      return {
+        titulo: 'Devolução não concluída',
+        ocorrido: `A devolução de ${valor} ao comprador do ${pedido} não foi concluída.`,
+        oQueFazer:
+          'Veja o motivo na página do pedido. Só o dono da loja pode tentar a devolução de novo.',
+      };
+    case 'etiqueta_falhou':
+      return {
+        titulo: 'Etiqueta com falha',
+        ocorrido: `O envio do ${pedido} tem uma etiqueta com falha.`,
+        oQueFazer: 'Veja na página do pedido o motivo e o que fazer.',
+      };
+    case 'nao_entregue':
+      return {
+        titulo: 'Pedido não entregue',
+        ocorrido: `A transportadora informou que não conseguiu entregar o ${pedido}.`,
+        oQueFazer:
+          'Veja o rastreio na página do pedido e combine com a transportadora e o comprador o que fazer.',
+      };
   }
 }
 
 /** Aviso da loja ao dono e ao gerente. Quem assina é a plataforma; a loja vai no assunto. */
 export function avisoLojista(dados: DadosAvisoLojista): ConteudoEmail {
   const loja = umaLinha(dados.lojaNome) || 'Loja';
-  const { titulo, ocorrido, oQueFazer } = textos(dados.numero, dados.fato);
+  const { titulo, ocorrido, oQueFazer } =
+    dados.numero === null ? FRETE_DESCONECTADO : textosDoPedido(dados.numero, dados.fato);
+  const doPedido = dados.numero === null ? '' : `: nº ${dados.numero}`;
   return montarMoldura({
-    assunto: `${titulo}: nº ${dados.numero} na ${nomeNoCabecalho(dados.lojaNome)}`,
+    assunto: `${titulo}${doPedido} na ${nomeNoCabecalho(dados.lojaNome)}`,
     marca: umaLinha(dados.plataforma),
     titulo,
     blocos: [
       { html: paragrafo(`Loja: ${loja}`), texto: `Loja: ${loja}` },
       { html: paragrafo(ocorrido), texto: ocorrido },
       {
-        html: paragrafo(oQueFazer) + botao(dados.link, 'Abrir o pedido'),
+        html:
+          paragrafo(oQueFazer) +
+          botao(dados.link, doPedido ? 'Abrir o pedido' : 'Abrir as integrações'),
         texto: `${oQueFazer}\n${dados.link}`,
       },
     ],

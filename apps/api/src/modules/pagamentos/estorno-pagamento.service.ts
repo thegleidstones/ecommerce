@@ -10,7 +10,11 @@ import { pagamentos } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import { concluirEstorno, EVENTO_ESTORNO_SOLICITADO } from './estorno-pagamento.js';
+import {
+  concluirEstorno,
+  EVENTO_ESTORNO_FALHOU,
+  EVENTO_ESTORNO_SOLICITADO,
+} from './estorno-pagamento.js';
 import {
   type CobrancaConsultada,
   type DesfechoEstorno,
@@ -359,8 +363,20 @@ export class EstornoPagamentoService {
             eq(pagamentos.estornoEstado, 'solicitado'),
           ),
         )
-        .returning({ provedor: pagamentos.provedor });
+        .returning({
+          provedor: pagamentos.provedor,
+          pedidoId: pagamentos.pedidoId,
+          marca: sql<string>`${pagamentos.estornoSolicitadoEm}::text`,
+        });
       if (!falhou) return 'ignorado';
+      await gravarEventoOutbox(tx, {
+        tenantId,
+        tipo: EVENTO_ESTORNO_FALHOU,
+        agregadoId: pagamentoId,
+        dados: { pagamentoId, pedidoId: falhou.pedidoId },
+        // Uma por pedido de estorno: tentar de novo e falhar gera outro evento.
+        chaveIdempotencia: `${EVENTO_ESTORNO_FALHOU}:${pagamentoId}:${falhou.marca}`,
+      });
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: 'pagamento.estorno_falhou',
         alvo: `pagamento:${pagamentoId}`,

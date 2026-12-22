@@ -20,7 +20,7 @@ import { naLoja } from '../apoio/banco.js';
 import { CHAVE_RESEND_FALSA, type EmailRecebido, ResendFalso } from '../apoio/resend-falso.js';
 import { mudarComoDono } from '../apoio/senha.js';
 
-// Avisos ao dono e ao gerente (etapa 6, fatia 4a): o worker inteiro, com o Resend falso.
+// Avisos ao dono e ao gerente (etapa 6, fatias 4a e 4b): o worker inteiro, com o Resend falso.
 const COMPRADOR = {
   nome: 'Nome Sigiloso',
   email: 'comprador@sigiloso.exemplo',
@@ -90,9 +90,9 @@ async function criarPedido(
   loja: Loja,
   aviso: TipoAvisoLojista,
   haHoras = 0,
-): Promise<{ id: string; pagamentoId: string; numero: number }> {
+): Promise<{ id: string; pagamentoId: string; alvoId: string; numero: number }> {
   const numero = Math.floor(Math.random() * 1_000_000_000) + 1;
-  const pago = aviso !== 'pagamento_divergente';
+  const pago = aviso !== 'pagamento_divergente' && aviso !== 'estorno_falhou';
   return naLoja(app, loja.id, async (c) => {
     const { rows } = await c.query<{ id: string }>(
       `insert into pedidos (tenant_id, numero, status, metodo_pagamento, subtotal_centavos,
@@ -119,23 +119,69 @@ async function criarPedido(
     const { rows: pagamento } = await c.query<{ id: string }>(
       `insert into pagamentos (tenant_id, pedido_id, provedor, chave_idempotencia, id_externo, metodo,
          valor_centavos, status, divergencia, divergente_em, valor_recebido_centavos,
-         estornado_fora_em, contestacao, contestacao_em, contestacao_encerrada_em)
+         estornado_fora_em, contestacao, contestacao_em, contestacao_encerrada_em,
+         estorno_estado, estorno_solicitado_em, estorno_erro_codigo, updated_at)
        select $1, $2, 'falso', gen_random_uuid(), $3, 'cartao', 7000,
          case when $4 = 'estornado_fora' then 'estornado' else 'aprovado' end,
-         case when $4 = 'pagamento_divergente' then 'sem_saldo' end,
-         case when $4 = 'pagamento_divergente' then f.em end,
-         case when $4 = 'pagamento_divergente' then 7000 end,
+         case when $4 in ('pagamento_divergente', 'estorno_falhou') then 'sem_saldo' end,
+         case when $4 in ('pagamento_divergente', 'estorno_falhou') then f.em end,
+         case when $4 in ('pagamento_divergente', 'estorno_falhou') then 7000 end,
          case when $4 = 'estornado_fora' then f.em end,
          case $4 when 'contestacao_aberta' then 'aberta' when 'contestacao_encerrada' then 'ganha' end,
          case when $4 like 'contestacao%' then f.em end,
-         case when $4 = 'contestacao_encerrada' then f.em end
+         case when $4 = 'contestacao_encerrada' then f.em end,
+         case when $4 = 'estorno_falhou' then 'falhou' end,
+         case when $4 = 'estorno_falhou' then f.em end,
+         case when $4 = 'estorno_falhou' then 'estorno_recusado' end,
+         f.em
        from (select now() - make_interval(hours => $5) as em) f
        returning id`,
       [loja.id, id, `falso_${randomUUID()}`, aviso, haHoras],
     );
-    return { id, pagamentoId: pagamento[0]!.id, numero };
+    const pagamentoId = pagamento[0]!.id;
+    return { id, pagamentoId, alvoId: aviso === 'pedido_pago' ? id : pagamentoId, numero };
   });
 }
+
+/** Pedido pago com o envio no estado que gera o aviso. */
+async function criarEnvio(
+  loja: Loja,
+  aviso: 'etiqueta_falhou' | 'nao_entregue',
+  haHoras = 0,
+): Promise<{ id: string; alvoId: string; numero: number }> {
+  const { id, numero } = await criarPedido(loja, 'pedido_pago');
+  const { rows } = await naLoja(app, loja.id, (c) =>
+    c.query<{ id: string }>(
+      `insert into envios (tenant_id, pedido_id, provedor, servico_id, nome, volumes,
+         documento_tipo, estado, solicitado_em, updated_at)
+       values ($1, $2, 'falso', '1', 'PAC', '[]', 'declaracao', $3, now(),
+         now() - make_interval(hours => $4))
+       returning id`,
+      [loja.id, id, aviso === 'etiqueta_falhou' ? 'falhou' : 'nao_entregue', haHoras],
+    ),
+  );
+  return { id, alvoId: rows[0]!.id, numero };
+}
+
+/** Melhor Envio que recusou renovar a autorização; devolve o id da integração. */
+async function criarFreteRecusado(loja: Loja, haHoras = 0): Promise<string> {
+  const { rows } = await naLoja(app, loja.id, (c) =>
+    c.query<{ id: string }>(
+      `insert into integracoes_loja (tenant_id, categoria, provedor, ambiente, status_conexao,
+         erro_codigo, testada_em)
+       values ($1, 'frete', 'melhor_envio', 'sandbox', 'falhou', 'reautorizar',
+         now() - make_interval(hours => $2))
+       returning id`,
+      [loja.id, haHoras],
+    ),
+  );
+  return rows[0]!.id;
+}
+
+const criarAlvo = (loja: Loja, aviso: TipoAvisoLojista, haHoras = 0) =>
+  aviso === 'etiqueta_falhou' || aviso === 'nao_entregue'
+    ? criarEnvio(loja, aviso, haHoras)
+    : criarPedido(loja, aviso, haHoras);
 
 const mudar = (loja: Loja, sql: string, id: string) =>
   naLoja(app, loja.id, (c) => c.query(sql, [id]));
@@ -275,14 +321,28 @@ describe('avisos ao lojista: do evento ao envio', () => {
       'Pagamento estornado no provedor',
       { origem: 'provedor' },
     ],
+    ['pagamento.estorno_falhou', 'estorno_falhou', 'Devolução não concluída', {}],
+    ['envio.falhou', 'etiqueta_falhou', 'Etiqueta com falha', {}],
+    ['envio.nao_entregue', 'nao_entregue', 'Pedido não entregue', {}],
   ] as const)('%s: um aviso por pessoa', async (tipo, aviso, titulo, dados) => {
     const loja = await criarLoja();
-    const pedido = await criarPedido(loja, aviso);
-    await publicar(loja, { tipo, agregadoId: pedido.pagamentoId, dados });
+    const pedido = await criarAlvo(loja, aviso);
+    await publicar(loja, { tipo, agregadoId: pedido.alvoId, dados });
     expect(destinos(avisos())).toEqual(donoEGerente(loja));
     for (const { subject, text } of avisos()) {
       expect(subject).toContain(`${titulo}: nº ${pedido.numero}`);
       expect(text).toContain(`id=${pedido.id}&loja=${loja.id}`);
+    }
+  });
+
+  it('integracao.reautorizar: um aviso por pessoa, sem pedido, com o link das integrações', async () => {
+    const loja = await criarLoja();
+    const agregadoId = await criarFreteRecusado(loja);
+    await publicar(loja, { tipo: 'integracao.reautorizar', agregadoId });
+    expect(destinos(avisos())).toEqual(donoEGerente(loja));
+    for (const { subject, text } of avisos()) {
+      expect(subject).toBe('Melhor Envio desconectado na Loja & Avisos');
+      expect(text).toContain(`http://painel.teste/integracoes?loja=${loja.id}`);
     }
   });
 
@@ -314,10 +374,22 @@ describe('avisos ao lojista: quando não sai', () => {
       `update pagamentos set status = 'estornado', contestacao = 'perdida',
          contestacao_encerrada_em = now() where id = $1`,
     ],
+    // O dono tentou de novo.
+    [
+      'estorno_falhou',
+      `update pagamentos set estorno_estado = 'solicitado', estorno_solicitado_em = now(),
+         estorno_erro_codigo = null where id = $1`,
+    ],
+    // O painel não deixa devolver com a contestação aberta.
+    [
+      'estorno_falhou',
+      "update pagamentos set contestacao = 'aberta', contestacao_em = now() where id = $1",
+    ],
+    ['etiqueta_falhou', "update envios set estado = 'solicitado' where id = $1"],
+    ['nao_entregue', "update envios set estado = 'entregue' where id = $1"],
   ] as const)('%s: a condição deixou de valer', async (aviso, sql) => {
     const loja = await criarLoja();
-    const pedido = await criarPedido(loja, aviso);
-    const alvo = aviso === 'pedido_pago' ? pedido.id : pedido.pagamentoId;
+    const { alvoId: alvo } = await criarAlvo(loja, aviso);
     await expect(enviar(loja.id, aviso, alvo, loja.dono.id)).resolves.toBe('enviado');
     await mudar(loja, sql, alvo);
     await expect(enviar(loja.id, aviso, alvo, loja.dono.id)).resolves.toBe('ignorado');
@@ -362,11 +434,36 @@ describe('avisos ao lojista: quando não sai', () => {
     'contestacao_aberta',
     'contestacao_encerrada',
     'estornado_fora',
+    'estorno_falhou',
+    'etiqueta_falhou',
+    'nao_entregue',
   ] as const)('%s: fato com mais de 12 h', async (aviso) => {
     const loja = await criarLoja();
-    const pedido = await criarPedido(loja, aviso, 13);
-    const alvo = aviso === 'pedido_pago' ? pedido.id : pedido.pagamentoId;
-    await expect(enviar(loja.id, aviso, alvo, loja.dono.id)).resolves.toBe('ignorado');
+    const { alvoId } = await criarAlvo(loja, aviso, 13);
+    await expect(enviar(loja.id, aviso, alvoId, loja.dono.id)).resolves.toBe('ignorado');
+    expect(resend.chamadas).toHaveLength(0);
+  });
+
+  it('frete desconectado: já reconectado, com mais de 12 h ou de outra loja', async () => {
+    const [a, b, antiga] = [await criarLoja(), await criarLoja(), await criarLoja()];
+    const integracao = await criarFreteRecusado(a);
+    const avisar = (loja: Loja, alvo: string) =>
+      enviar(loja.id, 'frete_desconectado', alvo, loja.dono.id);
+    await expect(avisar(b, integracao)).resolves.toBe('ignorado');
+    await expect(avisar(antiga, await criarFreteRecusado(antiga, 13))).resolves.toBe('ignorado');
+    await mudar(
+      a,
+      "update integracoes_loja set status_conexao = 'ok', erro_codigo = null where id = $1",
+      integracao,
+    );
+    await expect(avisar(a, integracao)).resolves.toBe('ignorado');
+    expect(resend.chamadas).toHaveLength(0);
+  });
+
+  it('envio de outra loja não gera aviso', async () => {
+    const [a, b] = [await criarLoja(), await criarLoja()];
+    const { alvoId } = await criarEnvio(a, 'nao_entregue');
+    await expect(enviar(b.id, 'nao_entregue', alvoId, b.dono.id)).resolves.toBe('ignorado');
     expect(resend.chamadas).toHaveLength(0);
   });
 

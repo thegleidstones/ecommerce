@@ -11,6 +11,11 @@ describe('avisoDoEvento', () => {
     // O dono pediu o estorno pelo painel: não precisa de aviso.
     ['pagamento.estornado', { origem: 'painel' }, null],
     ['pagamento.estornado', {}, null],
+    ['pagamento.estorno_falhou', {}, 'estorno_falhou'],
+    ['envio.falhou', {}, 'etiqueta_falhou'],
+    ['envio.nao_entregue', {}, 'nao_entregue'],
+    ['integracao.reautorizar', {}, 'frete_desconectado'],
+    ['envio.postado', {}, null],
     ['pagamento.aprovado', {}, null],
   ])('%s %o: %s', (tipo, dados, esperado) => {
     expect(avisoDoEvento({ tipo, dados })).toBe(esperado);

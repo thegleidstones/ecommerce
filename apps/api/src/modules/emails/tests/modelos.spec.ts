@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { avisoLojista, type FatoAviso } from '../modelos/avisos-lojista.js';
+import { avisoLojista, type FatoPedido } from '../modelos/avisos-lojista.js';
 import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
 import { conviteDono } from '../modelos/convite-dono.js';
 import { pedidoEntregue } from '../modelos/pedido-entregue.js';
@@ -255,11 +255,11 @@ describe('senha do lojista', () => {
 
 describe('avisos ao lojista', () => {
   const link = 'https://painel.exemplo/pedidos/detalhe?id=p1&loja=l1';
-  const montar = (fato: FatoAviso, lojaNome = 'Loja Aurora') =>
+  const montar = (fato: FatoPedido, lojaNome = 'Loja Aurora') =>
     avisoLojista({ plataforma: 'Plataforma', lojaNome, numero: 42, link, fato });
   const valorCentavos = 27_980;
   const divergente = { aviso: 'pagamento_divergente', cobradoCentavos: 30_000 } as const;
-  const casos: [string, FatoAviso][] = [
+  const casos: [string, FatoPedido][] = [
     ['pedido pago', { aviso: 'pedido_pago', valorCentavos }],
     ['divergente (valor)', { ...divergente, motivo: 'valor', valorCentavos }],
     ['divergente (encerrado)', { ...divergente, motivo: 'pedido_encerrado', valorCentavos }],
@@ -269,6 +269,9 @@ describe('avisos ao lojista', () => {
     ['contestação perdida', { aviso: 'contestacao_encerrada', desfecho: 'perdida', valorCentavos }],
     ['estornado fora', { aviso: 'estornado_fora', pedidoPago: true, valorCentavos }],
     ['estornado fora, não pago', { aviso: 'estornado_fora', pedidoPago: false, valorCentavos }],
+    ['devolução que falhou', { aviso: 'estorno_falhou', valorCentavos }],
+    ['etiqueta com falha', { aviso: 'etiqueta_falhou' }],
+    ['não entregue', { aviso: 'nao_entregue' }],
   ];
 
   it.each(casos)('%s: assunto e texto iguais aos gravados', (_nome, fato) => {
@@ -283,6 +286,19 @@ describe('avisos ao lojista', () => {
     expect(texto).toContain(link);
     expect(html).toContain('Ana &amp; &lt;b&gt;Cia&lt;/b&gt;');
     expect(html).not.toContain('<b>');
-    expect(semNbsp(html)).toContain('R$ 279,80');
+    if ('valorCentavos' in fato) expect(semNbsp(html)).toContain('R$ 279,80');
+  });
+
+  it('frete desconectado: fala da loja, sem pedido, e leva às integrações', () => {
+    const { assunto, html, texto } = avisoLojista({
+      plataforma: 'Plataforma',
+      lojaNome: 'Loja Aurora',
+      numero: null,
+      link: 'https://painel.exemplo/integracoes?loja=l1',
+      fato: { aviso: 'frete_desconectado' },
+    });
+    expect(`${assunto}\n---\n${texto}`).toMatchSnapshot();
+    expect(html).toContain('href="https://painel.exemplo/integracoes?loja=l1"');
+    expect(html).toContain('Abrir as integrações');
   });
 });

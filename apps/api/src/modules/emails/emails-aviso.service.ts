@@ -3,30 +3,35 @@ import { lojistaPode, motivoDivergenciaSchema } from '@ecommerce/contratos';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { BancoLoja, type Transacao } from '../../infra/banco/banco-loja.service.js';
 import { DestinatariosLojista } from '../../infra/banco/destinatarios-lojista.service.js';
-import { pagamentos, pedidos, tenants } from '../../infra/banco/schema/index.js';
+import {
+  envios,
+  integracoesLoja,
+  pagamentos,
+  pedidos,
+  tenants,
+} from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import type { DadosJobEmailAviso, TipoAvisoLojista } from '../../infra/filas/filas.js';
 import { type DesfechoEmail, venceuPrazo } from './emails-pedido.service.js';
 import { EnvioPlataforma } from './envio-plataforma.service.js';
-import { avisoLojista, type FatoAviso } from './modelos/avisos-lojista.js';
+import { avisoLojista, type FatoAviso, type FatoPedido } from './modelos/avisos-lojista.js';
 
 type LinhaPagamento = typeof pagamentos.$inferSelect;
 
 /** O que o aviso conta e quando aconteceu. */
 interface Ocorrido {
-  fato: FatoAviso;
+  fato: FatoPedido;
   em: Date | null;
 }
 
-interface AvisoPronto {
+type AvisoPronto = FatoAviso & {
   lojaNome: string;
-  pedidoId: string;
-  numero: number;
-  fato: FatoAviso;
-}
+  /** Página do painel, com a loja. */
+  pagina: string;
+};
 
 /**
- * Avisos da loja ao dono e ao gerente (etapa 6, fatia 4a; decisão 0010). Relê o fato sob RLS e só
+ * Avisos da loja ao dono e ao gerente (etapa 6, fatias 4a e 4b; decisão 0010). Relê o fato sob RLS e só
  * envia se ele ainda vale e tem até 12 h. A chave de idempotência é o evento com a pessoa.
  */
 @Injectable()
@@ -50,17 +55,15 @@ export class EmailsAvisoService {
     if (!membro || !lojistaPode(membro.papel, 'avisos.receber')) {
       return this.envio.ignorar(tipo, chave);
     }
+    const { pagina, ...conteudo } = pronto;
     return this.envio.enviar(
       tipo,
       chave,
       membro.email,
       avisoLojista({
+        ...conteudo,
         plataforma: this.envio.nome,
-        lojaNome: pronto.lojaNome,
-        numero: pronto.numero,
-        // A loja vai no link: numa aba nova, o painel não sabe qual está aberta.
-        link: this.envio.linkDoPainel(`/pedidos/detalhe?id=${pronto.pedidoId}&loja=${tenantId}`),
-        fato: pronto.fato,
+        link: this.envio.linkDoPainel(pagina),
       }),
     );
   }
@@ -83,9 +86,19 @@ export class EmailsAvisoService {
     aviso: TipoAvisoLojista,
     alvoId: string,
   ): Promise<AvisoPronto | null> {
+    if (aviso === 'frete_desconectado') return this.doFrete(tx, tenantId, alvoId);
     let pedidoId = alvoId;
     let pagamento: LinhaPagamento | undefined;
-    if (aviso !== 'pedido_pago') {
+    let ocorrido: Ocorrido | null = null;
+    if (aviso === 'etiqueta_falhou' || aviso === 'nao_entregue') {
+      const [envio] = await tx
+        .select({ pedidoId: envios.pedidoId, estado: envios.estado, em: envios.updatedAt })
+        .from(envios)
+        .where(and(eq(envios.tenantId, tenantId), eq(envios.id, alvoId)));
+      if (envio?.estado !== (aviso === 'etiqueta_falhou' ? 'falhou' : 'nao_entregue')) return null;
+      pedidoId = envio.pedidoId;
+      ocorrido = { fato: { aviso }, em: envio.em };
+    } else if (aviso !== 'pedido_pago') {
       [pagamento] = await tx
         .select()
         .from(pagamentos)
@@ -107,16 +120,47 @@ export class EmailsAvisoService {
     if (!pedido) return null;
 
     const pago = pedido.status === 'pago';
-    let ocorrido: Ocorrido | null;
     if (pagamento) {
       ocorrido = this.doPagamento(aviso, pagamento, pago);
-    } else {
+    } else if (aviso === 'pedido_pago') {
       ocorrido = (await this.dinheiroNaLoja(tx, tenantId, pedidoId, pago))
         ? { fato: { aviso: 'pedido_pago', valorCentavos: pedido.totalCentavos }, em: pedido.pagoEm }
         : null;
     }
     if (!ocorrido || venceuPrazo(ocorrido.em, Date.now())) return null;
-    return { lojaNome: pedido.lojaNome, pedidoId, numero: pedido.numero, fato: ocorrido.fato };
+    return {
+      lojaNome: pedido.lojaNome,
+      // A loja vai no link: numa aba nova, o painel não sabe qual está aberta.
+      pagina: `/pedidos/detalhe?id=${pedidoId}&loja=${tenantId}`,
+      numero: pedido.numero,
+      fato: ocorrido.fato,
+    };
+  }
+
+  /** Null: a integração não é da loja, já foi reconectada ou o fato passou do prazo. */
+  private async doFrete(
+    tx: Transacao,
+    tenantId: string,
+    integracaoId: string,
+  ): Promise<AvisoPronto | null> {
+    const [integracao] = await tx
+      .select({ em: integracoesLoja.testadaEm, lojaNome: tenants.nome })
+      .from(integracoesLoja)
+      .innerJoin(tenants, eq(tenants.id, integracoesLoja.tenantId))
+      .where(
+        and(
+          eq(integracoesLoja.tenantId, tenantId),
+          eq(integracoesLoja.id, integracaoId),
+          eq(integracoesLoja.erroCodigo, 'reautorizar'),
+        ),
+      );
+    if (!integracao || venceuPrazo(integracao.em, Date.now())) return null;
+    return {
+      lojaNome: integracao.lojaNome,
+      pagina: `/integracoes?loja=${tenantId}`,
+      numero: null,
+      fato: { aviso: 'frete_desconectado' },
+    };
   }
 
   /**
@@ -155,7 +199,16 @@ export class EmailsAvisoService {
     const valorCentavos = pagamento.valorRecebidoCentavos ?? pagamento.valorCentavos;
     switch (aviso) {
       case 'pedido_pago':
+      case 'etiqueta_falhou':
+      case 'nao_entregue':
+      case 'frete_desconectado':
         return null;
+      case 'estorno_falhou':
+        // Estornado por outro caminho: não há o que devolver. Contestação aberta: o painel não
+        // deixa tentar de novo, e ela tem o próprio aviso.
+        if (pagamento.estornoEstado !== 'falhou' || pagamento.status !== 'aprovado') return null;
+        if (pagamento.contestacao === 'aberta') return null;
+        return { fato: { aviso, valorCentavos }, em: pagamento.updatedAt };
       case 'pagamento_divergente':
         // `estornado`: o dinheiro já voltou, pelo painel ou no provedor.
         if (!pagamento.divergencia || pagamento.status === 'estornado') return null;

@@ -20,10 +20,13 @@ import { executarJobDaLoja } from '../../src/infra/filas/job-da-loja.js';
 import { EnvioRastreioConsumidor } from '../../src/modules/frete/envio-rastreio.consumidor.js';
 import {
   EVENTO_ENVIO_ENTREGUE,
+  EVENTO_ENVIO_FALHOU,
+  EVENTO_ENVIO_NAO_ENTREGUE,
   EVENTO_ENVIO_POSTADO,
   EVENTO_ENVIO_RASTREIO,
 } from '../../src/modules/frete/envios.js';
 import { EnviosService } from '../../src/modules/frete/envios.service.js';
+import { registrarFatoEnvio } from '../../src/modules/frete/fato-envio.js';
 import { RastreioEnviosService } from '../../src/modules/frete/rastreio-envios.service.js';
 import { TarefasRenovacao } from '../../src/modules/frete/tarefas-renovacao.js';
 import { PedidosService } from '../../src/modules/pedidos/pedidos.service.js';
@@ -240,6 +243,15 @@ const entregaDe = async (loja: Loja, envio: Envio) => ({
     [envio.id, EVENTO_ENVIO_POSTADO, EVENTO_ENVIO_ENTREGUE],
   ),
 });
+
+/** Quantos eventos do tipo o envio gravou (avisos ao lojista; etapa 6, fatia 4b). */
+const quantos = async (loja: Loja, envio: Envio, tipo: string) =>
+  (
+    await consultar(loja, 'select dados from outbox_eventos where agregado_id = $1 and tipo = $2', [
+      envio.id,
+      tipo,
+    ])
+  ).length;
 
 const noJob = <T>(loja: Loja, fn: () => Promise<T>) =>
   executarJobDaLoja(contexto, { tenantId: loja.id }, null, fn);
@@ -477,9 +489,13 @@ describe('rastreio: eventos da postagem e da entrega', () => {
     mudar(um!, 'delivered');
     expect(await rastrear(loja, envio)).toBe('postado');
     expect(await entregaDe(loja, envio)).toEqual(primeira);
+    // O outro volume também não foi entregue: o aviso é um por envio.
+    mudar(dois!, 'undelivered');
+    expect(await rastrear(loja, envio)).toBe('nao_entregue');
+    expect(await quantos(loja, envio, EVENTO_ENVIO_NAO_ENTREGUE)).toBe(1);
   });
 
-  it('gerado direto para entregue grava só o entregue; não entregue não grava evento', async () => {
+  it('gerado direto para entregue grava só o entregue; não entregue grava só o seu, uma vez', async () => {
     const loja = await novaLoja();
     const [direto, recusado] = [await novoEnvio(loja), await novoEnvio(loja)];
     mudar(direto.etiquetas[0]!, 'delivered');
@@ -494,6 +510,9 @@ describe('rastreio: eventos da postagem e da entrega', () => {
       datas: { postado_em: null, entregue_em: null },
       eventos: [],
     });
+    expect(await rastrear(loja, recusado)).toBe('nao_entregue');
+    expect(await quantos(loja, recusado, EVENTO_ENVIO_NAO_ENTREGUE)).toBe(1);
+    expect(await quantos(loja, direto, EVENTO_ENVIO_NAO_ENTREGUE)).toBe(0);
   });
 });
 
@@ -536,6 +555,10 @@ describe('rastreio: volumes, cancelamento por fora e falhas', () => {
       erroCodigo: 'etiqueta_cancelada',
     });
     expect(await estados(loja, parcial)).toEqual(['falhou', 'cancelada', 'gerada']);
+    expect(await rastrear(loja, parcial)).toBe('falhou');
+    expect(await quantos(loja, parcial, EVENTO_ENVIO_FALHOU)).toBe(1);
+    // Cancelada por inteiro não é falha.
+    expect(await quantos(loja, total, EVENTO_ENVIO_FALHOU)).toBe(0);
 
     const postado = await novoEnvio(loja, { volumes: 2 });
     mudar(postado.etiquetas[0]!, 'canceled');
@@ -545,6 +568,34 @@ describe('rastreio: volumes, cancelamento por fora e falhas', () => {
     mudar(postado.etiquetas[1]!, 'delivered');
     expect(await rastrear(loja, postado)).toBe('entregue');
     expect((await detalhe(loja, postado)).envio!.erroCodigo).toBe('etiqueta_cancelada');
+  });
+
+  it('etiqueta cancelada por fora avisa mesmo se aquela compra já tinha falhado', async () => {
+    const loja = await novaLoja();
+    const envio = await novoEnvio(loja, { volumes: 2 });
+    const falhar = (depois: () => void) =>
+      noJob(loja, () =>
+        app.get(BancoLoja).transacao(async (tx) => {
+          const dados = { tenantId: loja.id, envioId: envio.id, pedidoId: envio.pedidoId };
+          await registrarFatoEnvio(tx, { ...dados, estado: 'falhou' });
+          await registrarFatoEnvio(tx, { ...dados, estado: 'nao_entregue' });
+          depois();
+        }),
+      );
+    // A transação que volta não deixa evento.
+    await expect(
+      falhar(() => {
+        throw new Error('conexão caiu');
+      }),
+    ).rejects.toThrow('conexão caiu');
+    expect(await quantos(loja, envio, EVENTO_ENVIO_FALHOU)).toBe(0);
+    expect(await quantos(loja, envio, EVENTO_ENVIO_NAO_ENTREGUE)).toBe(0);
+    await falhar(() => undefined);
+    expect(await quantos(loja, envio, EVENTO_ENVIO_FALHOU)).toBe(1);
+
+    mudar(envio.etiquetas[0]!, 'canceled');
+    expect(await rastrear(loja, envio)).toBe('falhou');
+    expect(await quantos(loja, envio, EVENTO_ENVIO_FALHOU)).toBe(2);
   });
 
   it('compra ou cancelamento em andamento: o rastreio não toca', async () => {

@@ -28,7 +28,10 @@ import { chaveRedisDaLoja } from '../../src/infra/redis/chaves.js';
 import { REDIS } from '../../src/infra/redis/redis.module.js';
 import { FabricasFrete } from '../../src/modules/frete/fabricas-frete.js';
 import { FabricaFreteMelhorEnvio } from '../../src/modules/frete/melhor-envio/fabrica-frete-melhor-envio.js';
-import { RenovacaoFreteService } from '../../src/modules/frete/renovacao-frete.service.js';
+import {
+  EVENTO_INTEGRACAO_REAUTORIZAR,
+  RenovacaoFreteService,
+} from '../../src/modules/frete/renovacao-frete.service.js';
 import { EnviosService } from '../../src/modules/frete/envios.service.js';
 import { RastreioEnviosService } from '../../src/modules/frete/rastreio-envios.service.js';
 import { TarefasRenovacao } from '../../src/modules/frete/tarefas-renovacao.js';
@@ -216,6 +219,12 @@ const replica = (banco = app.get(BancoLoja)) =>
 
 const renovar = (loja: LojaTeste, integracaoId: string) =>
   executarJobDaLoja(contexto, { tenantId: loja.id }, null, () => replica().renovar(integracaoId));
+
+/** Eventos do aviso ao lojista (etapa 6, fatia 4b). */
+const recusas = (loja: LojaTeste) =>
+  consultar(loja.id, 'select agregado_id, dados from outbox_eventos where tipo = $1', [
+    EVENTO_INTEGRACAO_REAUTORIZAR,
+  ]);
 
 const vencerEm = (loja: LojaTeste, dias: number) =>
   consultar(
@@ -590,10 +599,16 @@ describe('Melhor Envio: renovação dos tokens', () => {
     const varredor = app.get(VarredorPedidos, { strict: false });
     const alvo = { tenantId: loja.id, integracaoId: id };
     expect(await varredor.integracoesARenovar(1000)).not.toContainEqual(alvo);
+    const recusa = { agregado_id: id, dados: { integracaoId: id } };
+    expect(await recusas(loja)).toEqual([recusa]);
 
     expect((await conectar(loja)).erro_codigo).toBeNull();
     await vencerEm(loja, 1);
     expect(await varredor.integracoesARenovar(1000)).toContainEqual(alvo);
+    // Recusada outra vez depois de reconectar: outro aviso.
+    provedor.responderToken(400, { error: 'invalid_grant' });
+    expect(await renovar(loja, id)).toBe('reautorizar');
+    expect(await recusas(loja)).toEqual([recusa, recusa]);
   });
 
   it('aplicativo recusado, limite ou queda: o erro sobe para a fila repetir e a loja não é marcada', async () => {
@@ -648,6 +663,29 @@ describe('Melhor Envio: renovação dos tokens', () => {
     expect(credenciaisDe(loja, await linhaDe(loja)).refreshToken).toBe(provedor.emitidos.at(-1));
   });
 
+  it('gravação da recusa cai antes do commit: a nova tentativa grava um evento só', async () => {
+    const loja = await novaLoja();
+    const { id } = await conectar(loja);
+    await vencerEm(loja, 1);
+    provedor.responderToken(400, { error: 'invalid_grant' });
+    const real = app.get(BancoLoja);
+    let chamadas = 0;
+    const instavel = {
+      transacao: (fn: Parameters<BancoLoja['transacao']>[0]) =>
+        real.transacao(async (tx) => {
+          const resultado = await fn(tx);
+          if (++chamadas === 2) throw new Error('conexão caiu');
+          return resultado;
+        }),
+    } as unknown as BancoLoja;
+    const servico = replica(instavel);
+    expect(
+      await executarJobDaLoja(contexto, { tenantId: loja.id }, null, () => servico.renovar(id)),
+    ).toBe('reautorizar');
+    expect(chamadas).toBe(3);
+    expect(await recusas(loja)).toHaveLength(1);
+  });
+
   it('autorização nova no meio: o resultado da renovação é descartado', async () => {
     const loja = await novaLoja();
     const { id } = await conectar(loja);
@@ -661,6 +699,7 @@ describe('Melhor Envio: renovação dos tokens', () => {
       };
       expect(await renovar(loja, id)).toBe('substituida');
       expect(await linhaDe(loja)).toEqual(nova);
+      expect(await recusas(loja)).toEqual([]);
     }
   });
 

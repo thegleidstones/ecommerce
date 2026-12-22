@@ -28,7 +28,7 @@ import {
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
 import { REDIS } from '../../infra/redis/redis.module.js';
-import { registrarEntrega } from './entrega-envio.js';
+import { registrarFatoEnvio } from './fato-envio.js';
 import {
   codigosDaSituacao,
   conflitoEnvio,
@@ -972,7 +972,7 @@ export class EnviosService {
         .where(this.naMarca(tenantId, envioId, 'solicitado', marca))
         .returning({ pedidoId: envios.pedidoId, provedor: envios.provedor });
       if (!gerado) return 'ignorado';
-      await registrarEntrega(tx, { tenantId, envioId, pedidoId: gerado.pedidoId, estado });
+      await registrarFatoEnvio(tx, { tenantId, envioId, pedidoId: gerado.pedidoId, estado });
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: 'envio.gerado',
         alvo: `pedido:${gerado.pedidoId}`,
@@ -1019,6 +1019,12 @@ export class EnviosService {
         .where(this.naMarca(tenantId, envioId, 'solicitado', marca))
         .returning({ pedidoId: envios.pedidoId, provedor: envios.provedor });
       if (!falhou) return 'ignorado';
+      await registrarFatoEnvio(tx, {
+        tenantId,
+        envioId,
+        pedidoId: falhou.pedidoId,
+        estado: 'falhou',
+      });
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: 'envio.falhou',
         alvo: `pedido:${falhou.pedidoId}`,
@@ -1052,7 +1058,7 @@ export class EnviosService {
         .where(this.naMarca(tenantId, envioId, 'cancelamento_solicitado', marca))
         .returning({ pedidoId: envios.pedidoId, provedor: envios.provedor });
       if (!voltou) return 'ignorado';
-      await registrarEntrega(tx, { tenantId, envioId, pedidoId: voltou.pedidoId, estado });
+      await registrarFatoEnvio(tx, { tenantId, envioId, pedidoId: voltou.pedidoId, estado });
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: estado === 'cancelado' ? 'envio.cancelado' : 'envio.cancelamento_recusado',
         alvo: `pedido:${voltou.pedidoId}`,

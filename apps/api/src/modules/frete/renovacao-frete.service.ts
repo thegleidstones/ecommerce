@@ -7,6 +7,7 @@ import type { Redis } from 'ioredis';
 import { autorDoContexto, registrarAuditoriaLoja } from '../../infra/auditoria/auditoria.js';
 import { COFRE_SEGREDOS, type CofreSegredos } from '../../infra/auth/cofre-segredos.js';
 import { BancoLoja } from '../../infra/banco/banco-loja.service.js';
+import { gravarEventoOutbox } from '../../infra/banco/outbox.js';
 import { integracoesLoja } from '../../infra/banco/schema/index.js';
 import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { chaveRedisDaLoja } from '../../infra/redis/chaves.js';
@@ -22,6 +23,9 @@ import {
 } from './melhor-envio/cliente-melhor-envio.js';
 import { FabricaFreteMelhorEnvio } from './melhor-envio/fabrica-frete-melhor-envio.js';
 import { ErroProvedorFrete } from './provedor-frete.js';
+
+/** Evento do outbox da integração que o lojista precisa autorizar de novo (etapa 6, fatia 4b). */
+export const EVENTO_INTEGRACAO_REAUTORIZAR = 'integracao.reautorizar';
 
 /** Bem acima do tempo máximo de uma chamada: some sozinha se o processo cair. */
 const TRAVA_MS = 60_000;
@@ -175,8 +179,17 @@ export class RenovacaoFreteService {
             eq(integracoesLoja.credenciaisCifradas, lidas),
           ),
         )
-        .returning({ id: integracoesLoja.id });
+        .returning({ marca: sql<string>`${integracoesLoja.testadaEm}::text` });
       if (!gravada) return 'substituida';
+      if (!novas) {
+        await gravarEventoOutbox(tx, {
+          tenantId,
+          tipo: EVENTO_INTEGRACAO_REAUTORIZAR,
+          agregadoId: integracaoId,
+          dados: { integracaoId },
+          chaveIdempotencia: `${EVENTO_INTEGRACAO_REAUTORIZAR}:${integracaoId}:${gravada.marca}`,
+        });
+      }
       await registrarAuditoriaLoja(tx, autorDoContexto(this.contexto.atual()), tenantId, {
         acao: novas ? 'integracao.renovada' : 'integracao.renovacao_recusada',
         alvo: `integracao:${integracaoId}`,

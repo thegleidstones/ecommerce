@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c, 3a, 3b e 4a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md`, `etapa-6-fatia-3a-convite-dono.md`, `etapa-6-fatia-3b-senha.md` e `etapa-6-fatia-4-avisos-lojista.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c, 3a, 3b, 4a e 4b em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md`, `etapa-6-fatia-3a-convite-dono.md`, `etapa-6-fatia-3b-senha.md` e `etapa-6-fatia-4-avisos-lojista.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -125,8 +125,29 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 | Conteúdo | Número do pedido, valor, o que houve, o que fazer e um botão. Nada do comprador. O texto é o mesmo para os dois papéis e diz quando só o dono resolve. | Regra da fatia 1. |
 | Link | `/pedidos/detalhe?id=<pedido>&loja=<loja>`. | O painel passa a ler `loja` na 4c. Até lá, numa aba nova, quem tem várias lojas cai na escolha. |
 
+## Fatia 4b: avisos de devolução, etiqueta, entrega e frete
+
+Mesmas regras da 4a (pessoas, endereço, prazo, remetente e conteúdo). São eventos novos no outbox, gravados na transação que muda o estado, só com ids. Sem migração.
+
+| Aviso | Evento | Um por | Sai se |
+|---|---|---|---|
+| `estorno_falhou` | `pagamento.estorno_falhou` | Pedido de devolução | Devolução ainda `falhou`, pagamento aprovado e sem contestação aberta (com ela, o painel não deixa tentar de novo) |
+| `etiqueta_falhou` | `envio.falhou` | Pedido de compra da etiqueta, mais um se a etiqueta for cancelada por fora | Envio ainda `falhou` |
+| `nao_entregue` | `envio.nao_entregue` | Envio | Envio ainda `nao_entregue` |
+| `frete_desconectado` | `integracao.reautorizar` | Recusa da renovação | Integração ainda com `reautorizar` |
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Cancelamento recusado | O envio que volta a `falhou` não gera outro aviso. | É a mesma falha de compra. |
+| Motivo da falha | O e-mail não traz: manda ver na página do pedido. | O que fazer depende do código e das outras etiquetas, regra que já está no painel. |
+| Link do frete | `/integracoes?loja=<loja>`. O texto diz que só o dono resolve e que é preciso conectar, testar e ativar (reconectar desativa o frete). | O aviso é da loja, não de um pedido. |
+
 ## Consequências e limites conhecidos
 
+- **Data do fato (4b):** devolução, etiqueta e não entrega usam o `updated_at` da linha, que outras gravações também mudam (o rastreio diário, por exemplo). Um job parado por mais de 12 h pode sair atrasado, mas só se a condição ainda valer.
+- **Frete desativado (4b):** o aviso de Melhor Envio desconectado sai também se a loja o desativou sem desconectar. A conexão ainda serve ao rastreio dos envios já postados.
+- **Segundo volume não entregue (4b):** o aviso é um por envio, mesmo que outro volume falhe dias depois.
+- **Deploy da 4b:** trocar todos os workers juntos. Um worker antigo descarta os eventos e jobs novos.
 - **Aviso que volta (4a):** se o aviso é devolvido ou o endereço está bloqueado no Resend, ninguém é alertado. Ele sai sem etiqueta, e o webhook o ignora.
 - **Cota do Resend (4a):** cada venda gera um e-mail a mais por dono e gerente. Conferir a cota do plano antes dos pilotos.
 - **Deploy da 4a:** migração, depois todos os workers, depois a API e o painel. Um worker antigo descarta os jobs novos.
@@ -168,7 +189,6 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 | Fatia | Conteúdo |
 |---|---|
-| 4b | Avisos de devolução que falhou, etiqueta com falha, pedido não entregue e Melhor Envio desconectado |
 | 4c | Desligar o aviso de pedido pago e abrir o link do e-mail na loja certa |
 
 ## Dúvidas para o jurídico
