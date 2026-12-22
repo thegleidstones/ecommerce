@@ -30,6 +30,9 @@ const CHAVES_PERMITIDAS = new Set([
   'documento_tipo',
   // Contato da loja (etapa 6, fatia 2b): `definido`, `alterado` ou `removido`, nunca o e-mail.
   'mudanca',
+  // Equipe do Master (etapa 7, fatia 3): só o nome do papel.
+  'papel',
+  'papel_anterior',
 ]);
 
 export type DadosAuditoria = Record<string, string | number | boolean | null | string[]>;

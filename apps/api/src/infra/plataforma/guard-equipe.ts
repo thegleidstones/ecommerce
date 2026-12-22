@@ -15,11 +15,11 @@ import { eq } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { registrarAuditoriaPlataforma } from '../auditoria/auditoria.js';
 import { METADADO_PERMISSAO, METADADO_SO_SESSAO } from '../auth/metadados.js';
-import { usuariosEquipe } from '../banco/schema/index.js';
+import { credenciaisEquipe, usuariosEquipe } from '../banco/schema/index.js';
 import { BancoPlataforma } from './banco-plataforma.service.js';
 
 /**
- * Rotas do Master: exige sessão da equipe, usuário ativo e a permissão do papel.
+ * Rotas do Master: exige sessão da equipe, usuário ativo, com o acesso em dia, e a permissão do papel.
  * Toda negação fica registrada na auditoria da plataforma.
  */
 @Injectable()
@@ -61,11 +61,22 @@ export class GuardEquipe implements CanActivate {
   private async papelAtivo(usuarioId: string): Promise<PapelEquipe | null> {
     const [usuario] = await this.banco.transacaoGlobal((tx) =>
       tx
-        .select({ papel: usuariosEquipe.papel, ativo: usuariosEquipe.ativo })
+        .select({
+          papel: usuariosEquipe.papel,
+          ativo: usuariosEquipe.ativo,
+          totpAtivadoEm: credenciaisEquipe.totpAtivadoEm,
+          cadastroLiberado: credenciaisEquipe.cadastro2faLiberado,
+          bloqueadoEm: credenciaisEquipe.segundoFatorBloqueadoEm,
+        })
         .from(usuariosEquipe)
+        .innerJoin(credenciaisEquipe, eq(credenciaisEquipe.usuarioId, usuariosEquipe.id))
         .where(eq(usuariosEquipe.id, usuarioId)),
     );
-    return usuario?.ativo ? papelEquipeSchema.parse(usuario.papel) : null;
+    // Bloqueada ou com o segundo fator refeito, a pessoa depende de um link novo: a sessão antiga não
+    // vale, mesmo que ainda esteja no Redis (o comando do primeiro administrador não o acessa).
+    const precisaDeLink =
+      usuario?.bloqueadoEm || (!usuario?.totpAtivadoEm && !usuario?.cadastroLiberado);
+    return usuario?.ativo && !precisaDeLink ? papelEquipeSchema.parse(usuario.papel) : null;
   }
 
   private async negar(requisicao: FastifyRequest, motivo: string): Promise<never> {

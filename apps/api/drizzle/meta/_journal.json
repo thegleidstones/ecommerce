@@ -288,6 +288,13 @@
       "when": 1797957104344,
       "tag": "0040_suspender_loja",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797959254635,
+      "tag": "0041_equipe_links_acesso",
+      "breakpoints": true
     }
   ]
 }

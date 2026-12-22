@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -9,42 +11,44 @@ import {
 import {
   type CadastroTotpResposta,
   codigoTotpSchema,
+  type DefinirSenhaEquipeEntrada,
   type EntrarEntrada,
   type EtapaEntrada,
   PERMISSOES_POR_PAPEL_EQUIPE,
   papelEquipeSchema,
   type SessaoEquipeResposta,
+  type TrocarSenhaEntrada,
 } from '@ecommerce/contratos';
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import {
   registrarAuditoriaPlataforma,
   type AutorRegistro,
 } from '../../infra/auditoria/auditoria.js';
 import { COFRE_SEGREDOS, type CofreSegredos } from '../../infra/auth/cofre-segredos.js';
 import { LimitesService } from '../../infra/auth/limites.service.js';
-import { conferirSenha } from '../../infra/auth/senhas.js';
-import { SessoesService } from '../../infra/auth/sessoes.service.js';
-import {
-  gerarCodigosRecuperacao,
-  hashCodigoRecuperacao,
-  novoSegredoTotp,
-  passoDoCodigo,
-} from '../../infra/auth/totp.js';
-import {
-  codigosRecuperacaoEquipe,
-  credenciaisEquipe,
-  usuariosEquipe,
-} from '../../infra/banco/schema/index.js';
+import { conferirSenha, gerarHashSenha } from '../../infra/auth/senhas.js';
+import { type SessaoPre2fa, SessoesService } from '../../infra/auth/sessoes.service.js';
+import { hashDoToken } from '../../infra/auth/token-link.js';
+import { novoSegredoTotp, passoDoCodigo } from '../../infra/auth/totp.js';
+import { credenciaisEquipe, usuariosEquipe } from '../../infra/banco/schema/index.js';
 import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
+import {
+  revogarLinksAbertos,
+  travarPessoa,
+  usarLinkAcesso,
+} from '../../infra/plataforma/acesso-equipe.js';
 import { BancoPlataforma } from '../../infra/plataforma/banco-plataforma.service.js';
+import { type Origem, SegundoFatorService } from './segundo-fator.service.js';
 
 const CREDENCIAIS_INVALIDAS = 'E-mail ou senha incorretos.';
 const SESSAO_PENDENTE_EXPIRADA = 'A verificação expirou. Entre de novo.';
 
-export interface Origem {
-  requestId: string | null;
-  ip: string | null;
-}
+/** 400 no campo, nunca 401: no Master, 401 leva à tela de entrada. */
+const senhaAtualIncorreta = () =>
+  new BadRequestException({
+    mensagem: 'Dados inválidos.',
+    problemas: [{ campo: 'senhaAtual', mensagem: 'Senha atual incorreta.' }],
+  });
 
 export interface ResultadoEntrada {
   etapa: Exclude<EtapaEntrada, 'concluido'>;
@@ -64,6 +68,7 @@ export class MasterAuthService {
     private readonly banco: BancoPlataforma,
     private readonly sessoes: SessoesService,
     private readonly limites: LimitesService,
+    private readonly fator: SegundoFatorService,
     @Inject(COFRE_SEGREDOS) private readonly cofre: CofreSegredos,
   ) {}
 
@@ -92,6 +97,16 @@ export class MasterAuthService {
     entrada: EntrarEntrada,
     origem: Origem,
   ): Promise<ResultadoEntrada> {
+    const [encontrado] = await this.banco.transacaoGlobal((tx) =>
+      tx
+        .select({ id: usuariosEquipe.id })
+        .from(usuariosEquipe)
+        .where(eq(usuariosEquipe.email, entrada.email)),
+    );
+    // A versão vem antes do hash: uma troca de senha ou desativação a partir daqui derruba a sessão
+    // pendente. Sem conta, os mesmos passos com um id qualquer: o tempo não revela se ela existe.
+    const id = encontrado?.id ?? randomUUID();
+    const versao = await this.sessoes.versaoAtual('equipe', id);
     const [usuario] = await this.banco.transacaoGlobal((tx) =>
       tx
         .select({
@@ -100,10 +115,11 @@ export class MasterAuthService {
           hashSenha: credenciaisEquipe.hashSenha,
           totpAtivadoEm: credenciaisEquipe.totpAtivadoEm,
           cadastroLiberado: credenciaisEquipe.cadastro2faLiberado,
+          bloqueadoEm: credenciaisEquipe.segundoFatorBloqueadoEm,
         })
         .from(usuariosEquipe)
         .leftJoin(credenciaisEquipe, eq(credenciaisEquipe.usuarioId, usuariosEquipe.id))
-        .where(eq(usuariosEquipe.email, entrada.email)),
+        .where(eq(usuariosEquipe.id, id)),
     );
 
     const hash = usuario?.ativo ? (usuario.hashSenha ?? null) : null;
@@ -122,6 +138,14 @@ export class MasterAuthService {
     }
     await this.limites.sucessoDeLogin('equipe', entrada.email);
 
+    // Só depois da senha certa: a resposta não revela a conta a quem não a tem.
+    if (usuario.bloqueadoEm) {
+      await this.auditar(usuario.id, origem, 'auth.falhou', { motivo: 'segundo_fator_bloqueado' });
+      throw new ForbiddenException(
+        'Conta bloqueada por excesso de códigos errados. Peça um novo link a um administrador.',
+      );
+    }
+
     let etapa: ResultadoEntrada['etapa'];
     if (usuario.totpAtivadoEm) {
       etapa = 'segundo_fator';
@@ -139,6 +163,7 @@ export class MasterAuthService {
       usuarioId: usuario.id,
       etapa,
       segredoPendente: null,
+      versao,
     });
     await this.auditar(usuario.id, origem, 'auth.senha_conferida');
     return { etapa, tokenPendente };
@@ -158,23 +183,18 @@ export class MasterAuthService {
 
     const porTotp = codigoTotpSchema.safeParse(codigo).success;
     const valido = porTotp
-      ? await this.conferirTotp(pendente.usuarioId, codigo)
-      : await this.usarCodigoRecuperacao(pendente.usuarioId, codigo);
+      ? await this.fator.conferirTotp(pendente.usuarioId, codigo)
+      : await this.fator.usarCodigoRecuperacao(pendente.usuarioId, codigo);
     if (!valido) {
-      await this.auditar(pendente.usuarioId, origem, 'auth.falhou', { motivo: 'codigo_incorreto' });
+      await this.fator.registrarErro(pendente.usuarioId, origem);
       throw new UnauthorizedException('Código incorreto.');
     }
-    return this.concluir(
-      tokenPendente!,
-      pendente.usuarioId,
-      origem,
-      porTotp ? 'totp' : 'recuperacao',
-    );
+    return this.concluir(tokenPendente!, pendente, origem, porTotp ? 'totp' : 'recuperacao');
   }
 
   /**
-   * Primeiro cadastro do TOTP: só com a senha conferida e se um administrador liberou (a semente
-   * libera os usuários de exemplo). Gera o segredo, guardado cifrado na sessão pendente até a
+   * Primeiro cadastro do TOTP: só com a senha conferida e o cadastro liberado pelo uso de um link
+   * (a semente libera os usuários de exemplo). Gera o segredo, guardado cifrado na sessão pendente até a
    * confirmação.
    */
   async iniciarCadastro(tokenPendente: string | undefined): Promise<CadastroTotpResposta> {
@@ -225,8 +245,7 @@ export class MasterAuthService {
       throw new UnauthorizedException('Código incorreto.');
     }
 
-    const codigos = gerarCodigosRecuperacao();
-    const ativou = await this.banco.transacaoGlobal(async (tx) => {
+    const codigos = await this.banco.transacaoGlobal(async (tx) => {
       const atualizadas = await tx
         .update(credenciaisEquipe)
         .set({
@@ -243,18 +262,18 @@ export class MasterAuthService {
           ),
         )
         .returning({ usuarioId: credenciaisEquipe.usuarioId });
-      if (atualizadas.length === 0) return false;
-      await this.gravarCodigosRecuperacao(tx, usuarioId, codigos);
+      if (atualizadas.length === 0) return null;
+      const gerados = await this.fator.gravarCodigosRecuperacao(tx, usuarioId);
       await registrarAuditoriaPlataforma(
         tx,
         { atorTipo: 'equipe', atorId: usuarioId, ...origem },
         { acao: 'auth.2fa_cadastrado' },
       );
-      return true;
+      return gerados;
     });
-    if (!ativou) throw new ForbiddenException('Cadastro do segundo fator não liberado.');
+    if (!codigos) throw new ForbiddenException('Cadastro do segundo fator não liberado.');
 
-    const tokenSessao = await this.concluir(tokenPendente!, usuarioId, origem, 'totp');
+    const tokenSessao = await this.concluir(tokenPendente!, pendente, origem, 'totp');
     return { codigos, tokenSessao };
   }
 
@@ -280,6 +299,101 @@ export class MasterAuthService {
     return { usuario: { ...usuario, papel }, permissoes: [...PERMISSOES_POR_PAPEL_EQUIPE[papel]] };
   }
 
+  /**
+   * Senha pelo link que o administrador entregou, de uso único: primeira senha, senha esquecida,
+   * segundo fator refeito ou conta bloqueada. Derruba as sessões e zera os limites da conta.
+   */
+  async definirSenha(entrada: DefinirSenhaEquipeEntrada, origem: Origem): Promise<void> {
+    await this.limites.porIp('link-equipe', origem.ip);
+    const hashSenha = await gerarHashSenha(entrada.senha);
+    const pessoa = await this.banco.transacaoGlobal((tx) =>
+      usarLinkAcesso(tx, hashDoToken(entrada.token), hashSenha, origem),
+    );
+    if (!pessoa) throw new BadRequestException('Link inválido ou vencido.');
+    await this.sessoes.revogarTodas('equipe', pessoa.id);
+    try {
+      await this.limites.liberarConta('equipe', pessoa.email);
+      await this.limites.liberarSegundoFator(pessoa.id);
+    } catch (erro) {
+      // A senha já vale: um erro aqui faria a pessoa repetir um link que não serve mais.
+      this.logger.error(resumoDoErro(erro), 'falha ao zerar os limites da conta');
+    }
+  }
+
+  /**
+   * Troca de quem já entrou, com os limites do login: uma sessão roubada não serve para adivinhar a
+   * senha. Revoga todas as sessões e os links abertos e devolve o token da nova, só deste navegador.
+   */
+  async trocarSenha(
+    usuarioId: string,
+    entrada: TrocarSenhaEntrada,
+    origem: Origem,
+  ): Promise<string> {
+    const { usuario } = await this.sessao(usuarioId);
+    const liberar = await this.limites.antesDoLogin('equipe', usuario.email, origem.ip);
+    try {
+      const versao = await this.sessoes.versaoAtual('equipe', usuarioId);
+      const [credencial] = await this.banco.transacaoGlobal((tx) =>
+        tx
+          .select({ hashSenha: credenciaisEquipe.hashSenha })
+          .from(credenciaisEquipe)
+          .where(eq(credenciaisEquipe.usuarioId, usuarioId)),
+      );
+      if (!credencial || !(await conferirSenha(credencial.hashSenha, entrada.senhaAtual))) {
+        await this.limites.falhaDeLogin('equipe', usuario.email);
+        await this.auditar(usuarioId, origem, 'auth.falhou', { motivo: 'senha_incorreta' });
+        throw senhaAtualIncorreta();
+      }
+      const hashSenha = await gerarHashSenha(entrada.senhaNova);
+      if (!(await this.gravarTroca(usuarioId, credencial.hashSenha, hashSenha, origem))) {
+        throw senhaAtualIncorreta();
+      }
+      await this.limites.sucessoDeLogin('equipe', usuario.email);
+      // Outra revogação desde a leitura da versão (link usado, desativação): sem sessão nova.
+      const nova = await this.sessoes.revogarTodas('equipe', usuarioId);
+      if (nova !== versao + 1) throw new UnauthorizedException(SESSAO_PENDENTE_EXPIRADA);
+      return await this.sessoes.criar('equipe', usuarioId, nova);
+    } finally {
+      await liberar();
+    }
+  }
+
+  /**
+   * Só vale se a senha ainda for a conferida e o segundo fator seguir ativo: refeito ou bloqueado por
+   * um administrador nesse instante, a sessão que pediu a troca já não deveria valer.
+   */
+  private gravarTroca(
+    usuarioId: string,
+    hashConferido: string,
+    hashNovo: string,
+    origem: Origem,
+  ): Promise<boolean> {
+    return this.banco.transacaoGlobal(async (tx) => {
+      const pessoa = await travarPessoa(tx, usuarioId);
+      if (!pessoa?.ativo) return false;
+      const trocadas = await tx
+        .update(credenciaisEquipe)
+        .set({ hashSenha: hashNovo })
+        .where(
+          and(
+            eq(credenciaisEquipe.usuarioId, usuarioId),
+            eq(credenciaisEquipe.hashSenha, hashConferido),
+            isNotNull(credenciaisEquipe.totpAtivadoEm),
+            isNull(credenciaisEquipe.segundoFatorBloqueadoEm),
+          ),
+        )
+        .returning({ usuarioId: credenciaisEquipe.usuarioId });
+      if (trocadas.length === 0) return false;
+      await revogarLinksAbertos(tx, usuarioId);
+      await registrarAuditoriaPlataforma(
+        tx,
+        { atorTipo: 'equipe', atorId: usuarioId, ...origem },
+        { acao: 'senha.alterada' },
+      );
+      return true;
+    });
+  }
+
   // ------------------------------------------------------------------ apoio
 
   /** Limite por sessão pendente (5) e por usuário (10 em 15 min), certos ou errados. */
@@ -290,77 +404,13 @@ export class MasterAuthService {
     }
   }
 
-  /** Aceita só um passo maior que o último usado (UPDATE condicional): o mesmo código não vale duas vezes. */
-  private async conferirTotp(usuarioId: string, codigo: string): Promise<boolean> {
-    const [credencial] = await this.banco.transacaoGlobal((tx) =>
-      tx
-        .select({ totpCifrado: credenciaisEquipe.totpCifrado })
-        .from(credenciaisEquipe)
-        .where(eq(credenciaisEquipe.usuarioId, usuarioId)),
-    );
-    if (!credencial?.totpCifrado) return false;
-    const passo = passoDoCodigo(
-      this.cofre.decifrar(credencial.totpCifrado, `totp:${usuarioId}`),
-      codigo,
-    );
-    if (passo === null) return false;
-    const atualizadas = await this.banco.transacaoGlobal((tx) =>
-      tx
-        .update(credenciaisEquipe)
-        .set({ totpUltimoPasso: passo })
-        .where(
-          and(
-            eq(credenciaisEquipe.usuarioId, usuarioId),
-            or(
-              isNull(credenciaisEquipe.totpUltimoPasso),
-              lt(credenciaisEquipe.totpUltimoPasso, passo),
-            ),
-          ),
-        )
-        .returning({ usuarioId: credenciaisEquipe.usuarioId }),
-    );
-    return atualizadas.length === 1;
-  }
-
-  private async usarCodigoRecuperacao(usuarioId: string, codigo: string): Promise<boolean> {
-    const hash = hashCodigoRecuperacao(this.limites.hmacRecuperacao, codigo);
-    const usados = await this.banco.transacaoGlobal((tx) =>
-      tx
-        .update(codigosRecuperacaoEquipe)
-        .set({ usadoEm: sql`now()` })
-        .where(
-          and(
-            eq(codigosRecuperacaoEquipe.usuarioId, usuarioId),
-            eq(codigosRecuperacaoEquipe.hash, hash),
-            isNull(codigosRecuperacaoEquipe.usadoEm),
-          ),
-        )
-        .returning({ id: codigosRecuperacaoEquipe.id }),
-    );
-    return usados.length === 1;
-  }
-
-  /** Gerar novos códigos invalida todos os anteriores. */
-  private async gravarCodigosRecuperacao(
-    tx: Parameters<Parameters<BancoPlataforma['transacaoGlobal']>[0]>[0],
-    usuarioId: string,
-    codigos: string[],
-  ): Promise<void> {
-    await tx
-      .delete(codigosRecuperacaoEquipe)
-      .where(eq(codigosRecuperacaoEquipe.usuarioId, usuarioId));
-    await tx.insert(codigosRecuperacaoEquipe).values(
-      codigos.map((codigo) => ({
-        usuarioId,
-        hash: hashCodigoRecuperacao(this.limites.hmacRecuperacao, codigo),
-      })),
-    );
-  }
-
-  /** Troca a sessão pendente pela sessão de equipe (token novo) e confere que o usuário segue ativo. */
+  /**
+   * Troca a sessão pendente pela sessão de equipe (token novo) e confere que o usuário segue ativo.
+   * A sessão nasce com a versão da pendente: uma revogação no meio do caminho já a invalida.
+   */
   private async concluir(
     tokenPendente: string,
-    usuarioId: string,
+    { usuarioId, versao }: SessaoPre2fa,
     origem: Origem,
     metodo: 'totp' | 'recuperacao',
   ): Promise<string> {
@@ -372,7 +422,7 @@ export class MasterAuthService {
         .where(eq(usuariosEquipe.id, usuarioId)),
     );
     if (!usuario?.ativo) throw new UnauthorizedException(CREDENCIAIS_INVALIDAS);
-    const token = await this.sessoes.criar('equipe', usuarioId);
+    const token = await this.sessoes.criar('equipe', usuarioId, versao);
     await this.auditar(
       usuarioId,
       origem,

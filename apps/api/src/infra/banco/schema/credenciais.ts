@@ -86,7 +86,7 @@ export const redefinicoesSenha = pgTable(
 /**
  * Senha e segundo fator da equipe. Só o papel "plataforma". O segredo do TOTP fica cifrado
  * (CofreSegredos); totp_ultimo_passo impede reusar o mesmo código. O primeiro cadastro do TOTP só
- * é aceito com cadastro_2fa_liberado (definido por um administrador ou pela semente).
+ * é aceito com cadastro_2fa_liberado (definido pelo uso do link de acesso ou pela semente).
  */
 export const credenciaisEquipe = pgTable('credenciais_equipe', {
   usuarioId: uuid('usuario_id')
@@ -97,8 +97,37 @@ export const credenciaisEquipe = pgTable('credenciais_equipe', {
   totpAtivadoEm: momento('totp_ativado_em'),
   totpUltimoPasso: bigint('totp_ultimo_passo', { mode: 'number' }),
   cadastro2faLiberado: boolean('cadastro_2fa_liberado').notNull().default(false),
+  /** Códigos errados demais no dia: a pessoa só volta a entrar depois de usar um link novo. */
+  segundoFatorBloqueadoEm: momento('segundo_fator_bloqueado_em'),
   ...marcasDeTempo,
 });
+
+/**
+ * Links para a equipe definir a senha (etapa 7, fatia 3). Token aleatório: só o hash (SHA-256) é
+ * guardado. Uso único, 24 h, no máximo um aberto por pessoa. `criado_por` é nulo no comando do
+ * primeiro administrador. Só o papel "plataforma".
+ */
+export const linksAcessoEquipe = pgTable(
+  'links_acesso_equipe',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    usuarioId: uuid('usuario_id')
+      .notNull()
+      .references(() => usuariosEquipe.id),
+    tokenHash: text('token_hash').notNull(),
+    expiraEm: momento('expira_em').notNull(),
+    usadoEm: momento('usado_em'),
+    revogadoEm: momento('revogado_em'),
+    criadoPor: uuid('criado_por').references(() => usuariosEquipe.id),
+    criadoEm: momento('criado_em').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('links_acesso_equipe_token_hash_key').on(t.tokenHash),
+    uniqueIndex('links_acesso_equipe_aberto_key')
+      .on(t.usuarioId)
+      .where(sql`${t.usadoEm} is null and ${t.revogadoEm} is null`),
+  ],
+);
 
 /** Códigos de recuperação do 2FA da equipe (HMAC do código). Uso único. */
 export const codigosRecuperacaoEquipe = pgTable(

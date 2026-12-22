@@ -4,19 +4,26 @@ import {
   type CodigosRecuperacaoResposta,
   type ConfirmarTotpEntrada,
   confirmarTotpEntradaSchema,
+  type DefinirSenhaEquipeEntrada,
+  definirSenhaEquipeEntradaSchema,
   type EntrarEntrada,
   entrarEntradaSchema,
   type EntrarResposta,
+  type GerarCodigosEntrada,
+  gerarCodigosEntradaSchema,
   type SegundoFatorEntrada,
   segundoFatorEntradaSchema,
   type SessaoEquipeResposta,
+  type TrocarSenhaEntrada,
+  trocarSenhaEntradaSchema,
 } from '@ecommerce/contratos';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { COOKIES, opcoesCookie } from '../../infra/auth/cookies.js';
 import { Publica } from '../../infra/auth/decoradores.js';
 import { SessaoEquipe } from '../../infra/plataforma/decoradores.js';
 import { ValidacaoZod } from '../../infra/validacao/zod.pipe.js';
-import { MasterAuthService, type Origem } from './master-auth.service.js';
+import { MasterAuthService } from './master-auth.service.js';
+import { type Origem, SegundoFatorService } from './segundo-fator.service.js';
 
 function origem(requisicao: FastifyRequest): Origem {
   return { requestId: requisicao.id ?? null, ip: requisicao.ip ?? null };
@@ -28,7 +35,10 @@ function origem(requisicao: FastifyRequest): Origem {
  */
 @Controller('master/auth')
 export class MasterAuthController {
-  constructor(private readonly auth: MasterAuthService) {}
+  constructor(
+    private readonly auth: MasterAuthService,
+    private readonly fator: SegundoFatorService,
+  ) {}
 
   @Post('entrar')
   @Publica()
@@ -108,5 +118,53 @@ export class MasterAuthController {
   @Header('Cache-Control', 'no-store')
   sessao(@Req() requisicao: FastifyRequest): Promise<SessaoEquipeResposta> {
     return this.auth.sessao(requisicao.principal!.id);
+  }
+
+  /** Senha pelo link do administrador. Não abre sessão: a pessoa entra em seguida. */
+  @Post('definir-senha')
+  @Publica()
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async definirSenha(
+    @Body(new ValidacaoZod(definirSenhaEquipeEntradaSchema)) entrada: DefinirSenhaEquipeEntrada,
+    @Req() requisicao: FastifyRequest,
+  ): Promise<void> {
+    await this.auth.definirSenha(entrada, origem(requisicao));
+  }
+
+  /** Este navegador ganha uma sessão nova; as outras caem. */
+  @Post('trocar-senha')
+  @SessaoEquipe()
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async trocarSenha(
+    @Body(new ValidacaoZod(trocarSenhaEntradaSchema)) entrada: TrocarSenhaEntrada,
+    @Req() requisicao: FastifyRequest,
+    @Res({ passthrough: true }) resposta: FastifyReply,
+  ): Promise<void> {
+    const token = await this.auth.trocarSenha(
+      requisicao.principal!.id,
+      entrada,
+      origem(requisicao),
+    );
+    resposta.setCookie(COOKIES.equipe, token, opcoesCookie());
+  }
+
+  /** Códigos novos no lugar dos antigos. Aparecem só nesta resposta. */
+  @Post('codigos-recuperacao')
+  @SessaoEquipe()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async gerarCodigos(
+    @Body(new ValidacaoZod(gerarCodigosEntradaSchema)) entrada: GerarCodigosEntrada,
+    @Req() requisicao: FastifyRequest,
+  ): Promise<CodigosRecuperacaoResposta> {
+    return {
+      codigos: await this.fator.trocarCodigosRecuperacao(
+        requisicao.principal!.id,
+        entrada.codigo,
+        origem(requisicao),
+      ),
+    };
   }
 }

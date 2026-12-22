@@ -27,6 +27,11 @@ export interface SessaoPre2fa {
   etapa: 'segundo_fator' | 'cadastrar_segundo_fator';
   /** Segredo TOTP ainda não confirmado (cifrado pelo cofre), durante o cadastro. */
   segredoPendente: string | null;
+  /**
+   * Versão das credenciais, lida antes de conferir a senha. Trocar a senha, desativar ou bloquear a
+   * incrementa e derruba também quem está entre a senha e o código.
+   */
+  versao: number;
 }
 
 /** 32 bytes aleatórios; no Redis só o SHA-256 (quem lê o Redis não consegue usar a sessão). */
@@ -60,10 +65,18 @@ export class SessoesService {
     return chaveRedisGlobal('auth', 'pre2fa', hashToken(token));
   }
 
-  /** Cria a sessão e devolve o token (vai só no cookie). Sempre um token novo: sem fixação. */
-  async criar(dominio: DominioLogin, usuarioId: string): Promise<string> {
+  /** Versão atual das credenciais do usuário (0 se nunca foi revogado). */
+  async versaoAtual(dominio: DominioLogin, usuarioId: string): Promise<number> {
+    return Number((await this.redis.get(this.chaveVersao(dominio, usuarioId))) ?? 0);
+  }
+
+  /**
+   * Cria a sessão e devolve o token (vai só no cookie). Sempre um token novo: sem fixação. Com
+   * `versaoConferida`, a sessão nasce com ela: uma revogação feita nesse meio tempo já a invalida.
+   */
+  async criar(dominio: DominioLogin, usuarioId: string, versaoConferida?: number): Promise<string> {
     const token = novoToken();
-    const versao = Number((await this.redis.get(this.chaveVersao(dominio, usuarioId))) ?? 0);
+    const versao = versaoConferida ?? (await this.versaoAtual(dominio, usuarioId));
     const { inatividadeMs, absolutaMs } = VALIDADE[dominio];
     const registro: RegistroSessao = { usuarioId, versao, absolutaEm: Date.now() + absolutaMs };
     await this.redis.set(
@@ -82,9 +95,7 @@ export class SessoesService {
     const bruto = await this.redis.get(chave);
     if (!bruto) return null;
     const registro = JSON.parse(bruto) as RegistroSessao;
-    const versaoAtual = Number(
-      (await this.redis.get(this.chaveVersao(dominio, registro.usuarioId))) ?? 0,
-    );
+    const versaoAtual = await this.versaoAtual(dominio, registro.usuarioId);
     if (Date.now() >= registro.absolutaEm || registro.versao !== versaoAtual) {
       await this.redis.del(chave);
       return null;
@@ -104,9 +115,9 @@ export class SessoesService {
     return bruto ? (JSON.parse(bruto) as RegistroSessao).usuarioId : null;
   }
 
-  /** Revoga todas as sessões do usuário (troca de senha, bloqueio, desativação). */
-  async revogarTodas(dominio: DominioLogin, usuarioId: string): Promise<void> {
-    await this.redis.incr(this.chaveVersao(dominio, usuarioId));
+  /** Revoga todas as sessões do usuário (troca de senha, bloqueio, desativação). Devolve a versão nova. */
+  revogarTodas(dominio: DominioLogin, usuarioId: string): Promise<number> {
+    return this.redis.incr(this.chaveVersao(dominio, usuarioId));
   }
 
   // ------------------------------------------------------------ segundo fator pendente (equipe)
@@ -120,6 +131,7 @@ export class SessoesService {
         usuarioId: sessao.usuarioId,
         etapa: sessao.etapa,
         segredoPendente: sessao.segredoPendente ?? '',
+        versao: sessao.versao,
         tentativas: 0,
       })
       .pexpire(chave, PRE2FA_MS)
@@ -136,10 +148,17 @@ export class SessoesService {
     ) {
       return null;
     }
+    // Sem versão (sessão pendente de uma API anterior) também não vale: a pessoa entra de novo.
+    const versao = Number(dados.versao ?? NaN);
+    if (versao !== (await this.versaoAtual('equipe', dados.usuarioId))) {
+      await this.encerrarPre2fa(token);
+      return null;
+    }
     return {
       usuarioId: dados.usuarioId,
       etapa: dados.etapa,
       segredoPendente: dados.segredoPendente || null,
+      versao,
     };
   }
 

@@ -18,6 +18,7 @@ export type PapelLojista = z.infer<typeof papelLojistaSchema>;
  * Separada de `lojas.ler` por minimização da LGPD: as demais respostas trazem o documento mascarado.
  * `lojas.suspender`: suspender e reativar uma loja (etapa 7, fatia 2). Só o administrador.
  * `lojas.convidar_dono`: gerar novo link para o dono definir a primeira senha.
+ * `equipe.gerir`: ver e alterar a equipe do Master (etapa 7, fatia 3). Só o administrador.
  */
 export const permissoesEquipe = [
   'lojas.ler',
@@ -26,6 +27,7 @@ export const permissoesEquipe = [
   'lojas.suspender',
   'lojas.documento.ler',
   'lojas.convidar_dono',
+  'equipe.gerir',
 ] as const;
 export type PermissaoEquipe = (typeof permissoesEquipe)[number];
 
@@ -77,6 +79,7 @@ export const PERMISSOES_POR_PAPEL_EQUIPE: Readonly<
     'lojas.suspender',
     'lojas.documento.ler',
     'lojas.convidar_dono',
+    'equipe.gerir',
   ],
   suporte: ['lojas.ler'],
   financeiro: ['lojas.ler', 'lojas.documento.ler'],

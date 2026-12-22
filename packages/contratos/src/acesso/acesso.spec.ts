@@ -31,6 +31,13 @@ describe('papéis e permissões', () => {
     expect(comPermissao).toEqual(['administrador']);
   });
 
+  it('só o administrador vê e altera a equipe', () => {
+    const comPermissao = papelEquipeSchema.options.filter((papel) =>
+      equipePode(papel, 'equipe.gerir'),
+    );
+    expect(comPermissao).toEqual(['administrador']);
+  });
+
   it('operador não vê o histórico de auditoria', () => {
     expect(lojistaPode('dono', 'auditoria.ler')).toBe(true);
     expect(lojistaPode('operador', 'auditoria.ler')).toBe(false);

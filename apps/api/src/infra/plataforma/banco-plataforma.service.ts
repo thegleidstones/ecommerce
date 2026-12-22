@@ -3,6 +3,9 @@ import type pg from 'pg';
 import { POOL_PLATAFORMA } from '../banco/pool-plataforma.js';
 import { executarTransacao, type Transacao } from '../banco/transacao.js';
 
+/** Transação do papel "plataforma", para as funções que a recebem de quem chama. */
+export type TransacaoPlataforma = Transacao;
+
 /**
  * Acesso ao banco pelo papel "plataforma", só para o módulo Master.
  * - transacaoGlobal: tenants, tabelas da equipe e auditoria_plataforma (sem loja definida).

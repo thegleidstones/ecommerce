@@ -7,7 +7,7 @@ import { naLoja } from './banco.js';
  * também está sob RLS forçado: a exceção vale só dentro desta transação.
  */
 export async function mudarComoDono(
-  tabela: 'redefinicoes_senha' | 'credenciais_lojista',
+  tabela: 'redefinicoes_senha' | 'credenciais_lojista' | 'links_acesso_equipe',
   sql: string,
   parametros: unknown[],
 ): Promise<void> {

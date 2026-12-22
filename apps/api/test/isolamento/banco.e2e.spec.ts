@@ -46,6 +46,8 @@ const MATRIZ: Record<string, Partial<Record<(typeof PAPEIS_APLICACAO)[number], s
   redefinicoes_senha: {},
   credenciais_equipe: { plataforma: ['SELECT', 'INSERT', 'UPDATE'] },
   codigos_recuperacao_equipe: { plataforma: ['SELECT', 'INSERT', 'DELETE'] },
+  // Links de acesso da equipe (etapa 7, fatia 3a): UPDATE só de usado_em e revogado_em.
+  links_acesso_equipe: { plataforma: ['SELECT', 'INSERT'] },
   // Catálogo (decisão 0004): exclusão lógica em produtos, variações e imagens (sem DELETE);
   // movimentações imutáveis; plataforma sem acesso até existir rota do Master.
   produtos: { app: ['SELECT', 'INSERT', 'UPDATE'] },
@@ -193,9 +195,19 @@ describe('isolamento: estrutura do banco', () => {
           'credenciais_lojista',
           'credenciais_equipe',
           'codigos_recuperacao_equipe',
+          'links_acesso_equipe',
         ].includes(p.tablename),
     );
     expect(plataformaEmLoja).toEqual([]);
+  });
+
+  it('no link de acesso da equipe, a plataforma só altera o uso e a revogação', async () => {
+    const { rows } = await poolApp.query<{ coluna: string }>(`
+      select attname as coluna from pg_attribute
+      where attrelid = 'public.links_acesso_equipe'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('plataforma', attrelid, attname, 'UPDATE')
+      order by attname`);
+    expect(rows.map((r) => r.coluna)).toEqual(['revogado_em', 'usado_em']);
   });
 
   it('privilégios de cada papel batem com a matriz esperada', async () => {

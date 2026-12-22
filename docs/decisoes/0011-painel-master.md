@@ -1,6 +1,6 @@
 # 0011: Painel Master (`apps/master`)
 
-Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1 e 2 feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md` e `etapa-7-fatia-2-suspender-loja.md`.
+Data: 22/12/2026. Situação: **Em andamento** (etapa 7; fatias 1, 2 e 3a feitas em 22/12/2026). Planos: `docs/planos/etapa-7-painel-master.md`, `etapa-7-fatia-2-suspender-loja.md` e `etapa-7-fatia-3-equipe.md`.
 
 **Decidido com o usuário em 22/12/2026:** o Master vem antes da NF-e, porque a API fiscal ainda não foi escolhida.
 
@@ -54,16 +54,52 @@ Os e-mails ao dono estão na decisão 0010.
 - O papel `app` consegue ler o motivo da própria loja em `tenants`; nenhuma rota do painel ou da vitrine o devolve.
 - **Deploy:** migração, depois todos os workers, depois a API e as telas. Um worker antigo ignora os eventos novos: o e-mail não sai e o cache não é limpo de novo. A migração falha se houver loja suspensa à mão, sem data e motivo.
 
+## Fatia 3a: equipe e primeiro administrador (API)
+
+**Decidido com o usuário em 22/12/2026:** o link para definir a senha aparece uma vez na tela do administrador, que o entrega à pessoa, sem e-mail; as ações sobre a equipe pedem o código do aplicativo de quem age; 30 códigos errados no dia bloqueiam a conta até um link novo ser usado.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Permissão | `equipe.gerir`, só do administrador, para ver e alterar. | Os outros papéis não precisam da lista. |
+| Rotas | `GET` e `POST /master/equipe`; `POST /master/equipe/:id/papel`, `/desativar`, `/reativar` e `/link` (com `refazerSegundoFator`). Repetir papel, desativar ou reativar não muda nem audita de novo; `/link` sempre gera outro e revoga o anterior (409 para pessoa inativa). | Idempotência. |
+| Usar o link | `POST /master/auth/definir-senha` grava a senha, tira o bloqueio, zera os limites e derruba as sessões. Libera o cadastro do segundo fator só se não houver um ativo. Usado, vencido, revogado ou de pessoa inativa: mesma resposta. | Uma regra serve à pessoa nova, à senha esquecida e ao segundo fator refeito. |
+| Perdeu o celular | `refazerSegundoFator` apaga o aplicativo e os códigos, fecha o cadastro e gera o link. | Se só liberasse o cadastro, quem tivesse a senha vazada cadastraria o próprio aplicativo. |
+| Quem altera quem | Ninguém altera a si mesmo. A transação trava os administradores ativos, em ordem de id, e confere de novo quem age. O id do caminho vai para minúsculas, e a checagem se repete com o id do banco. | Sempre sobra um administrador. Em maiúsculas, o mesmo id passaria pela comparação de texto. |
+| Confirmação | Só o código do aplicativo, nunca o de recuperação, com os limites e a proteção contra repetição do login. Código recusado: 400 no campo `codigo`. | No Master, 401 leva à entrada. |
+| Contagem do dia | No Redis, 24 h desde o primeiro erro, no login e nas confirmações. Um código repetido conta como errado. Entrar não zera. | Quem usa a conta todo dia apagaria os rastros do ataque. |
+| Bloqueio | `segundo_fator_bloqueado_em` em `credenciais_equipe`. No login, 403 só depois da senha certa. | Sobrevive ao Redis, e a resposta não revela contas. |
+| Guard da equipe | Recusa também a conta bloqueada ou com o segundo fator refeito e o link ainda não usado. | O comando não acessa o Redis: a sessão antiga ficaria lá. |
+| Minha conta | `POST /master/auth/trocar-senha` (renova esta sessão, derruba as outras e revoga o link aberto) e `/codigos-recuperacao` (pede o aplicativo e troca todos). | |
+| Auditoria | `equipe.criada`, `equipe.papel_alterado`, `equipe.desativada`, `equipe.reativada`, `equipe.link_gerado`, `equipe.link_usado`, `equipe.2fa_reiniciado`, `auth.2fa_bloqueado`, `auth.codigos_recuperacao_gerados`, `senha.alterada`. Só ids e papéis. | LGPD. |
+
+### Comando do primeiro administrador
+
+- Desenvolvimento: `pnpm --filter @ecommerce/api equipe:admin --nome "Nome" --email pessoa@exemplo.com --url-master http://localhost:3003`.
+- Servidor: `docker exec -it <contêiner da API> node dist/infra/plataforma/primeiro-administrador/executar.js` com as mesmas opções. **Nunca `docker run`:** a saída dele, com o link, vai também para o log do contêiner.
+- Usa só `PLATAFORMA_DATABASE_URL`. Cria apenas se não houver administrador ativo, com trava contra duas execuções simultâneas.
+- `--recuperar --email …` refaz o acesso de um administrador que já existe: reativa, apaga o segundo fator e gera um link. Serve também quando o primeiro link venceu sem uso.
+- Mostra o link só em terminal interativo; fora dele, recusa antes de gravar.
+
+### Limites da fatia 3a
+
+- Quem gera o link poderia usá-lo no lugar da pessoa. A auditoria mostra quem gerou, e o link da pessoa deixa de funcionar.
+- No link só de senha, a senha antiga vale até ele ser usado, salvo com a conta bloqueada.
+- Um administrador sozinho que troque de celular precisa do comando.
+- Quem tem a senha de alguém da equipe consegue bloquear a conta errando códigos.
+- Se o Redis falhar depois do commit de uma troca de senha, as outras sessões podem não cair na hora.
+- Alguém com a senha antiga que já esteja na etapa de cadastro do aplicativo e confirme nos milissegundos entre o uso do link e a revogação das sessões cadastra o próprio aplicativo. Não entra, mas a pessoa precisa que o segundo fator seja refeito.
+- Fora desta fatia: mudar nome ou e-mail, recadastrar o próprio segundo fator sem outro administrador e avisos por e-mail à equipe.
+- **Deploy:** migração `0041` antes da API. Quem estiver entre a senha e o código no momento da troca entra de novo.
+
 ## Limites
 
-- **Produção:** publicar o Master só depois da fatia 3 (primeiro administrador; a semente recusa produção), com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
+- **Produção:** publicar o Master só com as telas da fatia 3b, com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
 - **Origens da API:** `CORS_ORIGINS` é uma lista única, e as rotas do Master aceitam também a origem do painel do lojista. Um XSS no painel, aberto no navegador de alguém da equipe com sessão no Master, alcançaria essas rotas. Separar as origens antes de publicar, no máximo antes do acesso assistido (fatia 5).
 - O detalhe não mostra o dono nem se o convite foi usado: a API não devolve isso.
 - A busca não sobrevive a abrir uma loja e voltar, consequência de não ir para a URL.
 - A busca vai para a API na query string de `GET /master/lojas`, contrato da decisão 0002. Desde esta fatia, o log de requisição da API guarda só o caminho, sem a consulta, em todas as rotas. Os logs da borda também não podem guardar a consulta.
-- Os códigos de recuperação se perdem se a resposta da confirmação não chegar (queda de rede) ou se a pessoa fechar a tela depois de aceitar o aviso. O cadastro vale, e ela entra pelo aplicativo; gerar códigos novos depende da fatia 3.
-- Contador diário contra força bruta do segundo fator (pendência da 0003): fatia 3.
+- Os códigos de recuperação se perdem se a resposta da confirmação não chegar (queda de rede) ou se a pessoa fechar a tela depois de aceitar o aviso. O cadastro vale, e ela entra pelo aplicativo; gerar códigos novos depende da tela da fatia 3b (a rota existe desde a 3a).
 
 ## Próximas fatias
 
-3. Equipe e primeiro administrador. 4. Problemas do outbox. 5a e 5b. Acesso assistido.
+3b. Telas da equipe e da conta. 4. Problemas do outbox. 5a e 5b. Acesso assistido.

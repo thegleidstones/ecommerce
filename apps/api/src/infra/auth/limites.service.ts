@@ -16,6 +16,9 @@ const ATRASO_MAXIMO_MS = 5 * 60_000;
 const RESERVA_MS = 10_000;
 /** Códigos do segundo fator por usuário da equipe na janela, somando todas as sessões. */
 const MAX_2FA_POR_USUARIO = 10;
+/** Códigos errados do segundo fator em 24 h, contadas do primeiro: a partir deste, a conta bloqueia. */
+export const MAX_ERROS_2FA_POR_DIA = 30;
+const DIA_MS = 24 * 3600_000;
 /**
  * Webhooks de pagamento (etapa 5, fatia 3a; risco M2 da decisão 0008): falhas por IP, somando
  * todas as lojas e provedores. Contadas de forma pessimista (cada webhook conta antes do banco e é
@@ -167,6 +170,23 @@ export class LimitesService {
     if ((await this.contar(chaveRedisGlobal('limite', '2fa', usuarioId))) > MAX_2FA_POR_USUARIO) {
       throw new MuitasTentativasException();
     }
+  }
+
+  /**
+   * Conta um código errado no dia e diz se passou do teto. Entrar não zera: quem usa a conta todo
+   * dia apagaria os rastros do ataque. Só `liberarSegundoFator` zera.
+   */
+  async erroSegundoFator(usuarioId: string): Promise<boolean> {
+    const erros = await this.contar(chaveRedisGlobal('limite', '2fa-erros-dia', usuarioId), DIA_MS);
+    return erros >= MAX_ERROS_2FA_POR_DIA;
+  }
+
+  /** Link de acesso usado: os erros e as tentativas de antes não contam mais. */
+  async liberarSegundoFator(usuarioId: string): Promise<void> {
+    await this.redis.del(
+      chaveRedisGlobal('limite', '2fa-erros-dia', usuarioId),
+      chaveRedisGlobal('limite', '2fa', usuarioId),
+    );
   }
 
   /**

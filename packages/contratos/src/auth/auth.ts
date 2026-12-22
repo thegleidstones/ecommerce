@@ -98,6 +98,10 @@ export type CadastroTotpResposta = z.infer<typeof cadastroTotpRespostaSchema>;
 export const confirmarTotpEntradaSchema = z.object({ codigo: codigoTotpSchema });
 export type ConfirmarTotpEntrada = z.infer<typeof confirmarTotpEntradaSchema>;
 
+/** POST /master/auth/codigos-recuperacao: troca todos os códigos. Só com o código do aplicativo. */
+export const gerarCodigosEntradaSchema = z.object({ codigo: codigoTotpSchema });
+export type GerarCodigosEntrada = z.infer<typeof gerarCodigosEntradaSchema>;
+
 export const QUANTIDADE_CODIGOS_RECUPERACAO = 10;
 
 /** Resposta da confirmação: os códigos de recuperação aparecem só esta vez. */
@@ -133,7 +137,7 @@ export const sessaoEquipeRespostaSchema = z.object({
 });
 export type SessaoEquipeResposta = z.infer<typeof sessaoEquipeRespostaSchema>;
 
-/** Token de um link enviado por e-mail: 32 bytes em base64url (43 caracteres). */
+/** Token de um link de senha: 32 bytes em base64url (43 caracteres). */
 const tokenDeLink = (message: string) => z.string().regex(/^[A-Za-z0-9_-]{43}$/, { message });
 
 export const tokenConviteSchema = tokenDeLink('Convite inválido.');
@@ -157,7 +161,7 @@ export const redefinirSenhaEntradaSchema = z.object({
 });
 export type RedefinirSenhaEntrada = z.infer<typeof redefinirSenhaEntradaSchema>;
 
-/** POST /painel/auth/trocar-senha: quem já entrou troca a própria senha. */
+/** POST /painel/auth/trocar-senha e POST /master/auth/trocar-senha: quem já entrou troca a própria senha. */
 export const trocarSenhaEntradaSchema = z
   .object({ senhaAtual: z.string().min(1).max(128), senhaNova: senhaSchema })
   .refine((valores) => valores.senhaNova !== valores.senhaAtual, {
@@ -165,3 +169,12 @@ export const trocarSenhaEntradaSchema = z
     message: 'Use uma senha diferente da atual.',
   });
 export type TrocarSenhaEntrada = z.infer<typeof trocarSenhaEntradaSchema>;
+
+export const tokenLinkEquipeSchema = tokenDeLink('Link inválido.');
+
+/** POST /master/auth/definir-senha: senha pelo link que o administrador entregou. */
+export const definirSenhaEquipeEntradaSchema = z.object({
+  token: tokenLinkEquipeSchema,
+  senha: senhaSchema,
+});
+export type DefinirSenhaEquipeEntrada = z.infer<typeof definirSenhaEquipeEntradaSchema>;
