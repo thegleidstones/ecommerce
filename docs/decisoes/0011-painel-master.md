@@ -153,7 +153,7 @@ Um evento do outbox tem 8 tentativas, em cerca de 4 minutos. Uma queda um pouco 
 ## Limites
 
 - **Produção:** publicar o Master só com restrição de acesso na borda (Cloudflare Access ou IP) e com os cabeçalhos que a exportação estática não envia: CSP com `frame-ancestors 'none'` e `connect-src` só da API, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` e HSTS.
-- **Origens da API:** `CORS_ORIGINS` é uma lista única, e as rotas do Master aceitam também a origem do painel do lojista. Um XSS no painel, aberto no navegador de alguém da equipe com sessão no Master, alcançaria essas rotas. Separar as origens antes de publicar, no máximo antes do acesso assistido (fatia 5).
+- **Origens da API (resolvido na fatia 5a):** `MASTER_ORIGINS` vale só para `/master/*`, e `CORS_ORIGINS`, para as outras rotas. A mesma origem nas duas impede a subida. A escolha é pela rota que o Fastify encontrou, não pela URL: `/%6Daster/...` chega à mesma rota. Assim, um XSS no painel, aberto no navegador de alguém da equipe com sessão no Master, não lê as respostas nem escreve nas rotas do Master (um GET ainda chega, sem devolver nada à página). **Deploy:** definir `MASTER_ORIGINS` e tirar a origem do Master de `CORS_ORIGINS` junto com a API nova; sem isso, o Master para.
 - O detalhe não mostra o dono nem se o convite foi usado: a API não devolve isso.
 - A busca não sobrevive a abrir uma loja e voltar, consequência de não ir para a URL.
 - A busca vai para a API na query string de `GET /master/lojas`, contrato da decisão 0002. Desde esta fatia, o log de requisição da API guarda só o caminho, sem a consulta, em todas as rotas. Os logs da borda também não podem guardar a consulta.

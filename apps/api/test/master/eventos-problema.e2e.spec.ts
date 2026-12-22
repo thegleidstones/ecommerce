@@ -22,7 +22,7 @@ import {
 } from '../../src/infra/eventos/consumidores.js';
 import { type DadosJobEvento, FILA_EVENTOS } from '../../src/infra/filas/filas.js';
 import { WorkerModule } from '../../src/worker.module.js';
-import { comoEquipe, comoLojista, criarApp } from '../apoio/app.js';
+import { comoEquipe, comoLojista, criarApp, ORIGEM_MASTER } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 
 // Problemas do outbox no Master (etapa 7, fatia 4; decisão 0011).
@@ -386,8 +386,11 @@ describe('Master: eventos com problema', () => {
       expect((await chamar('reenviar', [id], quem)).statusCode).toBe(403);
       expect((await chamar('descartar', [id], quem)).statusCode).toBe(403);
     }
-    const lojista = comoLojista(SEMENTE.lojistas.donoAurora.id, aurora.id);
-    for (const headers of [lojista, { origin: lojista.origin! }]) {
+    const lojista = {
+      ...comoLojista(SEMENTE.lojistas.donoAurora.id, aurora.id),
+      origin: ORIGEM_MASTER,
+    };
+    for (const headers of [lojista, { origin: ORIGEM_MASTER }]) {
       expect((await app.inject({ method: 'GET', url: URL, headers })).statusCode).toBe(401);
       for (const acao of ['reenviar', 'descartar']) {
         const resposta = await app.inject({

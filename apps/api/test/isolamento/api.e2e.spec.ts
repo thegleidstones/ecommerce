@@ -22,7 +22,14 @@ import { GuardSessaoLojista } from '../../src/infra/auth/guard-sessao-lojista.js
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { GuardEquipe } from '../../src/infra/plataforma/guard-equipe.js';
 import { GuardVitrine } from '../../src/modules/vitrine/guard-vitrine.js';
-import { comoEquipe, comoLojista, criarApp, ORIGEM_MASTER } from '../apoio/app.js';
+import {
+  comoEquipe,
+  comoLojista,
+  criarApp,
+  ORIGEM_MASTER,
+  ORIGEM_PAINEL,
+  origemDaRota,
+} from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
 
 // Itens 3 e 7 da seção 5: todas as rotas autenticadas como A tentando dados da B (403/404),
@@ -187,7 +194,7 @@ describe('isolamento: rotas da API', () => {
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
         url: preencher(rota.caminho, B),
-        headers: { origin: ORIGEM_MASTER },
+        headers: { origin: origemDaRota(rota.caminho) },
       });
       expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
     }
@@ -262,7 +269,7 @@ describe('isolamento: rotas da API', () => {
       const resposta = await app.inject({
         method: rota.metodo as 'GET',
         url: preencher(rota.caminho, A),
-        headers: { ...comoEquipe(admin), 'x-loja': A },
+        headers: { ...comoEquipe(admin), 'x-loja': A, origin: ORIGEM_PAINEL },
       });
       expect(resposta.statusCode, `${rota.metodo} ${rota.caminho}`).toBe(401);
     }

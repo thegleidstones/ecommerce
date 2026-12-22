@@ -79,6 +79,41 @@ describe('carregarConfiguracao: vitrine em produção', () => {
         CORS_ORIGINS: 'https://painel.exemplo.com,https://aurora.lojas.exemplo.com',
       }),
     ).toThrow(/CORS_ORIGINS: origem de loja não pode ter CORS/);
+    expect(() =>
+      carregarConfiguracao({
+        ...BASE,
+        NODE_ENV: 'production',
+        DOMINIO_LOJAS: 'lojas.exemplo.com',
+        MASTER_ORIGINS: 'https://aurora.lojas.exemplo.com',
+      }),
+    ).toThrow(/MASTER_ORIGINS: origem de loja não pode ter CORS/);
+  });
+
+  it.each(['https://master.exemplo.com/', 'https://Master.exemplo.com', '*', 'master.exemplo.com'])(
+    'recusa origem fora do formato do navegador: %s',
+    (origem) => {
+      expect(() =>
+        carregarConfiguracao({
+          ...BASE,
+          NODE_ENV: 'production',
+          DOMINIO_LOJAS: 'lojas.exemplo.com',
+          MASTER_ORIGINS: origem,
+        }),
+      ).toThrow(/MASTER_ORIGINS\.0: use só a origem/);
+    },
+  );
+
+  it('recusa a mesma origem no painel e no Master, em qualquer ambiente', () => {
+    const carregar = (MASTER_ORIGINS: string) =>
+      carregarConfiguracao({
+        ...BASE,
+        CORS_ORIGINS: 'http://a.teste,http://b.teste',
+        MASTER_ORIGINS,
+      });
+    expect(() => carregar('http://c.teste,http://b.teste')).toThrow(
+      /MASTER_ORIGINS: origem repetida em CORS_ORIGINS/,
+    );
+    expect(carregar('http://c.teste').MASTER_ORIGINS).toEqual(['http://c.teste']);
   });
 });
 

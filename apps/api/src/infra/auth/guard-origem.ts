@@ -10,13 +10,14 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
 import { METADADO_VITRINE } from '../../modules/vitrine/metadado-vitrine.js';
+import { origensDaRota } from '../http/cors.js';
 import { METADADO_WEBHOOK } from './metadados.js';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Proteção contra CSRF: todo método que altera algo exige o cabeçalho Origin igual, exatamente, a
- * uma das origens dos painéis. Origin ausente é recusado. SameSite=Strict sozinho não basta: as
+ * uma das origens aceitas pela rota (/master/* só as do Master, as outras só as do painel). Origin ausente é recusado. SameSite=Strict sozinho não basta: as
  * vitrines são subdomínios do mesmo site e podem ter código do lojista.
  *
  * Exceção: rotas /vitrine (METADADO_VITRINE). Elas só aceitam chamadas do servidor da loja com
@@ -29,14 +30,11 @@ const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
 @Injectable()
 export class GuardOrigem implements CanActivate {
   private readonly logger = new Logger(GuardOrigem.name);
-  private readonly origens: ReadonlySet<string>;
 
   constructor(
-    @Inject(CONFIGURACAO) configuracao: Configuracao,
+    @Inject(CONFIGURACAO) private readonly configuracao: Configuracao,
     private readonly reflector: Reflector,
-  ) {
-    this.origens = new Set(configuracao.CORS_ORIGINS);
-  }
+  ) {}
 
   canActivate(execucao: ExecutionContext): boolean {
     const requisicao = execucao.switchToHttp().getRequest<FastifyRequest>();
@@ -54,7 +52,12 @@ export class GuardOrigem implements CanActivate {
     ]);
     if (webhook && requisicao.url.startsWith('/webhooks/')) return true;
     const origem = requisicao.headers.origin;
-    if (typeof origem === 'string' && this.origens.has(origem)) return true;
+    if (
+      typeof origem === 'string' &&
+      origensDaRota(this.configuracao, requisicao).includes(origem)
+    ) {
+      return true;
+    }
     this.logger.warn({ metodo: requisicao.method }, 'origem recusada');
     throw new ForbiddenException('Origem não permitida.');
   }

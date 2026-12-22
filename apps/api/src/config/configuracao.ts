@@ -12,6 +12,15 @@ const listaSeparadaPorVirgula = z.string().transform((valor) =>
     .filter(Boolean),
 );
 
+/** Escrita de outra forma (barra no fim, maiúsculas, `*`), a origem nunca casaria com a do navegador. */
+const listaDeOrigens = listaSeparadaPorVirgula.pipe(
+  z.array(
+    z.string().refine((valor) => /^https?:/.test(valor) && URL.parse(valor)?.origin === valor, {
+      message: 'use só a origem, como https://painel.exemplo.com',
+    }),
+  ),
+);
+
 /** Variável vazia (`NOME=` no compose) vale como ausente. */
 const opcionalVazia = <T extends z.ZodType>(schema: T) =>
   z.preprocess((valor) => (valor === '' ? undefined : valor), schema.optional());
@@ -283,7 +292,10 @@ export const configuracaoSchema = z.object({
     .string()
     .regex(/^[a-z][a-z0-9-]{0,30}$/)
     .default('filas'),
-  CORS_ORIGINS: listaSeparadaPorVirgula.default([]),
+  /** Origens do painel do lojista: CORS e escritas de todas as rotas, menos /master/*. */
+  CORS_ORIGINS: listaDeOrigens.default([]),
+  /** Origens do Master: só as rotas /master/*. Nenhuma origem pode estar nas duas listas. */
+  MASTER_ORIGINS: listaDeOrigens.default([]),
   TRUST_PROXY: trustProxy.default(false),
   /** Tempo entre marcar "não pronto" e fechar o servidor, para o balanceador parar de enviar tráfego. */
   SHUTDOWN_DELAY_MS: z.coerce.number().int().min(0).default(0),
@@ -381,6 +393,14 @@ export function validarConfiguracaoDoServico(
 export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Configuracao {
   const resultado = configuracaoSchema
     .superRefine((config, ctx) => {
+      // Um XSS no painel do lojista não pode alcançar a sessão da equipe, nem o contrário.
+      if (config.MASTER_ORIGINS.some((origem) => config.CORS_ORIGINS.includes(origem))) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MASTER_ORIGINS'],
+          message: 'origem repetida em CORS_ORIGINS',
+        });
+      }
       if (config.NODE_ENV !== 'production') return;
       for (const nome of [
         'ARMAZENAMENTO_ENDPOINT',
@@ -487,19 +507,16 @@ export function carregarConfiguracao(env: NodeJS.ProcessEnv = process.env): Conf
       // credenciais e passaria no GuardOrigem das rotas do painel.
       const dominioLojas = config.DOMINIO_LOJAS;
       if (dominioLojas) {
-        for (const origem of config.CORS_ORIGINS) {
-          let host: string;
-          try {
-            host = new URL(origem).hostname.toLowerCase();
-          } catch {
-            continue;
-          }
-          if (host === dominioLojas || host.endsWith(`.${dominioLojas}`)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['CORS_ORIGINS'],
-              message: 'origem de loja não pode ter CORS',
-            });
+        for (const nome of ['CORS_ORIGINS', 'MASTER_ORIGINS'] as const) {
+          for (const origem of config[nome]) {
+            const host = URL.parse(origem)?.hostname ?? '';
+            if (host === dominioLojas || host.endsWith(`.${dominioLojas}`)) {
+              ctx.addIssue({
+                code: 'custom',
+                path: [nome],
+                message: 'origem de loja não pode ter CORS',
+              });
+            }
           }
         }
       }

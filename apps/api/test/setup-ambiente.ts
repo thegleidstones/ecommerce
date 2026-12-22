@@ -25,7 +25,8 @@ process.env.CHAVE_HMAC = 'dGVzdGVzLWUyZS1jaGF2ZS1kby1obWFjLTMyYnl0ZXM=';
 process.env.CHAVE_VITRINE = 'dGVzdGVzLWUyZS1jaGF2ZS1kYS12aXRyaW5lLTMyYnk=';
 process.env.DOMINIO_LOJAS = 'lojas.teste';
 process.env.PAINEL_URL = 'http://painel.teste';
-process.env.CORS_ORIGINS = 'http://painel.teste,http://master.teste';
+process.env.CORS_ORIGINS = 'http://painel.teste';
+process.env.MASTER_ORIGINS = 'http://master.teste';
 // O worker com o pagamento falso exige o endereço da API (envio do webhook). Os testes que enviam de
 // verdade apontam para a app de teste escutando numa porta (test/pagamentos/confirmacao).
 process.env.API_URL_INTERNA ??= 'http://api.teste.invalid';

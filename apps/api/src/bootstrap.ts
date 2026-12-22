@@ -1,4 +1,3 @@
-import { opcoesCors } from './infra/http/cors.js';
 import { setTimeout as esperar } from 'node:timers/promises';
 import type { DynamicModule } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -34,10 +33,7 @@ export async function iniciar(
     { logger: new LoggerPino(logger), rawBody: true },
   );
 
-  if (servico === 'api') await registrarPluginsHttp(app);
-  if (servico === 'api' && configuracao.CORS_ORIGINS.length > 0) {
-    app.enableCors(opcoesCors(configuracao));
-  }
+  if (servico === 'api') await registrarPluginsHttp(app, configuracao);
 
   registrarEncerramento(app, configuracao, logger);
   await app.listen(configuracao.PORT, configuracao.HOST);
