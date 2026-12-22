@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   CadastrarLojaEntrada,
@@ -16,6 +16,7 @@ import {
   registrarAuditoriaLoja,
   registrarAuditoriaPlataforma,
 } from '../../infra/auditoria/auditoria.js';
+import { hashDoToken, tokenDoConvite } from '../../infra/auth/token-link.js';
 import { violouUnicidade } from '../../infra/banco/erros.js';
 import {
   convitesLojista,
@@ -36,7 +37,7 @@ type TransacaoPlataforma = Parameters<Parameters<BancoPlataforma['transacaoNaLoj
 
 @Injectable()
 export class MasterLojasService {
-  private readonly painelUrl: string;
+  private readonly chaveSegredos: string;
 
   constructor(
     private readonly banco: BancoPlataforma,
@@ -44,8 +45,8 @@ export class MasterLojasService {
     private readonly resolucaoVitrine: ResolucaoLojaService,
     @Inject(CONFIGURACAO) configuracao: Configuracao,
   ) {
-    if (!configuracao.PAINEL_URL) throw new Error('PAINEL_URL não configurada.');
-    this.painelUrl = configuracao.PAINEL_URL.replace(/\/+$/, '');
+    if (!configuracao.CHAVE_SEGREDOS) throw new Error('CHAVE_SEGREDOS não configurada.');
+    this.chaveSegredos = configuracao.CHAVE_SEGREDOS;
   }
 
   private autor() {
@@ -95,7 +96,7 @@ export class MasterLojasService {
     }
   }
 
-  /** Novo link para o dono que ainda não definiu a senha. O convite aberto anterior deixa de valer. */
+  /** Novo convite para o dono que ainda não definiu a senha. O convite aberto anterior deixa de valer. */
   async novoConvite(id: string): Promise<ConviteResposta> {
     try {
       return await this.emitirNovoConvite(id);
@@ -139,8 +140,9 @@ export class MasterLojasService {
   }
 
   /**
-   * Convite de uso único, válido por 72 h. Só o hash do token vai para o banco; o link aparece
-   * uma única vez, nesta resposta. Revoga o convite aberto anterior do mesmo dono na loja.
+   * Convite de uso único, válido por 72 h. Só o hash do token vai para o banco; o link sai só por
+   * e-mail, montado no worker a partir do evento, que leva só o id. Revoga o convite aberto anterior
+   * do mesmo dono na loja.
    */
   private async emitirConvite(
     tx: TransacaoPlataforma,
@@ -159,26 +161,28 @@ export class MasterLojasService {
           isNull(convitesLojista.revogadoEm),
         ),
       );
-    const token = randomBytes(32).toString('base64url');
+    const id = randomUUID();
     const expiraEm = new Date(agora.getTime() + VALIDADE_CONVITE_MS);
-    const [convite] = await tx
-      .insert(convitesLojista)
-      .values({
-        tenantId,
-        usuarioId,
-        tokenHash: createHash('sha256').update(token).digest('hex'),
-        expiraEm,
-        criadoPor: this.autor().atorId,
-      })
-      .returning({ id: convitesLojista.id });
+    await tx.insert(convitesLojista).values({
+      id,
+      tenantId,
+      usuarioId,
+      tokenHash: hashDoToken(tokenDoConvite(this.chaveSegredos, id)),
+      expiraEm,
+      criadoPor: this.autor().atorId,
+    });
+    await tx.insert(outboxEventos).values({
+      tenantId,
+      tipo: 'convite.criado',
+      agregadoId: id,
+      dados: { conviteId: id },
+      chaveIdempotencia: `convite.criado:${id}`,
+    });
     await registrarAuditoriaLoja(tx, this.autor(), tenantId, {
       acao: 'convite.criado',
-      alvo: `convite:${convite!.id}`,
+      alvo: `convite:${id}`,
     });
-    return {
-      link: `${this.painelUrl}/definir-senha#convite=${token}`,
-      expiraEm: expiraEm.toISOString(),
-    };
+    return { expiraEm: expiraEm.toISOString() };
   }
 
   /**

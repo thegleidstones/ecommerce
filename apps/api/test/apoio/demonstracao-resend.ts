@@ -31,7 +31,7 @@ const AVISOS = new Map<string, TipoAvisoResend>([
 
 const escapar = (valor: string) => valor.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** `/`: lista dos e-mails. `/emails/N`: o HTML do e-mail N, como o comprador o vê. */
+/** `/`: lista dos e-mails. `/emails/N`: o HTML do e-mail N, como quem recebe o vê. */
 function pagina(caminho: string, falso: ResendFalso): string | null {
   const indice = /^\/emails\/(\d+)$/.exec(caminho)?.[1];
   if (indice !== undefined) return falso.emails[Number(indice)]?.html ?? null;
@@ -52,6 +52,7 @@ escrever(`Resend falso em ${falso.url} (abra no navegador para ver os e-mails)`)
 escrever('Ponha no apps/api/.env (e reinicie a API e o worker):');
 escrever('  EMAIL_PROVEDOR=resend');
 escrever('  EMAIL_REMETENTE=pedidos@plataforma.test');
+escrever('  EMAIL_NOME_PLATAFORMA=Plataforma de teste');
 escrever(`  RESEND_CHAVE_API=${CHAVE_RESEND_FALSA}`);
 escrever(`  RESEND_URL=${falso.url}`);
 escrever(`  RESEND_SEGREDO_WEBHOOK=${SEGREDO_WEBHOOK_FALSO}`);

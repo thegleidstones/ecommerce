@@ -43,7 +43,7 @@ x-ambiente-api: &ambiente-api
   # Fatia 3c: endereço público da API (URL do webhook criado no Asaas). Aqui, o do proxy local, que
   # o Asaas não alcança: para receber webhooks do sandbox, defina o endereço de um túnel em infra/.env.
   API_URL_PUBLICA: ${API_URL_PUBLICA:-http://api.localhost:8080}
-  # Links de convite e retorno da autorização do Melhor Envio (a renovação, no worker, a informa).
+  # Link do convite (worker) e retorno da autorização do Melhor Envio (a renovação, no worker, a informa).
   PAINEL_URL: http://painel.localhost:${PROXY_PORT:-8080}
   # Melhor Envio (docs/integracoes/melhor-envio.md), em infra/.env. Sem o id e o segredo, não aparece.
   MELHOR_ENVIO_CLIENT_ID_SANDBOX: ${MELHOR_ENVIO_CLIENT_ID_SANDBOX:-}
@@ -88,9 +88,10 @@ x-ambiente-worker: &ambiente-worker
   CONCILIACAO_LIGADA: ${CONCILIACAO_LIGADA:-sim}
   # Renovação diária dos tokens de frete.
   RENOVACAO_FRETE_LIGADA: ${RENOVACAO_FRETE_LIGADA:-sim}
-  # E-mail ao comprador (docs/integracoes/resend.md): só o worker envia e recebe a chave.
+  # E-mail ao comprador e ao lojista (docs/integracoes/resend.md): só o worker envia e recebe a chave.
   EMAIL_PROVEDOR: ${EMAIL_PROVEDOR:-falso}
   EMAIL_REMETENTE: ${EMAIL_REMETENTE:-}
+  EMAIL_NOME_PLATAFORMA: ${EMAIL_NOME_PLATAFORMA:-}
   RESEND_CHAVE_API: ${RESEND_CHAVE_API:-}
   RESEND_URL: ${RESEND_URL:-https://api.resend.com}
   EMAILS_LIGADOS: ${EMAILS_LIGADOS:-sim}

@@ -206,6 +206,7 @@ beforeAll(async () => {
     EMAILS_LIGADOS: 'sim',
     EMAIL_PROVEDOR: 'resend',
     EMAIL_REMETENTE: REMETENTE,
+    EMAIL_NOME_PLATAFORMA: 'Plataforma',
     RESEND_CHAVE_API: CHAVE_RESEND_FALSA,
     RESEND_URL: resend.url,
     RESEND_TIMEOUT_MS: '2000',
@@ -615,6 +616,7 @@ describe('e-mails do pedido: falhas', () => {
     resend.falharCom(503);
     await expect(executar(pedido.id, 0)).rejects.toThrow();
     await worker.get(TarefasEmails, { strict: false }).encerrarTravado({
+      name: TAREFA_ENVIAR_EMAIL_PEDIDO,
       id: 'teste',
       data: { tenantId: A, pedidoId: pedido.id, tipo: 'pedido_recebido' },
     });

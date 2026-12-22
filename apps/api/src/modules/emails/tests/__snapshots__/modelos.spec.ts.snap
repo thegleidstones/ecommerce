@@ -1,0 +1,305 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`modelos dos e-mails do pedido > entregue: corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Pedido entregue: nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>O seu pedido foi entregue</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">O seu pedido foi entregue</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">A transportadora informou que o seu pedido foi entregue. Se você não o recebeu, fale com a loja.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Transportadora: Correios</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Código de rastreio: AA1BR</p><p style="margin:0 0 16px"><a href="https://rastreio.exemplo/AA1BR" style="display:inline-block;padding:14px 24px;background:#18181b;border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none">Acompanhar a entrega</a></p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+O seu pedido foi entregue
+
+A transportadora informou que o seu pedido foi entregue. Se você não o recebeu, fale com a loja.
+
+Transportadora: Correios
+
+Código de rastreio: AA1BR
+https://rastreio.exemplo/AA1BR
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
+exports[`modelos dos e-mails do pedido > enviado: corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Pedido enviado: nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uma parte do seu pedido foi enviada</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">Uma parte do seu pedido foi enviada</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Uma parte do seu pedido já está com a transportadora. O restante ainda não foi enviado.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Transportadora: Correios</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Código de rastreio: AA1BR</p><p style="margin:0 0 16px"><a href="https://rastreio.exemplo/AA1BR" style="display:inline-block;padding:14px 24px;background:#18181b;border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none">Acompanhar a entrega</a></p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+Uma parte do seu pedido foi enviada
+
+Uma parte do seu pedido já está com a transportadora. O restante ainda não foi enviado.
+
+Transportadora: Correios
+
+Código de rastreio: AA1BR
+https://rastreio.exemplo/AA1BR
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
+exports[`modelos dos e-mails do pedido > expirado: corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "O prazo de pagamento acabou: pedido nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>O prazo de pagamento acabou</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">O prazo de pagamento acabou</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">O prazo para pagar este pedido acabou, e os produtos não estão mais reservados para você.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Não use mais o código Pix deste pedido. Se você já pagou, não pague de novo: espere a confirmação do pagamento.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Para comprar os produtos, faça outro pedido na loja.</p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+O prazo de pagamento acabou
+
+O prazo para pagar este pedido acabou, e os produtos não estão mais reservados para você.
+
+Não use mais o código Pix deste pedido. Se você já pagou, não pague de novo: espere a confirmação do pagamento.
+
+Para comprar os produtos, faça outro pedido na loja.
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
+exports[`modelos dos e-mails do pedido > pago: corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Pagamento confirmado: pedido nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pagamento confirmado</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">Pagamento confirmado</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">A loja já pode separar os seus produtos para o envio.</p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+Pagamento confirmado
+
+A loja já pode separar os seus produtos para o envio.
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
+exports[`modelos dos e-mails do pedido > recebido (Pix): corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Recebemos o pedido nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recebemos o seu pedido. Falta o pagamento</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">Recebemos o seu pedido. Falta o pagamento</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">O pedido fica reservado para você até 21/12/2026, 22:30 (horário de Brasília).</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">No aplicativo do seu banco, escolha Pix copia e cola e cole o código abaixo:</p><p style="margin:0 0 16px;padding:12px;background:#f4f4f5;border:1px solid #d4d4d8;border-radius:6px;font-family:Consolas,Menlo,monospace;font-size:14px;line-height:20px;color:#18181b;word-break:break-all">00020126580014br.gov.bcb.pix&lt;teste&gt;&amp;6304ABCD</p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para falar com a loja, responda a este e-mail ou escreva para oi@aurora.exemplo.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+Recebemos o seu pedido. Falta o pagamento
+
+O pedido fica reservado para você até 21/12/2026, 22:30 (horário de Brasília).
+
+No aplicativo do seu banco, escolha Pix copia e cola e cole o código abaixo:
+00020126580014br.gov.bcb.pix<teste>&6304ABCD
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Para falar com a loja, responda a este e-mail ou escreva para oi@aurora.exemplo.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;
+
+exports[`modelos dos e-mails do pedido > recebido (cartão): corpo inteiro igual ao gravado 1`] = `
+{
+  "assunto": "Recebemos o pedido nº 42 na Loja Aurora",
+  "html": "<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recebemos o seu pedido. Falta o pagamento</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">Loja Aurora</p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">Recebemos o seu pedido. Falta o pagamento</h1>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">O pedido fica reservado para você até 21/12/2026, 22:30 (horário de Brasília).</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:#27272a">Pague com cartão na página segura do provedor de pagamento.</p><p style="margin:0 0 16px"><a href="https://p.exemplo/1" style="display:inline-block;padding:14px 24px;background:#18181b;border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none">Pagar com cartão</a></p>
+<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº 42</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">2 × Vestido midi<br><span style="font-size:14px;color:#52525b">Azul / M</span></td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 259,80</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word">Frete</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap">R$ 20,00</td></tr><tr><td style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;color:#27272a;word-break:break-word;font-weight:bold">Total</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid #e4e4e7;font-size:15px;line-height:22px;padding-left:12px;color:#27272a;white-space:nowrap;font-weight:bold">R$ 279,80</td></tr></table>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Este e-mail não recebe respostas.</p>
+<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">Se você não fez esta compra, ignore esta mensagem.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>",
+  "texto": "Loja Aurora
+
+Recebemos o seu pedido. Falta o pagamento
+
+O pedido fica reservado para você até 21/12/2026, 22:30 (horário de Brasília).
+
+Pague com cartão na página segura do provedor de pagamento.
+https://p.exemplo/1
+
+Pedido nº 42
+2 x Vestido midi (Azul / M): R$ 259,80
+Frete: R$ 20,00
+Total: R$ 279,80
+
+Para acompanhar o pedido, abra a página dele no mesmo navegador em que você comprou.
+Este e-mail não recebe respostas.
+Se você não fez esta compra, ignore esta mensagem.",
+}
+`;

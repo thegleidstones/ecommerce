@@ -39,7 +39,7 @@ export class MasterLojasController {
     return this.lojas.cadastrar(entrada);
   }
 
-  /** Novo link de convite para o dono que ainda não definiu a senha (aparece só nesta resposta). */
+  /** Novo convite para o dono que ainda não definiu a senha. O link vai só para o e-mail dele. */
   @Post(':id/convite')
   @AcessoEquipe('lojas.convidar_dono')
   @HttpCode(201)

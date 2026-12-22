@@ -1,6 +1,6 @@
 # Resend (e-mail transacional)
 
-Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
+Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6, fatia 1 (gatilhos da entrega e do prazo na 2a, webhook na 2c, convite do dono na 3a). Só o worker envia; só a API recebe o webhook. Decisões em `docs/decisoes/0010-email.md`. Documentação oficial: resend.com/docs.
 
 ## Como funciona
 1. Um dos eventos abaixo chega ao consumidor `email-pedido`, que põe um job na fila `emails` só com ids.
@@ -14,6 +14,8 @@ Adaptador de `ProvedorEmail` (`apps/api/src/modules/emails/`), feito na etapa 6,
 | `pedido.expirado` | `pedido_expirado` | Expirado há até 12 h, "recebido" enviado e nenhum pagamento recebido |
 | `envio.postado` | `pedido_enviado` | Envio ainda `postado`, há até 12 h |
 | `envio.entregue` | `pedido_entregue` | Envio `entregue`, há até 12 h |
+
+O **convite do dono** (`convite.criado`, fatia 3a) usa a mesma fila, com o consumidor `email-convite`, e sai se o convite ainda está aberto e no prazo. A `Idempotency-Key` é o id do convite, não há linha no banco e o desfecho fica só no log. Vai sem `tags` e sem `reply_to`.
 
 | Resposta do Resend | Tratamento |
 |---|---|
@@ -50,6 +52,8 @@ Assinatura do Svix: HMAC-SHA256 de `svix-id.svix-timestamp.corpo cru`, em base64
 |---|---|---|
 | `EMAIL_PROVEDOR` | `falso` | `resend` liga o envio. |
 | `EMAIL_REMETENTE` | — | Só o endereço, num domínio verificado. O nome da loja entra no envio. |
+| `EMAIL_NOME_PLATAFORMA` | — | Obrigatória com o Resend. Assina os e-mails ao lojista (convite). |
+| `PAINEL_URL` | — | Obrigatória no worker: link do convite. Com o Resend em produção, só https. |
 | `RESEND_CHAVE_API` | — | Segredo: cofre do ambiente. Use permissão só de envio. |
 | `RESEND_URL` | `https://api.resend.com` | Em produção, só https. |
 | `RESEND_TIMEOUT_MS` | `10000` | Tempo por chamada. |
@@ -57,12 +61,13 @@ Assinatura do Svix: HMAC-SHA256 de `svix-id.svix-timestamp.corpo cru`, em base64
 | `RESEND_SEGREDO_WEBHOOK` | — | **Só a API.** Segredo `whsec_...` do webhook: cofre do ambiente. |
 
 ## Preparar a conta (produção)
-1. Criar a conta e uma chave de API só com permissão de envio.
+1. Criar a conta, com segundo fator e acesso só a quem precisa: o painel pode mostrar o corpo dos e-mails, e o do convite traz o link da senha (conferir por quanto tempo ele guarda). Criar uma chave de API só com permissão de envio.
 2. Adicionar o domínio de envio, de preferência um subdomínio próprio (ex.: `email.exemplo.com.br`), na região de São Paulo.
 3. Criar no DNS os registros que o painel mostrar (SPF e DKIM) e esperar a verificação.
 4. Criar o registro DMARC do domínio, começando por `p=none` para observar, e endurecer depois.
-5. Definir as variáveis no worker e reiniciá-lo.
-6. Cadastrar o webhook com a URL `https://api.<domínio>/webhooks/email/resend` e os eventos `email.bounced`, `email.complained` e `email.suppressed`. Copiar o segredo para `RESEND_SEGREDO_WEBHOOK` na API e reiniciá-la. Conferir com o teste do painel do Resend: sem a variável, a API responde 404 e o painel do lojista não mostra problema nenhum.
+5. Deixar **desligado** o rastreio de cliques do domínio (é o padrão): ele troca os links por endereços do Resend, e o do convite leva o token da senha.
+6. Definir as variáveis no worker e reiniciá-lo.
+7. Cadastrar o webhook com a URL `https://api.<domínio>/webhooks/email/resend` e os eventos `email.bounced`, `email.complained` e `email.suppressed`. Copiar o segredo para `RESEND_SEGREDO_WEBHOOK` na API e reiniciá-la. Conferir com o teste do painel do Resend: sem a variável, a API responde 404 e o painel do lojista não mostra problema nenhum.
 
 ## Limites
 - **Chamadas:** o worker envia até 8 por segundo, somadas todas as réplicas. O plano adotou 10 por segundo por equipe como limite do Resend; conferir na conta.

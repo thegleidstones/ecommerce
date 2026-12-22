@@ -6,7 +6,7 @@ export interface ConteudoEmail {
   texto: string;
 }
 
-/** O que os modelos recebem. Nada do comprador: nem nome, CPF, telefone ou endereço. */
+/** O que os modelos do pedido recebem. Nada do comprador: nem nome, CPF, telefone ou endereço. */
 export interface DadosEmailPedido {
   lojaNome: string;
   /** E-mail público da loja; null: ela não informou. */
@@ -109,13 +109,37 @@ function textoDoPedido(dados: DadosEmailPedido): string {
   ].join('\n');
 }
 
-/** Monta a mensagem: título, blocos próprios do tipo (`html` já escapado), pedido e rodapé. */
+interface Bloco {
+  /** Já escapado. */
+  html: string;
+  texto: string;
+}
+
+/** E-mail do pedido: os blocos próprios do tipo, o pedido e o rodapé da loja. */
 export function montarEmail(
   dados: DadosEmailPedido,
-  partes: { assunto: string; titulo: string; blocos: { html: string; texto: string }[] },
+  partes: { assunto: string; titulo: string; blocos: Bloco[] },
 ): ConteudoEmail {
-  const loja = umaLinha(dados.lojaNome) || 'Loja';
-  const linhasRodape = rodape(dados.contato);
+  const pedido: Bloco = {
+    html: `<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº ${dados.numero}</h2>\n${tabelaDoPedido(dados)}`,
+    texto: `Pedido nº ${dados.numero}\n${textoDoPedido(dados)}`,
+  };
+  return montarMoldura({
+    ...partes,
+    marca: umaLinha(dados.lojaNome) || 'Loja',
+    blocos: [...partes.blocos, pedido],
+    rodape: rodape(dados.contato),
+  });
+}
+
+/** Moldura comum a todos os e-mails: `marca` é quem assina (a loja ou a plataforma). */
+export function montarMoldura(partes: {
+  assunto: string;
+  marca: string;
+  titulo: string;
+  blocos: Bloco[];
+  rodape: string[];
+}): ConteudoEmail {
   const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -128,12 +152,10 @@ export function montarEmail(
 <tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;font-family:Arial,Helvetica,sans-serif">
 <tr><td style="padding:24px">
-<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">${escapar(loja)}</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:#52525b;word-break:break-word">${escapar(partes.marca)}</p>
 <h1 style="margin:0 0 16px;font-size:22px;line-height:28px;color:#18181b">${escapar(partes.titulo)}</h1>
 ${partes.blocos.map((bloco) => bloco.html).join('\n')}
-<h2 style="margin:24px 0 0;font-size:16px;line-height:24px;color:#18181b">Pedido nº ${dados.numero}</h2>
-${tabelaDoPedido(dados)}
-${linhasRodape.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">${escapar(linha)}</p>`).join('\n')}
+${partes.rodape.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52525b;word-break:break-word">${escapar(linha)}</p>`).join('\n')}
 </td></tr>
 </table>
 </td></tr>
@@ -141,11 +163,10 @@ ${linhasRodape.map((linha) => `<p style="margin:0 0 8px;font-size:13px;line-heig
 </body>
 </html>`;
   const texto = [
-    loja,
+    partes.marca,
     partes.titulo,
     ...partes.blocos.map((bloco) => bloco.texto),
-    `Pedido nº ${dados.numero}\n${textoDoPedido(dados)}`,
-    linhasRodape.join('\n'),
+    partes.rodape.join('\n'),
   ].join('\n\n');
   return { assunto: partes.assunto, html, texto };
 }

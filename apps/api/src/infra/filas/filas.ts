@@ -124,10 +124,10 @@ export const dadosJobRenovarIntegracaoSchema = z.object({
 export type DadosJobRenovarIntegracao = z.infer<typeof dadosJobRenovarIntegracaoSchema>;
 
 /*
- * Fila `emails` (etapa 6, fatia 1; decisão 0010): e-mails do pedido ao comprador. Fila própria: o
+ * Fila `emails` (etapa 6; decisão 0010): e-mails do pedido ao comprador e convite do dono. Fila própria: o
  * provedor de e-mail lento ou fora do ar não atrasa os eventos (pagamento, frete). O consumidor do
  * outbox só enfileira. Mesma exceção das outras filas: as chaves são da plataforma, a loja vai nos
- * dados. Só ids: o endereço do comprador é relido do pedido, nunca passa pelo Redis.
+ * dados. Só ids: o endereço é relido no envio, nunca passa pelo Redis.
  */
 export const FILA_EMAILS = Symbol('FILA_EMAILS');
 export const NOME_FILA_EMAILS = 'emails';
@@ -153,4 +153,14 @@ export type DadosJobEmailPedido = z.infer<typeof dadosJobEmailPedidoSchema>;
 /** Id determinístico: o evento repetido não gera outro job enquanto o primeiro existir. */
 export function idJobEmailPedido({ tipo, tenantId, pedidoId }: DadosJobEmailPedido): string {
   return `${tipo}_${tenantId}_${pedidoId}`;
+}
+
+/** Convite do dono (fatia 3a): só ids; o worker deriva o token e lê o endereço na hora do envio. */
+export const TAREFA_ENVIAR_EMAIL_CONVITE = 'enviar-email-convite';
+
+export const dadosJobEmailConviteSchema = z.object({ tenantId: z.uuid(), conviteId: z.uuid() });
+export type DadosJobEmailConvite = z.infer<typeof dadosJobEmailConviteSchema>;
+
+export function idJobEmailConvite({ tenantId, conviteId }: DadosJobEmailConvite): string {
+  return `convite_${tenantId}_${conviteId}`;
 }

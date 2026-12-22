@@ -13,6 +13,7 @@ import { Secret, TOTP } from 'otpauth';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { gerarHashSenha } from '../../src/infra/auth/senhas.js';
+import { tokenDoConvite } from '../../src/infra/auth/token-link.js';
 import { SEMENTE } from '../../src/infra/banco/semente/dados.js';
 import { criarApp, ORIGEM_MASTER, ORIGEM_PAINEL } from '../apoio/app.js';
 import { naLoja } from '../apoio/banco.js';
@@ -110,8 +111,15 @@ async function cadastrarLoja(emailDono: string) {
   return lojaCadastradaRespostaSchema.parse(resposta.json());
 }
 
-function tokenDoLink(link: string): string {
-  return new URL(link).hash.replace('#convite=', '');
+/** O link só sai por e-mail (test/emails/convite): aqui, o token do convite aberto vem do id. */
+async function tokenDoConviteAberto(loja: string): Promise<string> {
+  const { rows } = await naLoja(poolPlataforma, loja, (c) =>
+    c.query<{ id: string }>(
+      'select id from convites_lojista where usado_em is null and revogado_em is null',
+    ),
+  );
+  expect(rows).toHaveLength(1);
+  return tokenDoConvite(process.env.CHAVE_SEGREDOS!, rows[0]!.id);
 }
 
 beforeAll(async () => {
@@ -243,9 +251,8 @@ describe('convite do dono', () => {
   it('dono novo recebe convite de uso único e entra com a senha definida', async () => {
     const email = `dona-${randomUUID().slice(0, 8)}@convite.exemplo`;
     const loja = await cadastrarLoja(email);
-    const convite = conviteRespostaSchema.parse(loja.convite);
-    expect(convite.link).toMatch(/^http:\/\/painel\.teste\/definir-senha#convite=/);
-    const token = tokenDoLink(convite.link);
+    expect(loja.convite).toEqual({ expiraEm: expect.any(String) as string });
+    const token = await tokenDoConviteAberto(loja.id);
 
     const senha = 'blusa-de-linho-azul';
     const definir = () =>
@@ -295,10 +302,12 @@ describe('convite do dono', () => {
   it('novo convite invalida o anterior; depois da senha definida, responde 409', async () => {
     const email = `dona-${randomUUID().slice(0, 8)}@convite.exemplo`;
     const loja = await cadastrarLoja(email);
-    const antigo = tokenDoLink(loja.convite!.link);
+    const antigo = await tokenDoConviteAberto(loja.id);
     const novo = await post(`/master/lojas/${loja.id}/convite`, {}, cookieAdmin);
     expect(novo.statusCode).toBe(201);
-    const token = tokenDoLink(conviteRespostaSchema.parse(novo.json()).link);
+    // Nem o token nem o endereço: a equipe não vê o link.
+    expect(Object.keys(conviteRespostaSchema.strict().parse(novo.json()))).toEqual(['expiraEm']);
+    const token = await tokenDoConviteAberto(loja.id);
 
     const senha = 'saia-midi-estampada';
     const definir = (convite: string) =>

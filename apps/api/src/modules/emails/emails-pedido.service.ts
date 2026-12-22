@@ -35,7 +35,7 @@ export const TETO_RECEBIDOS_POR_DESTINATARIO = 5;
 export const PRAZO_EMAIL_MS = 12 * 3_600_000;
 
 /** Endereço usado só com o provedor falso, quando EMAIL_REMETENTE não foi definida. */
-const REMETENTE_FALSO = 'pedidos@loja.invalid';
+export const REMETENTE_FALSO = 'pedidos@loja.invalid';
 
 export type DesfechoEmail = 'enviado' | 'ignorado' | 'falhou' | 'ja_concluido';
 

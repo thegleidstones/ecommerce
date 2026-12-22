@@ -11,11 +11,14 @@ import { ContextoRequisicao } from '../../infra/contexto/contexto.js';
 import { erroSaneado } from '../../infra/eventos/despachante-eventos.js';
 import { conexaoFila } from '../../infra/filas/filas.module.js';
 import {
+  dadosJobEmailConviteSchema,
   dadosJobEmailPedidoSchema,
   NOME_FILA_EMAILS,
+  TAREFA_ENVIAR_EMAIL_CONVITE,
   TAREFA_ENVIAR_EMAIL_PEDIDO,
 } from '../../infra/filas/filas.js';
 import { executarJobDaLoja } from '../../infra/filas/job-da-loja.js';
+import { EmailsConviteService } from './emails-convite.service.js';
 import { type DesfechoEmail, EmailsPedidoService } from './emails-pedido.service.js';
 import { ErroProvedorEmail } from './provedor-email.js';
 
@@ -26,8 +29,17 @@ export const ESPERA_INICIAL_EMAIL_MS = 10_000;
 /** O Resend aceita 10 chamadas por segundo por equipe. O limite do BullMQ vale para todas as réplicas. */
 const LIMITE_POR_SEGUNDO = 8;
 
+/** Um job válido da fila, já ligado ao serviço do seu tipo. */
+interface Envio {
+  dados: { tenantId: string };
+  /** Só ids e tipo, para o log. */
+  registro: Record<string, string>;
+  enviar(): Promise<DesfechoEmail>;
+  desistir(codigo: string): Promise<void> | void;
+}
+
 /**
- * Consumidor da fila `emails` (etapa 6, fatia 1), só no worker. EMAILS_LIGADOS=nao não consome: os
+ * Consumidor da fila `emails` (etapa 6), só no worker. EMAILS_LIGADOS=nao não consome: os
  * jobs esperam na fila e, ao religar, os que passaram do prazo são ignorados.
  */
 @Injectable()
@@ -39,7 +51,46 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
     @Inject(CONFIGURACAO) private readonly config: Configuracao,
     private readonly contexto: ContextoRequisicao,
     private readonly emails: EmailsPedidoService,
+    private readonly convites: EmailsConviteService,
   ) {}
+
+  /** Tarefa desconhecida ou dados fora do formato: null. */
+  private ler({ name, data }: Pick<Job, 'name' | 'data'>): Envio | null {
+    switch (name) {
+      case TAREFA_ENVIAR_EMAIL_PEDIDO: {
+        const dados = dadosJobEmailPedidoSchema.safeParse(data).data;
+        if (!dados) return null;
+        const { pedidoId, tipo } = dados;
+        return {
+          dados,
+          registro: { pedidoId, tipo },
+          enviar: () => this.emails.enviar(pedidoId, tipo),
+          desistir: (codigo) => this.emails.desistir(pedidoId, tipo, codigo),
+        };
+      }
+      case TAREFA_ENVIAR_EMAIL_CONVITE: {
+        const dados = dadosJobEmailConviteSchema.safeParse(data).data;
+        if (!dados) return null;
+        const { conviteId } = dados;
+        return {
+          dados,
+          registro: { conviteId },
+          enviar: () => this.convites.enviar(conviteId),
+          desistir: (codigo) => this.convites.desistir(conviteId, codigo),
+        };
+      }
+      default:
+        return null;
+    }
+  }
+
+  private async desistir(envio: Envio, codigo: string): Promise<void> {
+    try {
+      await envio.desistir(codigo);
+    } catch {
+      this.logger.warn(envio.registro, 'não gravou a falha do e-mail');
+    }
+  }
 
   onApplicationBootstrap(): void {
     if (this.config.EMAILS_LIGADOS === 'nao') {
@@ -65,13 +116,12 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
    * O BullMQ desiste sozinho do job que travou vezes demais (worker morto no meio do envio), sem
    * passar por `executar`: sem isto, a linha ficaria `pendente` para sempre.
    */
-  async encerrarTravado(job: Pick<Job, 'id' | 'data'>): Promise<void> {
-    const dados = dadosJobEmailPedidoSchema.safeParse(job.data);
-    if (!dados.success) return;
-    const { pedidoId, tipo } = dados.data;
-    await executarJobDaLoja(this.contexto, dados.data, job.id ?? null, () =>
-      this.emails.desistir(pedidoId, tipo, 'envio_interrompido'),
-    ).catch(() => this.logger.warn({ pedidoId, tipo }, 'não gravou a falha do e-mail'));
+  async encerrarTravado(job: Pick<Job, 'name' | 'id' | 'data'>): Promise<void> {
+    const envio = this.ler(job);
+    if (!envio) return;
+    await executarJobDaLoja(this.contexto, envio.dados, job.id ?? null, () =>
+      this.desistir(envio, 'envio_interrompido'),
+    );
   }
 
   /** Processa um job da fila `emails` (público para os testes). */
@@ -80,21 +130,16 @@ export class TarefasEmails implements OnApplicationBootstrap, BeforeApplicationS
       opts: Pick<Job['opts'], 'attempts'>;
     },
   ): Promise<DesfechoEmail> {
-    const dados = dadosJobEmailPedidoSchema.safeParse(job.data);
-    if (job.name !== TAREFA_ENVIAR_EMAIL_PEDIDO || !dados.success) {
-      throw new UnrecoverableError('tarefa inválida');
-    }
-    const { pedidoId, tipo } = dados.data;
-    return executarJobDaLoja(this.contexto, dados.data, job.id ?? null, async () => {
+    const envio = this.ler(job);
+    if (!envio) throw new UnrecoverableError('tarefa inválida');
+    return executarJobDaLoja(this.contexto, envio.dados, job.id ?? null, async () => {
       try {
-        return await this.emails.enviar(pedidoId, tipo);
+        return await envio.enviar();
       } catch (erro) {
         // `attemptsMade` conta as tentativas anteriores a esta.
         if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
           const codigo = erro instanceof ErroProvedorEmail ? erro.codigo : 'erro_interno';
-          await this.emails
-            .desistir(pedidoId, tipo, codigo)
-            .catch(() => this.logger.warn({ pedidoId, tipo }, 'não gravou a falha do e-mail'));
+          await this.desistir(envio, codigo);
         }
         // A mensagem vira failedReason no Redis: só o resumo, com o mesmo nome.
         throw erroSaneado(erro);

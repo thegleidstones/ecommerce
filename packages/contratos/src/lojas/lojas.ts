@@ -145,11 +145,10 @@ export const lojaRespostaSchema = z.object({
 export type LojaResposta = z.infer<typeof lojaRespostaSchema>;
 
 /**
- * Link para o dono definir a primeira senha (uso único). Aparece só na resposta que o gerou, e a
- * equipe envia ao lojista. O token vai no fragmento (#), que não chega a servidores nem a logs.
+ * Convite para o dono definir a primeira senha (uso único). O link vai só para o e-mail dele: a
+ * equipe não o vê.
  */
 export const conviteRespostaSchema = z.object({
-  link: z.url(),
   expiraEm: z.iso.datetime(),
 });
 export type ConviteResposta = z.infer<typeof conviteRespostaSchema>;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nomeNoCabecalho, remetenteDaLoja } from '../modelos/base.js';
+import { conviteDono } from '../modelos/convite-dono.js';
 import { pedidoEntregue } from '../modelos/pedido-entregue.js';
 import { pedidoEnviado } from '../modelos/pedido-enviado.js';
 import { pedidoExpirado } from '../modelos/pedido-expirado.js';
@@ -43,6 +44,24 @@ const entrega = (extra: Partial<DadosEntrega> = {}): DadosEntrega => ({
 const semNbsp = (texto: string) => texto.replace(/\u00a0/g, ' ');
 
 describe('modelos dos e-mails do pedido', () => {
+  // Um job que repete com outro corpo é recusado pelo Resend: mudar a moldura precisa ser de propósito.
+  it.each([
+    ['recebido (Pix)', () => pedidoRecebido(dados({ contato: 'oi@aurora.exemplo' }))],
+    [
+      'recebido (cartão)',
+      () =>
+        pedidoRecebido(
+          dados({ metodo: 'cartao', pixCopiaCola: null, urlPagamento: 'https://p.exemplo/1' }),
+        ),
+    ],
+    ['pago', () => pedidoPago(dados())],
+    ['expirado', () => pedidoExpirado(dados())],
+    ['enviado', () => pedidoEnviado(entrega({ parcial: true }))],
+    ['entregue', () => pedidoEntregue(entrega())],
+  ])('%s: corpo inteiro igual ao gravado', (_nome, montar) => {
+    expect(montar()).toMatchSnapshot();
+  });
+
   it('recebido com Pix: itens, frete, total, prazo em São Paulo e o código escapado no HTML', () => {
     const { assunto, html, texto } = pedidoRecebido(dados());
     expect(assunto).toBe('Recebemos o pedido nº 42 na Loja Aurora');
@@ -181,5 +200,25 @@ describe('modelos dos e-mails do pedido', () => {
     expect(pedidoPago(dados({ lojaNome: mau })).assunto).not.toMatch(/[\x00-\x1f"<>\u202e]/);
     expect(nomeNoCabecalho('"<>"')).toBe('Loja');
     expect([...nomeNoCabecalho('👗'.repeat(120))]).toHaveLength(60);
+  });
+});
+
+describe('convite do dono', () => {
+  it('assina como a plataforma, com link e prazo, e escapa o nome da loja', () => {
+    const link = 'https://painel.exemplo/definir-senha#convite=abc';
+    const { assunto, html, texto } = conviteDono({
+      plataforma: 'Plataforma',
+      lojaNome: 'Ana & <b>Cia</b>\r\nBcc: x@y.z',
+      link,
+      expiraEm: new Date('2026-12-25T15:00:00Z'),
+    });
+    expect(assunto).not.toMatch(/[\r\n<>]/);
+    expect(html).toContain(`href="${link}"`);
+    expect(html).toContain('Ana &amp; &lt;b&gt;Cia&lt;/b&gt;');
+    expect(html).not.toContain('<b>');
+    expect(texto).toMatch(/^Plataforma\n/);
+    expect(texto).toContain(link);
+    expect(texto).toMatch(/25\/12\/2026,? 12:00/);
+    expect(texto).not.toContain('Pedido');
   });
 });

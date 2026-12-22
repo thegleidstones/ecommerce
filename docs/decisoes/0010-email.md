@@ -1,6 +1,6 @@
 # 0010: E-mail transacional (Resend)
 
-Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b e 2c em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md` e `etapa-6-fatia-2c-webhook-resend.md`. Integração: `docs/integracoes/resend.md`.
+Data: 21/12/2026. Situação: **Decidido** (etapa 6, fatia 1 feita em 21/12/2026, 2a, 2b, 2c e 3a em 22/12/2026). Planos: `docs/planos/etapa-6-fatia-1-email.md`, `etapa-6-fatia-2a-emails-entrega.md`, `etapa-6-fatia-2b-contato-loja.md`, `etapa-6-fatia-2c-webhook-resend.md` e `etapa-6-fatia-3a-convite-dono.md`. Integração: `docs/integracoes/resend.md`.
 
 **Decidido com o usuário em 21/12/2026:** a etapa seguinte ao frete é o e-mail transacional; o provedor é o **Resend**, trocável; a primeira fatia traz "pedido recebido" e "pagamento confirmado" ao comprador.
 
@@ -72,7 +72,28 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 **Exceção registrada** à regra "confirma o estado real na API do provedor": o aviso é gravado sem consulta. Ele só informa o lojista, não muda o pedido, e a chave de API é só de envio e fica no worker.
 
+## Fatia 3a: convite do dono
+
+**Decidido com o usuário em 22/12/2026:** o link do convite vai só por e-mail e sai da resposta do Master.
+
+| Tema | Decisão | Motivo |
+|---|---|---|
+| Token do link | HMAC do id do convite, com subchave da `CHAVE_SEGREDOS` (`infra/auth/token-link.ts`). O banco continua guardando só o SHA-256. | API e worker chegam ao mesmo valor, e ele não passa pelo outbox nem pelo Redis. |
+| Gatilho | Evento `convite.criado`, só com o id, na transação do convite. Consumidor `email-convite`, tarefa `enviar-email-convite` na fila `emails`. | |
+| Destinatário | Função `convite_para_envio(loja, id, hash)` (migração `0033_convite_envio`), executável só pelo papel `sistema`, que só existe no worker. Só responde com o convite aberto, no prazo, da loja do job e com o hash certo. | O papel `app` continua sem ler e-mail de usuário (0003). |
+| Não repetir | Sem tabela: o id do convite é a `Idempotency-Key`. O desfecho vai ao log, só com o id. | Há um e-mail por convite. |
+| Remetente | `"<EMAIL_NOME_PLATAFORMA>" <EMAIL_REMETENTE>`, sem `Reply-To`. | O e-mail é da plataforma, não da loja. |
+| Endereço do link | `PAINEL_URL`, obrigatória no worker e https em produção com o Resend. | O link leva o token. |
+| Etiquetas | Nenhuma: o webhook ignora a devolução. | Não há linha onde gravar. |
+| Tela | `/definir-senha` tira o convite da barra de endereço ao abrir e, no sucesso, encerra a sessão que houver no navegador. `/entrar` sempre pede o login depois disso, mesmo se o encerramento falhar. | O navegador pode estar com a conta de outra pessoa. |
+
 ## Consequências e limites conhecidos
+
+- **Convite sem e-mail real (3a):** com `EMAIL_PROVEDOR=falso`, o link não aparece em lugar nenhum. No desenvolvimento, usar `demo:resend`. Os pilotos dependem da conta no Resend.
+- **Convite que volta (3a):** ninguém é avisado. Fica para as telas do Master.
+- **Bloqueio e convite (3a):** um dono que esteja na lista de bloqueio do Resend não recebe o convite. A equipe precisa liberar o endereço no painel do Resend.
+- **Trocar a `CHAVE_SEGREDOS` (3a)** impede o envio dos convites ainda na fila; os já enviados continuam valendo. A saída é gerar outro convite.
+- **Deploy da 3a:** migração, depois todos os workers (com `PAINEL_URL` e, com o Resend, `EMAIL_NOME_PLATAFORMA`), depois a API. Um worker antigo descarta o evento novo, e aquele convite não sai.
 
 - **Bloqueio vale para a conta toda (2c):** depois de uma devolução definitiva ou reclamação, o Resend não entrega mais àquele endereço em nenhuma loja da plataforma. Só se desfaz no painel do Resend.
 - **E-mails anteriores à 2c:** saíram sem etiqueta, e o aviso deles é ignorado.
@@ -100,7 +121,7 @@ Diferente do pagamento e do frete, o provedor é **da plataforma**, não de cada
 
 | Fatia | Conteúdo |
 |---|---|
-| 3 | Redefinir senha e convite do lojista por e-mail |
+| 3b | Redefinir senha |
 | 4 | Avisos ao lojista (pedido pago, divergência, contestação, etiqueta com falha, não entregue) |
 
 ## Dúvidas para o jurídico

@@ -14,6 +14,7 @@ import { Aviso, Carregando } from '../../componentes/aviso';
 import { Botao } from '../../componentes/botao';
 import { Campo } from '../../componentes/campo';
 import { api, ErroApi, guardarLojaEscolhida, mensagemDeErro } from '../../lib/api';
+import { CONSULTA_SENHA_CRIADA } from '../../lib/senha';
 import { buscarSessao, sair } from '../../lib/sessao';
 import { ROTULO_PAPEL, ROTULO_STATUS_LOJA } from '../../lib/textos';
 import '../../lib/validacao';
@@ -27,6 +28,7 @@ export function Entrar() {
   const router = useRouter();
   const [etapa, setEtapa] = useState<Etapa>({ tipo: 'verificando' });
   const [erro, setErro] = useState<string | null>(null);
+  const [senhaCriada, setSenhaCriada] = useState(false);
   const tituloEscolha = useRef<HTMLHeadingElement>(null);
 
   const formulario = useForm<EntrarEntrada>({
@@ -47,6 +49,12 @@ export function Entrar() {
   // Já entrou? Vai direto para a escolha da loja.
   useEffect(() => {
     let ativo = true;
+    // Quem acabou de criar a senha sempre entra: se o "sair" falhou, a sessão aqui é de outra pessoa.
+    if (window.location.search === CONSULTA_SENHA_CRIADA) {
+      setSenhaCriada(true);
+      setEtapa({ tipo: 'formulario' });
+      return;
+    }
     buscarSessao(true)
       .then((sessao) => {
         if (ativo) seguir(sessao);
@@ -135,6 +143,9 @@ export function Entrar() {
       onSubmit={(evento) => void formulario.handleSubmit(enviar)(evento)}
     >
       {erro ? <Aviso tipo="erro">{erro}</Aviso> : null}
+      {senhaCriada && !erro ? (
+        <Aviso tipo="sucesso">Senha criada. Entre com o seu e-mail e a senha nova.</Aviso>
+      ) : null}
       <Campo id="email" rotulo="E-mail" erro={errors.email?.message}>
         {(atributos) => (
           <input

@@ -424,6 +424,7 @@ describe('isolamento: estrutura do banco', () => {
       .sort();
     expect(executaveis).toEqual([
       'cobrancas_a_reconsultar:app',
+      'convite_para_envio:sistema',
       'credencial_lojista_para_login:login_lojista',
       'definir_senha_por_convite:login_lojista',
       'envios_a_rastrear:app',
@@ -1166,6 +1167,42 @@ describe('isolamento: papéis plataforma e sistema', () => {
       expect(await codigoDoErro(naLoja(poolPlataforma, null, (c) => c.query(sql))), sql).toBe(
         SEM_PERMISSAO,
       );
+    }
+  });
+
+  it('sistema só lê o destinatário do convite aberto, com a loja e o hash certos', async () => {
+    const hash = randomUUID().replaceAll('-', '').repeat(2);
+    // Usuário próprio: os da semente já têm senha, e o convite aberto fica para trás.
+    const { convite, email } = await naLoja(poolPlataforma, A, async (c) => {
+      const email = `convite-${randomUUID()}@isolamento.exemplo`;
+      const { rows } = await c.query<{ id: string }>(
+        `with u as (insert into usuarios_lojista (nome, email) values ('Dona', $2) returning id)
+         insert into convites_lojista (tenant_id, usuario_id, token_hash, expira_em)
+         select $1, id, $3, now() + interval '1 hour' from u returning id`,
+        [A, email, hash],
+      );
+      return { convite: rows[0]!.id, email };
+    });
+    const ler = (loja: string, id: string, h: string) =>
+      naLoja(poolSistema, null, async (c) => {
+        const sql = 'select email from convite_para_envio($1, $2, $3)';
+        return (await c.query<{ email: string }>(sql, [loja, id, h])).rows;
+      });
+    expect(await ler(A, convite, hash)).toEqual([{ email }]);
+    expect(await ler(B, convite, hash)).toEqual([]);
+    expect(await ler(A, convite, 'f'.repeat(64))).toEqual([]);
+    expect(await ler(A, randomUUID(), hash)).toEqual([]);
+
+    const mudar = (sql: string) => naLoja(poolPlataforma, A, (c) => c.query(sql, [convite]));
+    await mudar('update convites_lojista set revogado_em = now() where id = $1');
+    expect(await ler(A, convite, hash)).toEqual([]);
+
+    // Direto nas tabelas, nada: só pela função.
+    for (const tabela of ['convites_lojista', 'usuarios_lojista', 'credenciais_lojista']) {
+      expect(
+        await codigoDoErro(naLoja(poolSistema, null, (c) => c.query(`select * from ${tabela}`))),
+        tabela,
+      ).toBe(SEM_PERMISSAO);
     }
   });
 

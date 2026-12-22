@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Logger,
@@ -14,6 +13,7 @@ import type {
 import { LimitesService } from '../../infra/auth/limites.service.js';
 import { conferirSenha, gerarHashSenha } from '../../infra/auth/senhas.js';
 import { SessoesService } from '../../infra/auth/sessoes.service.js';
+import { hashDoToken } from '../../infra/auth/token-link.js';
 import { CredenciaisLojista, type Origem } from '../../infra/banco/credenciais-lojista.service.js';
 import { resumoDoErro } from '../../infra/erros/filtro-excecoes.js';
 
@@ -83,7 +83,7 @@ export class AuthLojistaService {
    */
   async definirSenha(entrada: DefinirSenhaEntrada, origem: Origem): Promise<void> {
     await this.limites.porIp('convite', origem.ip);
-    const tokenHash = createHash('sha256').update(entrada.convite).digest('hex');
+    const tokenHash = hashDoToken(entrada.convite);
     const hashSenha = await gerarHashSenha(entrada.senha);
     const usuarioId = await this.credenciais.definirSenhaPorConvite(tokenHash, hashSenha, origem);
     if (!usuarioId) throw new BadRequestException('Convite inválido ou vencido.');

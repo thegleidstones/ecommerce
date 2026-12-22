@@ -11,6 +11,7 @@ import { EventosWorkerModule } from './infra/eventos/eventos-worker.module.js';
 import { FilasModule } from './infra/filas/filas.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
 import { CatalogoWorkerModule } from './modules/catalogo/catalogo-worker.module.js';
+import { EmailConviteConsumidor } from './modules/emails/email-convite.consumidor.js';
 import { EmailPedidoConsumidor } from './modules/emails/email-pedido.consumidor.js';
 import { EmailsWorkerModule } from './modules/emails/emails-worker.module.js';
 import { EnvioCancelamentoConsumidor } from './modules/frete/envio-cancelamento.consumidor.js';
@@ -54,7 +55,7 @@ export class WorkerModule {
         PagamentosWorkerModule,
         // Renovação diária dos tokens de frete (fila `renovacao-frete`).
         FreteWorkerModule,
-        // E-mails do pedido ao comprador (fila `emails`).
+        // E-mails do pedido ao comprador e convite do dono (fila `emails`).
         EmailsWorkerModule,
         EventosWorkerModule.registrar(
           [
@@ -69,6 +70,7 @@ export class WorkerModule {
             EnvioRastreioConsumidor,
             // Por último: a falha de um consumidor repete o evento inteiro.
             EmailPedidoConsumidor,
+            EmailConviteConsumidor,
           ],
           [
             PagamentosModule,

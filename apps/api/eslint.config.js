@@ -61,7 +61,11 @@ const semLogin = {
 const semSistema = {
   group: ['**/banco/pool-sistema*'],
   message:
-    'O papel "sistema" é exclusivo do publicador do outbox (src/infra/banco/publicador-outbox.ts).',
+    'O papel "sistema" só é usado em src/infra/banco (publicador do outbox e destinatários do lojista).',
+};
+const semDestinatarios = {
+  group: ['**/banco/destinatarios-lojista*'],
+  message: 'O e-mail de login do lojista só é lido para enviar mensagens (src/modules/emails).',
 };
 const semPlataforma = {
   group: ['**/infra/plataforma/*', '**/banco/pool-plataforma*'],
@@ -82,7 +86,10 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin, semSistema] },
+        {
+          paths: [semDriver],
+          patterns: [semPool, semPlataforma, semLogin, semSistema, semDestinatarios],
+        },
       ],
       'no-restricted-syntax': [
         'error',
@@ -112,7 +119,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semLogin, semSistema] },
+        { paths: [semDriver], patterns: [semPool, semLogin, semSistema, semDestinatarios] },
       ],
     },
   },
@@ -123,7 +130,18 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [semDriver], patterns: [semPool, semPlataforma, semSistema] },
+        { paths: [semDriver], patterns: [semPool, semPlataforma, semSistema, semDestinatarios] },
+      ],
+    },
+  },
+  {
+    // E-mails: podem ler o endereço de login do lojista, só pelo serviço que o papel "sistema" atende.
+    files: ['src/modules/emails/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/tests/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: [semDriver], patterns: [semPool, semPlataforma, semLogin, semSistema] },
       ],
     },
   },
@@ -137,7 +155,13 @@ export default defineConfig(
         'error',
         {
           paths: [semDriver],
-          patterns: [{ ...semPool, allowTypeImports: true }, semPlataforma, semLogin, semSistema],
+          patterns: [
+            { ...semPool, allowTypeImports: true },
+            semPlataforma,
+            semLogin,
+            semSistema,
+            semDestinatarios,
+          ],
         },
       ],
     },

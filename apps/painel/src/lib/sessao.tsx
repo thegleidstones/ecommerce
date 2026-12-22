@@ -40,13 +40,13 @@ export function buscarSessao(semRedirecionar = false): Promise<SessaoLojistaResp
   return api.requisitar('/painel/auth/sessao', sessaoLojistaRespostaSchema, { semRedirecionar });
 }
 
-export async function sair(): Promise<void> {
+export async function sair(consulta = ''): Promise<void> {
   // Mesmo sem conseguir avisar a API, a tela sai (o cookie expira sozinho).
   await api
     .executar('/painel/auth/sair', { metodo: 'POST', semRedirecionar: true })
     .catch(() => undefined);
   guardarLojaEscolhida(null);
-  irParaEntrar();
+  irParaEntrar(consulta);
 }
 
 type Estado =
@@ -119,7 +119,7 @@ export function ProvedorSessao({
     lojas: dados.lojas,
     loja,
     pode: (permissao) => lojistaPode(loja.papel, permissao),
-    sair,
+    sair: () => sair(),
     trocarLoja,
   };
   return <ContextoSessao.Provider value={sessao}>{children}</ContextoSessao.Provider>;

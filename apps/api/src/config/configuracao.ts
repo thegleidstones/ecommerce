@@ -172,12 +172,14 @@ export const configuracaoSchema = z.object({
   TURNSTILE_TIMEOUT_MS: z.coerce.number().int().min(500).max(4_000).default(3_000),
   /**
    * E-mail transacional (etapa 6, fatia 1; docs/integracoes/resend.md), só no worker, que é quem
-   * exige a chave e o remetente com EMAIL_PROVEDOR=resend e recusa o falso em produção
+   * exige a chave, o remetente e o nome da plataforma com EMAIL_PROVEDOR=resend e recusa o falso em produção
    * (validarConfiguracaoDoServico). EMAIL_REMETENTE é só o endereço, num domínio da plataforma: o
    * nome da loja entra na hora do envio. EMAILS_LIGADOS=nao não consome a fila (testes e manutenção).
    */
   EMAIL_PROVEDOR: z.enum(['falso', 'resend']).default('falso'),
   EMAIL_REMETENTE: opcionalVazia(z.email().max(254)),
+  /** Nome da plataforma no remetente e no corpo dos e-mails ao lojista (convite; fatia 3a). */
+  EMAIL_NOME_PLATAFORMA: opcionalVazia(z.string().trim().min(2).max(60)),
   RESEND_CHAVE_API: opcionalVazia(z.string().trim().min(10).max(200)),
   RESEND_URL: z
     .url({ protocol: /^https?$/ })
@@ -248,8 +250,8 @@ export const configuracaoSchema = z.object({
    */
   PERMITIR_SIMULAR_PAGAMENTO: z.enum(['sim', 'nao']).default('nao'),
   /**
-   * Endereço público do painel do lojista (links de convite e retorno da autorização do Melhor
-   * Envio, que a renovação no worker também informa).
+   * Endereço público do painel do lojista: links dos e-mails ao lojista (por isso obrigatório no
+   * worker) e retorno da autorização do Melhor Envio, que a renovação no worker também informa.
    */
   PAINEL_URL: z.url({ protocol: /^https?$/ }).optional(),
   /**
@@ -353,12 +355,19 @@ export function validarConfiguracaoDoServico(
   }
   const problemas: string[] = [];
   if (servico === 'worker') {
+    // Links dos e-mails ao lojista.
+    if (!config.PAINEL_URL && !faltando.includes('PAINEL_URL')) faltando.push('PAINEL_URL');
     if (config.EMAIL_PROVEDOR === 'resend') {
       if (!config.RESEND_CHAVE_API) faltando.push('RESEND_CHAVE_API');
       if (!config.EMAIL_REMETENTE) faltando.push('EMAIL_REMETENTE');
+      if (!config.EMAIL_NOME_PLATAFORMA) faltando.push('EMAIL_NOME_PLATAFORMA');
       // A chave de API e os dados do pedido vão na chamada.
       if (config.NODE_ENV === 'production' && !config.RESEND_URL.startsWith('https://')) {
         problemas.push('RESEND_URL: use https em produção');
+      }
+      // O link do convite leva o token.
+      if (config.NODE_ENV === 'production' && config.PAINEL_URL?.startsWith('http://')) {
+        problemas.push('PAINEL_URL: use https em produção');
       }
     } else if (!adaptadoresFalsosPermitidos(config)) {
       problemas.push('EMAIL_PROVEDOR: adaptador de teste em produção');

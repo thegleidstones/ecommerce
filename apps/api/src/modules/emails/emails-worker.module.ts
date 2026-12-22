@@ -1,8 +1,10 @@
 import { Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { CONFIGURACAO, type Configuracao } from '../../config/configuracao.js';
+import { DestinatariosLojista } from '../../infra/banco/destinatarios-lojista.service.js';
 import { conexaoFila, registrarErrosFila } from '../../infra/filas/filas.module.js';
 import { FILA_EMAILS, NOME_FILA_EMAILS } from '../../infra/filas/filas.js';
+import { EmailsConviteService } from './emails-convite.service.js';
 import { EmailsPedidoService } from './emails-pedido.service.js';
 import { PROVEDOR_EMAIL, type ProvedorEmail } from './provedor-email.js';
 import { ProvedorEmailFalso } from './provedor-email-falso.js';
@@ -47,8 +49,14 @@ import { ESPERA_INICIAL_EMAIL_MS, TarefasEmails, TENTATIVAS_EMAIL } from './tare
             }
             return falso;
           case 'resend':
-            if (!config.RESEND_CHAVE_API || !config.EMAIL_REMETENTE) {
-              throw new Error('Resend sem RESEND_CHAVE_API ou EMAIL_REMETENTE.');
+            if (
+              !config.RESEND_CHAVE_API ||
+              !config.EMAIL_REMETENTE ||
+              !config.EMAIL_NOME_PLATAFORMA
+            ) {
+              throw new Error(
+                'Resend sem RESEND_CHAVE_API, EMAIL_REMETENTE ou EMAIL_NOME_PLATAFORMA.',
+              );
             }
             return new ProvedorEmailResend({
               url: config.RESEND_URL,
@@ -60,6 +68,8 @@ import { ESPERA_INICIAL_EMAIL_MS, TarefasEmails, TENTATIVAS_EMAIL } from './tare
       },
     },
     EmailsPedidoService,
+    DestinatariosLojista,
+    EmailsConviteService,
     TarefasEmails,
   ],
   exports: [FILA_EMAILS],

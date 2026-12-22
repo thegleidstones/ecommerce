@@ -3,11 +3,13 @@ import { ErroProvedorIntegracao } from '../integracoes/erro-provedor.js';
 
 export const PROVEDOR_EMAIL = Symbol('PROVEDOR_EMAIL');
 
+export type TipoEmail = TipoEmailPedido | 'convite';
+
 export interface MensagemEmail {
   /** Repetir com a mesma chave não envia de novo. */
   chaveIdempotencia: string;
   /** Só para o log do provedor falso: não vai ao provedor real. */
-  tipo: TipoEmailPedido;
+  tipo: TipoEmail;
   /** Já no formato `"Nome" <endereço>` (ver remetenteDaLoja). */
   remetente: string;
   para: string;

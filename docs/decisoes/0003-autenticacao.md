@@ -29,7 +29,7 @@ O risco de manter código de segurança próprio é mitigado com bibliotecas con
 | Segundo fator da equipe | TOTP (SHA-1, 6 dígitos, 30 s, tolerância de um período). `totp_ultimo_passo` aceita só passo maior, com UPDATE condicional: o mesmo código não vale duas vezes. 10 códigos de recuperação de uso único (HMAC no banco, com subchave HKDF própria, separada da dos limites); gerar novos apaga os anteriores. | Replay e vazamento da tabela não bastam para entrar. |
 | Primeiro cadastro do TOTP | Só com a senha conferida **e** `cadastro_2fa_liberado` (definido por um administrador; a semente libera os usuários de exemplo). O cadastro apaga a liberação; recadastro fica para depois e exigirá o segundo fator atual. | Quem roubou só a senha não cadastra o próprio aplicativo. |
 | Segredo do TOTP | AES-256-GCM pela interface `CofreSegredos` (`CHAVE_SEGREDOS` = `v1:<32 bytes base64>`), com o usuário como dado associado (AAD) e a versão da chave no texto guardado. | Não dá para trocar o texto cifrado entre usuários; a chave pode rodar. Troca pelo KMS quando a nuvem for decidida. |
-| Convite do dono | O cadastro de loja exige o dono (nome e e-mail). Dono sem senha recebe um link de uso único (72 h), exibido uma vez ao Master, com o token depois de `#` (não chega a servidores nem a logs). Só o SHA-256 vai para o banco. Dono que já tem senha só ganha o vínculo: o convite nunca troca senha existente (a função recusa). E-mail que existe sem senha (convite pendente em outra loja) é recusado com 409: um convite desta loja daria acesso também àquela. Um convite aberto por usuário em cada loja; "novo convite" revoga o anterior. Uso registrado (`convite.usado`, com IP) na auditoria da plataforma. | Sem módulo de e-mail, a equipe envia o link ao piloto. Ver o risco abaixo. |
+| Convite do dono | O cadastro de loja exige o dono (nome e e-mail). Dono sem senha recebe por e-mail um link de uso único (72 h; desde a etapa 6, fatia 3a, decisão 0010), que o Master não vê, com o token depois de `#` (não chega a servidores nem a logs). Só o SHA-256 vai para o banco. Dono que já tem senha só ganha o vínculo: o convite nunca troca senha existente (a função recusa). E-mail que existe sem senha (convite pendente em outra loja) é recusado com 409: um convite desta loja daria acesso também àquela. Um convite aberto por usuário em cada loja; "novo convite" revoga o anterior. Uso registrado (`convite.usado`, com IP) na auditoria da plataforma. | O link vai direto ao dono. Ver as exceções em "Riscos aceitos". |
 | Chaves | `CHAVE_SEGREDOS` e `CHAVE_HMAC` obrigatórias na API; com `NODE_ENV=production` as chaves dos exemplos são recusadas, e o compose de aplicações exige as duas em `infra/.env`. | Uma chave pública do repositório nunca protege dado real. |
 | Rotas só de sessão | `@SessaoLojista()` (lista as lojas do usuário, sem `x-loja`) e `@SessaoEquipe()` (usuário ativo, sem permissão de papel; lido só do método, nunca da classe). | Dados da própria sessão não dependem de loja nem de papel. |
 | Redis global | `chaveRedisGlobal` aceita só os namespaces `auth` e `limite`. | Exceção à regra "toda chave carrega a loja": sessões e limites não são dado de loja. |
@@ -39,7 +39,7 @@ O risco de manter código de segurança próprio é mitigado com bibliotecas con
 
 - Lojista: `POST /painel/auth/entrar`, `POST /painel/auth/sair`, `GET /painel/auth/sessao`, `POST /painel/auth/definir-senha`.
 - Equipe: `POST /master/auth/entrar`, `POST /master/auth/segundo-fator`, `POST /master/auth/segundo-fator/cadastro`, `POST /master/auth/segundo-fator/confirmar`, `POST /master/auth/sair`, `GET /master/auth/sessao`.
-- Master: `POST /master/lojas` passa a exigir o dono e devolve `convite`; novo `POST /master/lojas/:id/convite` (`lojas.convidar_dono`, só administrador).
+- Master: `POST /master/lojas` passa a exigir o dono e devolve `convite` (só o vencimento); novo `POST /master/lojas/:id/convite` (`lojas.convidar_dono`, só administrador).
 
 ## Atualizar um banco local
 
@@ -47,7 +47,8 @@ O `01-papeis.sh` só roda na primeira subida do volume e agora cria o papel `log
 
 ## Riscos aceitos e pendências
 
-- **Master conhece o link do convite** e poderia entrar antes do dono. Mitigado pela auditoria do uso (com IP). Quando houver módulo de e-mail, o convite vai direto ao dono e ele é avisado.
+- **Master conhece o link do convite: resolvido em 22/12/2026** (etapa 6, fatia 3a). O link vai só para o e-mail do dono. Quem tem a `CHAVE_SEGREDOS` e lê os ids dos convites consegue derivar o token, e quem tem acesso à conta do Resend pode ver o corpo do e-mail enviado, com o link (risco aceito; ver `docs/integracoes/resend.md`).
+- **`app` não lê e-mail de usuário:** o worker lê o do dono convidado só pela função `convite_para_envio`, com o papel `sistema`.
 - **Vitrines no mesmo site da API:** recomendado servir as lojas num domínio registrável separado (ou incluí-lo na Public Suffix List) antes do lançamento comercial. Registrar a decisão na seção 7.
 - **Cookies `Secure` em `*.localhost`:** confirmar no navegador, via Caddy, que `painel.localhost` → `api.localhost` aceita os cookies `__Host-` sem HTTPS. Se não, usar HTTPS local ou domínio `.test`.
 - **Força bruta lenta do TOTP:** o teto é de 10 códigos por 15 min, sem limite acumulado (cerca de 0,3% de acerto por dia para quem já tem a senha). Entrar com contador diário por usuário, alerta e bloqueio que só um administrador desfaz, junto com as telas da equipe.

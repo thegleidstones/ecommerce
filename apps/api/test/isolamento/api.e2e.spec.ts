@@ -454,7 +454,9 @@ describe('Master: lojas', () => {
       expect(resposta.body).not.toContain(documento);
     }
     const eventos = await naLoja(poolPlataforma, criada.id, async (c) => {
-      const { rows } = await c.query<Linha>(`select tipo, agregado_id from outbox_eventos`);
+      const { rows } = await c.query<Linha>(
+        `select tipo, agregado_id from outbox_eventos where tipo <> 'convite.criado'`,
+      );
       return rows;
     });
     expect(eventos).toEqual([{ tipo: 'loja.ativada', agregado_id: criada.id }]);

@@ -37,7 +37,7 @@ function criarPool(url: string, max: number, nome: string): pg.Pool {
 /**
  * Pools do Postgres: "app" (todos os módulos, via BancoLoja) e "plataforma" (só o módulo Master,
  * via BancoPlataforma) e "login_lojista" (só as funções de credencial, via CredenciaisLojista).
- * No worker, "sistema" (só o publicador do outbox) no lugar de "plataforma" e "login_lojista".
+ * No worker, "sistema" (publicador do outbox e destinatários dos e-mails ao lojista) no lugar de "plataforma" e "login_lojista".
  * Total de conexões = réplicas da API × (DB_POOL_MAX + DB_POOL_PLATAFORMA_MAX + DB_POOL_LOGIN_MAX)
  * + réplicas do worker × (DB_POOL_MAX + DB_POOL_SISTEMA_MAX).
  *

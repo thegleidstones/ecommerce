@@ -182,6 +182,7 @@ describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
       ...BASE,
       NODE_ENV: 'development',
       CHAVE_SEGREDOS: CHAVE_SEGREDOS_EXEMPLO,
+      PAINEL_URL: 'https://painel.exemplo',
       ...extra,
     });
 
@@ -203,6 +204,7 @@ describe('validarConfiguracaoDoServico: webhook do pagamento falso', () => {
     const email = {
       EMAIL_PROVEDOR: 'resend',
       EMAIL_REMETENTE: 'a@b.com',
+      EMAIL_NOME_PLATAFORMA: 'Plataforma',
       RESEND_CHAVE_API: 're_123456789',
     };
     const config = { ...dev(email), ...producao };
@@ -419,6 +421,7 @@ describe('e-mail transacional (etapa 6, fatia 1)', () => {
   const RESEND = {
     EMAIL_PROVEDOR: 'resend',
     EMAIL_REMETENTE: 'pedidos@plataforma.com.br',
+    EMAIL_NOME_PLATAFORMA: 'Plataforma',
     RESEND_CHAVE_API: 're_chave-secreta-123',
   };
   const dev = (extra: Record<string, string> = {}) =>
@@ -428,6 +431,7 @@ describe('e-mail transacional (etapa 6, fatia 1)', () => {
       CHAVE_SEGREDOS: CHAVE_SEGREDOS_EXEMPLO,
       CHAVE_HMAC: CHAVE_HMAC_EXEMPLO,
       API_URL_INTERNA: 'http://api:3000',
+      PAINEL_URL: 'https://painel.exemplo',
       ...extra,
     });
   const emProducao = (extra: Record<string, string>, permitirFalsos: 'sim' | 'nao' = 'nao') => ({
@@ -457,7 +461,7 @@ describe('e-mail transacional (etapa 6, fatia 1)', () => {
   it('com o Resend, só o worker exige a chave e o remetente; em produção, também https', () => {
     const vazia = dev({ EMAIL_PROVEDOR: 'resend' });
     expect(() => validarConfiguracaoDoServico(vazia, 'worker')).toThrow(
-      /RESEND_CHAVE_API: obrigatória no worker; EMAIL_REMETENTE: obrigatória no worker/,
+      /RESEND_CHAVE_API: obrigatória no worker; EMAIL_REMETENTE: obrigatória no worker; EMAIL_NOME_PLATAFORMA: obrigatória no worker/,
     );
     expect(() => validarConfiguracaoDoServico(vazia, 'api')).not.toThrow();
     expect(() => validarConfiguracaoDoServico(emProducao(RESEND), 'worker')).not.toThrow();
@@ -471,6 +475,19 @@ describe('e-mail transacional (etapa 6, fatia 1)', () => {
     }
     expect(mensagem).toContain('RESEND_URL: use https em produção');
     expect(mensagem).not.toContain(RESEND.RESEND_CHAVE_API);
+  });
+
+  it('os links do lojista: o worker exige PAINEL_URL e, com o Resend em produção, https', () => {
+    const semPainel = { ...dev(), PAINEL_URL: undefined };
+    expect(() => validarConfiguracaoDoServico(semPainel, 'worker')).toThrow(
+      /PAINEL_URL: obrigatória no worker/,
+    );
+    expect(() => validarConfiguracaoDoServico(semPainel, 'api')).not.toThrow();
+    const http = { ...RESEND, PAINEL_URL: 'http://painel.exemplo' };
+    expect(() => validarConfiguracaoDoServico(emProducao(http), 'worker')).toThrow(
+      /PAINEL_URL: use https em produção/,
+    );
+    expect(() => validarConfiguracaoDoServico(dev(http), 'worker')).not.toThrow();
   });
 
   it('o remetente é só o endereço, e a URL não termina em barra', () => {

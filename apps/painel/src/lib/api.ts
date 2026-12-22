@@ -236,9 +236,10 @@ export function mensagemDeErro(erro: unknown): string {
 /**
  * Vai para /entrar recarregando a página de propósito: ao sair, trocar de loja ou perder a
  * sessão, nada da loja anterior pode ficar em memória (estado do React, formulários).
+ * `consulta`: aviso a mostrar lá (ex.: `?senha=criada`).
  */
-export function irParaEntrar(): void {
+export function irParaEntrar(consulta = ''): void {
   if (typeof window === 'undefined') return;
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.href = '/entrar';
+  window.location.href = `/entrar${consulta}`;
 }
